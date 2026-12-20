@@ -135,6 +135,13 @@ export function PreferencesForm({
           {used && <small>{used}</small>}
         </div>
       </div>
+      {session.lan && (
+        <a className="outline" href="/lan">
+          <Monitor />
+          Red local
+          <ArrowUpRight />
+        </a>
+      )}
       <h3>Apariencia</h3>
       <div className="radios">
         {[

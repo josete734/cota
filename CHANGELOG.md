@@ -1,4 +1,10 @@
-# Cota 0.4.0
+# Cota 0.4.1
+
+- Corregida la ruta de subida y descarga de la CLI de Google Colab. Comprobados el entrenamiento de YOLO en CPU, la recuperación de pesos y métricas y el cierre de una sesión real.
+- Acceso opcional por HTTPS desde la misma subred privada. Vincula cada dispositivo con un código de un solo uso y revoca las sesiones desde el equipo de origen.
+- Verificado el autoetiquetado simultáneo con NaN y QDivZero sobre una imagen sintética.
+
+## 0.4.0
 
 - Autoetiquetado con NaN y QDivZero en la web y en local. Trece opciones de visión, identificadores editables y comparación por capas.
 - Entrenamiento experimental en Google Colab desde Cota local con la CLI oficial, CPU o T4, confirmación por tarea y vuelta de pesos y métricas a Actividad.

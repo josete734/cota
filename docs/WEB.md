@@ -38,10 +38,10 @@ Las claves se mantienen en memoria y se olvidan al recargar la página. Usa la v
 
 ## Colab desde Cota local
 
-La [CLI oficial de Google Colab](https://github.com/googlecolab/google-colab-cli) permite controlar una sesión desde macOS o Linux. La integración es experimental. Se ha probado el ciclo con YOLO en CPU y un transporte simulado. Falta validar la asignación del entorno, la transferencia y el cierre en una cuenta real de Google.
+La [CLI oficial de Google Colab](https://github.com/googlecolab/google-colab-cli) permite controlar una sesión desde macOS o Linux. Se ha verificado el ciclo completo en una sesión real de CPU, incluida la recuperación de pesos, métricas y evaluación de prueba y el cierre del entorno. Las pruebas usaron ocho imágenes sintéticas y una época. Sirven para comprobar la conexión. La opción de GPU T4 sigue pendiente de validación.
 
 1. Comprueba que tienes la CLI oficial en tu equipo (interfaz de referencia 0.8.0). Cota la busca en el PATH y en `~/.local/bin`. Es opcional. Si falta, sigue disponible el cuaderno.
-2. Ejecuta `colab usage` en la terminal y autoriza a Google si lo solicita. Comprueba el saldo, las condiciones de tu cuenta y la disponibilidad de cómputo. El acceso a Cometa es independiente. Cota no necesita tokens de Google ni acceso a Drive.
+2. Ejecuta `colab usage` en la terminal y autoriza a Google si lo solicita. Comprueba el saldo, las condiciones de tu cuenta y la disponibilidad de cómputo. El acceso a Cometa es independiente. La CLI gestiona las credenciales de Google. Cota no monta Drive.
 3. Abre Cota local y ve a **Dataset → Entrenar YOLO → Google Colab**. En **Método de conexión**, elige CPU o GPU T4. Para la primera prueba usa una época, 128 px y lote 2. Confirma la transferencia y pulsa **Entrenar en Google Colab**. Si prefieres subir el archivo tú mismo, conserva la opción del cuaderno.
 4. Mantén activo el proceso local. **Actividad** indica el nombre de la sesión, la fase y las épocas que comunica el entorno. Al terminar, podrás descargar los pesos, ver las métricas y probar `cota-N.pt` desde **Autoetiquetar**.
 

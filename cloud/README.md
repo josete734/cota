@@ -1,6 +1,6 @@
 # Despliegue de Cota en Cloudflare
 
-La web estática y el acceso se sirven desde un Worker dedicado. La aplicación local de Python solo escucha en loopback. La implementación de referencia requiere los dominios y el Worker de Cometa. Para otro despliegue sustituye la integración de identidad y las rutas antes de publicar.
+La web estática y el acceso se sirven desde un Worker dedicado. La aplicación local de Python escucha por defecto en loopback y admite un acceso HTTPS opcional en una red privada. El Worker no se conecta a ella. La implementación de referencia requiere los dominios y el Worker de Cometa. Para otro despliegue sustituye la integración de identidad y las rutas antes de publicar.
 
 - El Worker sirve la interfaz en entrena.cometapp.org y recibe únicamente el prefijo /cota-sso/ del host app.cometapp.org. El resto de ese host sigue atendido por Cometa.
 - El enlace de servicio COMETA consulta GET /api/session con la cookie de sesión de Cometa. El flujo de identidad existente gestiona Google, GitHub y sus callbacks. La entrega a Cota va por POST con una concesión firmada de 60 segundos ligada al estado del navegador. La cookie propia de Cota es Secure y HttpOnly y dura ocho horas. No se comparte una cookie de dominio.

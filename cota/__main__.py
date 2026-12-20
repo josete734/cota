@@ -3,16 +3,19 @@ import json
 import mimetypes
 import os
 import shutil
+import signal
 import tempfile
+import threading
 import time
 import webbrowser
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive
-from . import colab, library, insights, sample
+from . import colab, lan, library, insights, sample
 from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
@@ -29,11 +32,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type",mime)
         self.send_header("Content-Length",str(size))
-        self.send_header("Cache-Control","no-store" if self.path.startswith("/api") else "no-cache")
+        private = self.path.startswith(("/api","/lan")) or isinstance(self.server,lan.LanServer)
+        self.send_header("Cache-Control","no-store" if private else "no-cache")
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Cross-Origin-Resource-Policy","same-origin")
-        self.send_header("Referrer-Policy","no-referrer")
+        # Native pairing forms need the browser to retain Origin on same-site POSTs.
+        self.send_header("Referrer-Policy","same-origin" if self.path.startswith("/lan") or
+                         isinstance(self.server,lan.LanServer) else "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; "
                          "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
@@ -55,13 +61,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self):
         try:
-            port = self.server.server_port
-            host = self.headers.get("Host")
-            require(host in (f"127.0.0.1:{port}",f"localhost:{port}"),"Host inválido.")
-            origin = self.headers.get("Origin")
-            require(not origin or origin == f"http://{host}", "Origen inválido.")
-            self.ws, self.queue = self.server.workspace, self.server.queue
             url = urlsplit(self.path)
+            if not lan.authorize(self, url.path):
+                return
+            self.ws, self.queue = self.server.workspace, self.server.queue
             self.query = {k:v[0] for k,v in parse_qs(url.query).items()}
             if self.command == "POST":
                 require(self.headers.get("X-Cota")=="1", "Falta la cabecera de la aplicación.")
@@ -83,7 +86,10 @@ class Handler(BaseHTTPRequestHandler):
     def get(self, path):
         q = self.query
         if path == "/api/session":
-            self.send_json(dict(cloud=False, authenticated=True, account="local", name="Equipo local",
+            remote = isinstance(self.server, lan.LanServer)
+            self.send_json(dict(cloud=False, authenticated=True, account="local",
+                                name="Equipo de la red" if remote else "Equipo local",
+                                lan=remote or bool(getattr(self.server, "lan", None)),
                                 colabCli=bool(colab.executable())))
         elif path == "/api/projects":
             self.send_json(self.ws.projects())
@@ -175,13 +181,24 @@ class Handler(BaseHTTPRequestHandler):
         raise Invalid("Operación desconocida.")
 
 
-def serve(root, port, open_browser=False):
+def serve(root, port, open_browser=False, *, address=None, cert=None, key=None, name=None):
     # Bind before opening the database so a second start cannot interrupt active jobs.
-    with ThreadingHTTPServer(("127.0.0.1",port),Handler) as server:
+    with ExitStack() as stack:
+        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1",port),Handler))
+        server.lan = None
+        if address:
+            server.lan = stack.enter_context(lan.LanServer(address,server.server_port,Handler,cert,key,name))
         server.workspace = Workspace(root)
         os.environ.update(YOLO_CONFIG_DIR=str(server.workspace.root/"settings"), YOLO_AUTOINSTALL="false",
                           YOLO_OFFLINE="true", YOLO_VERBOSE="false", YOLO_TELEMETRY="false")
         server.queue = Queue(server.workspace)
+        stack.callback(server.queue.close)
+        if server.lan:
+            server.lan.workspace, server.lan.queue = server.workspace, server.queue
+            thread = threading.Thread(target=server.lan.serve_forever,name="cota-https")
+            thread.start()
+            stack.callback(thread.join)
+            stack.callback(server.lan.shutdown)
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"Cota · {url}", flush=True)
         if open_browser:
@@ -190,8 +207,6 @@ def serve(root, port, open_browser=False):
             server.serve_forever()
         except KeyboardInterrupt:
             pass
-        finally:
-            server.queue.close()
 
 
 if __name__ == "__main__":
@@ -199,8 +214,15 @@ if __name__ == "__main__":
     parser.add_argument("--data",type=Path,default=ROOT/"data")
     parser.add_argument("--port",type=int,default=4918)
     parser.add_argument("--open", action="store_true", help="Open the studio in the default browser")
+    parser.add_argument("--lan", type=lan.interface, metavar="IP/PREFIX", help="Private interface and subnet")
+    parser.add_argument("--lan-name", help="Optional .local hostname")
+    parser.add_argument("--cert", type=Path, help="TLS certificate in PEM format")
+    parser.add_argument("--key", type=Path, help="Private key of the TLS certificate")
     args = parser.parse_args()
+    if any((args.lan,args.lan_name,args.cert,args.key)) and not all((args.lan,args.cert,args.key)):
+        parser.error("Para el acceso de red se necesitan --lan, --cert y --key.")
     if not (WEB/"index.html").exists():
         parser.error("Compila la interfaz con pnpm build.")
     os.umask(0o077)
-    serve(args.data,args.port,args.open)
+    signal.signal(signal.SIGTERM,signal.default_int_handler)
+    serve(args.data,args.port,args.open,address=args.lan,cert=args.cert,key=args.key,name=args.lan_name)

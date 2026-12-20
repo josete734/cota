@@ -45,6 +45,7 @@ export type Session = {
   account: string;
   name: string;
   colabCli?: boolean;
+  lan?: boolean;
 };
 export type Prediction = { job: number; source: string; boxes: Box[]; error: string };
 export type Detail = { image: Photo & { boxes: Box[] }; predictions: Prediction[] };

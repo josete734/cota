@@ -132,11 +132,30 @@ Con varios resultados, el selector de propuestas permite alternar pasadas o **Co
 
 ## Privacidad y almacenamiento local
 
-El servicio escucha únicamente en la interfaz local y carece de cuentas. Úsalo en un equipo de confianza. Evita publicarlo en una red o detrás de un proxy. Las conexiones externas requieren HTTPS, salvo los servidores de la propia máquina. Elige únicamente URL de confianza.
+De forma predeterminada el servicio escucha solo en la interfaz de bucle local, sin contraseña. Úsalo en un equipo de confianza. Las conexiones externas requieren HTTPS, salvo los servidores de la propia máquina. Elige únicamente URL de confianza.
 
 Las claves viven en la pestaña y en la memoria del trabajo. Al recargar debes volver a introducirlas. Las conexiones de IA reciben las clases y una copia de la imagen de hasta 1800 px de lado mayor. Con YOLO local no se envían las fotos a una API. Comprueba los permisos sobre imágenes, modelos y resultados antes de compartir datos o entrenar con un proveedor.
 
 SQLite, imágenes, pesos y versiones se guardan bajo `data/`, excluido de Git. Detén Cota antes de hacer una copia de esa carpeta. Cada entrenamiento guarda la versión del dataset, el registro y las métricas en `data/runs/N/`. Las imágenes de cada versión pueden usar enlaces físicos. Evita modificar esos archivos en el sitio.
+
+## Compartir en una red privada
+
+El acceso por LAN es opcional. Todos los dispositivos vinculados comparten los proyectos, datos, modelos y permisos del equipo de origen, incluida la posibilidad de iniciar tareas de Colab con la cuenta del equipo. Úsalo solo en una red de confianza. Evita abrir puertos en el router, publicar el servicio en Internet o situarlo detrás de un proxy.
+
+Prepara un certificado TLS con la IP del equipo en el campo SAN. Si utilizas un nombre local, inclúyelo también en el certificado. Mantén la clave privada fuera del repositorio y limita sus permisos al propietario. Este ejemplo usa una IP de muestra y un certificado existente.
+
+```sh
+chmod 600 "$HOME/.config/cota/lan-key.pem"
+.venv/bin/python -m cota --lan 192.168.1.25/24 --lan-name equipo.local \
+  --cert "$HOME/.config/cota/lan-cert.pem" --key "$HOME/.config/cota/lan-key.pem"
+```
+
+1. En el equipo que ejecuta Cota, abre **Configuración → Red local** o [el panel de vinculación](http://127.0.0.1:4918/lan). El panel muestra las direcciones HTTPS y la huella SHA-256 del certificado.
+2. Visita una de las direcciones desde otro dispositivo de la misma red. Si el certificado es autofirmado, verifica su huella desde un canal de confianza antes de aceptarlo.
+3. En el equipo de origen pulsa **Generar código**. Introdúcelo en el otro dispositivo. Cada código admite un uso y caduca a los cinco minutos, tras cinco intentos o al generar otro.
+4. La sesión dura doce horas y termina al reiniciar Cota. Para cerrar todas las sesiones, pulsa **Revocar todos los accesos** en el equipo de origen. En otro dispositivo, **Red local** solo permite desconectar ese dispositivo.
+
+Elige una dirección estable o una reserva DHCP. Si cambia, actualiza el parámetro de red y el certificado antes de arrancar de nuevo.
 
 ## Desarrollo
 
