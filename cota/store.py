@@ -1,0 +1,232 @@
+"""One local workspace. Predictions and human decisions have independent lifecycles."""
+import hashlib
+import io
+import json
+import math
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+
+class Invalid(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Invalid(message)
+
+
+def clean(value, size=80):
+    require(isinstance(value, str) and 0 < len(value.strip()) <= size
+            and all(c.isprintable() for c in value), "Texto vacío, demasiado largo o inválido.")
+    return value.strip()
+
+
+def catalog(raw):
+    require(isinstance(raw, list) and 1 <= len(raw) <= 500, "Indica entre 1 y 500 clases.")
+    labels, keys = [], set()
+    for entry in raw:
+        values = [clean(part) for part in clean(entry, 250).split("=")]
+        for value in values:
+            require(value.casefold() not in keys, f"Clase o alias repetido: {value}")
+            keys.add(value.casefold())
+        labels.append("=".join(values))
+    return labels
+
+
+def aliases(labels):
+    return {entry.casefold(): rule.split("=")[0] for rule in labels for entry in rule.split("=")}
+
+
+def valid_box(box, labels):
+    require(isinstance(box, dict) and box.get("label") in labels, "Clase no válida.")
+    x, y, w, h = coords = [box.get(k) for k in ("x", "y", "w", "h")]
+    require(all(type(v) in (float, int) and 0 <= v <= 1 and math.isfinite(v) for v in coords)
+            and min(w, h) >= 1e-6 and x+w <= 1.00000001 and y+h <= 1.00000001,
+            "Caja inválida o fuera de la imagen.")
+    return dict(label=box["label"], x=x, y=y, w=w, h=h)
+
+
+def serialize(row, *fields):
+    result = dict(row)
+    for field in fields:
+        result[field] = json.loads(result[field])
+    return result
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, labels TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS images (
+ id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id), name TEXT NOT NULL,
+ digest TEXT NOT NULL, width INTEGER, height INTEGER, batch TEXT NOT NULL, split TEXT NOT NULL,
+ boxes TEXT NOT NULL DEFAULT '[]', reviewed INTEGER NOT NULL DEFAULT 0, version INTEGER DEFAULT 0,
+ UNIQUE(project, digest)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+ id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id), kind TEXT, source TEXT,
+ status TEXT DEFAULT 'queued', done INTEGER DEFAULT 0, total INTEGER, errors INTEGER DEFAULT 0,
+ message TEXT DEFAULT '', created TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS predictions (
+ job INTEGER REFERENCES jobs(id), image INTEGER REFERENCES images(id),
+ boxes TEXT NOT NULL, error TEXT DEFAULT '', PRIMARY KEY(job,image)
+);
+CREATE INDEX IF NOT EXISTS by_image ON predictions(image);
+CREATE INDEX IF NOT EXISTS by_project ON jobs(project);
+"""
+
+
+class Workspace:
+    def __init__(self, path):
+        self.root = Path(path).resolve()
+        for name in ("images", "models", "runs", "settings"):
+            (self.root/name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.db() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+            db.execute("""UPDATE jobs SET status='stopped', message='Servicio reiniciado'
+                          WHERE status IN ('queued','running','stopping')""")
+
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.root/"cota.sqlite", timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def projects(self):
+        with self.db() as db:
+            return [serialize(r, "labels") for r in db.execute("SELECT * FROM projects ORDER BY id DESC")]
+
+    def project(self, pid):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+            require(row, "Proyecto inexistente.")
+            return serialize(row, "labels")
+
+    def create(self, name, labels):
+        with self.db() as db:
+            return db.execute("INSERT INTO projects(name,labels) VALUES(?,?)",
+                              (clean(name), json.dumps(catalog(labels)))).lastrowid
+
+    def extend(self, pid, labels):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self.project(pid)["labels"]
+            new = catalog(labels)
+            require([v.split("=")[0] for v in new[:len(current)]] ==
+                    [v.split("=")[0] for v in current], "Conserva las clases y el orden originales.")
+            db.execute("UPDATE projects SET labels=? WHERE id=?", (json.dumps(new), pid))
+
+    def listing(self, pid):
+        self.project(pid)
+        with self.db() as db:
+            rows = db.execute("""SELECT i.id,name,width,height,batch,split,reviewed,version,
+                    json_array_length(i.boxes) AS count, count(p.job) AS predictions
+                    FROM images i LEFT JOIN predictions p ON p.image=i.id
+                    WHERE i.project=? GROUP BY i.id ORDER BY i.id""", (pid,))
+            images = [dict(r) for r in rows]
+            jobs = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE project=? ORDER BY id DESC", (pid,))]
+        return dict(images=images, jobs=jobs, models=self.models())
+
+    def models(self):
+        return sorted({"yolo26n.pt", "yolo11n.pt"} |
+                      {f.name for f in (self.root/"models").glob("*.pt")
+                       if f.is_file() and not f.is_symlink() and not f.name.startswith(".")})
+
+    def path(self, digest, thumb=False):
+        return self.root/"images"/(digest + (".thumb.jpg" if thumb else ".jpg"))
+
+    def add_image(self, pid, name, data, batch=""):
+        self.project(pid)
+        name = clean(name, 250)
+        batch = clean(batch) if batch else ""
+        try:
+            with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as raw:
+                require(raw.width * raw.height <= 36_000_000 and not getattr(raw, "is_animated", False),
+                        "Se admiten imágenes fijas de hasta 36 Mpx.")
+                image = ImageOps.exif_transpose(raw).convert("RGB")
+                image.info.clear()
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as exc:
+            raise Invalid("No se pudo leer la imagen JPEG, PNG o WebP.") from exc
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG", quality=96, subsampling=0)
+        digest = hashlib.sha256(buf.getvalue()).hexdigest()
+        width, height = image.size
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT id FROM images WHERE project=? AND digest=?", (pid,digest)).fetchone()
+            if existing:
+                return dict(id=existing[0], duplicate=True)
+            if not self.path(digest).exists() or not self.path(digest, True).exists():
+                self.path(digest).write_bytes(buf.getvalue())
+                image.thumbnail((220, 160))
+                image.save(self.path(digest, True), quality=85)
+            group = db.execute("SELECT split FROM images WHERE project=? AND batch=? AND batch<>'' LIMIT 1",
+                               (pid, batch)).fetchone()
+            n = db.execute("""SELECT count(DISTINCT CASE WHEN batch='' THEN id ELSE batch END)
+                              FROM images WHERE project=?""", (pid,)).fetchone()[0]
+            split = group[0] if group else {1:"val", 6:"val", 9:"test"}.get(n % 10, "train")
+            iid = db.execute("""INSERT INTO images(project,name,digest,width,height,batch,split)
+                                VALUES(?,?,?,?,?,?,?)""", (pid,name,digest,width,height,batch,split)).lastrowid
+            return dict(id=iid, duplicate=False)
+
+    def image(self, iid):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM images WHERE id=?", (iid,)).fetchone()
+            require(row, "Imagen inexistente.")
+            return serialize(row, "boxes")
+
+    def detail(self, iid):
+        image = self.image(iid)
+        with self.db() as db:
+            rows = db.execute("""SELECT job,source,boxes,error FROM predictions JOIN jobs ON job=jobs.id
+                                 WHERE image=? ORDER BY job DESC""", (iid,))
+            return dict(image=image, predictions=[serialize(r,"boxes") for r in rows])
+
+    def review(self, iid, version, boxes, reviewed, split):
+        item = self.detail(iid)
+        photo = item["image"]
+        labels = [v.split("=")[0] for v in self.project(photo["project"])["labels"]]
+        require(type(reviewed) is bool and split in ("train", "val", "test"), "Revisión inválida.")
+        require(isinstance(boxes, list) and len(boxes) <= 5000, "Demasiadas cajas.")
+        sources = {f'{p["job"]}.{i}' for p in item["predictions"] for i in range(len(p["boxes"]))}
+        result, seen = [], set()
+        for b in boxes:
+            box = valid_box(b, labels)
+            ref = b.get("ref")
+            if ref:
+                require(ref in sources and ref not in seen, "Propuesta inválida o repetida.")
+                box["ref"] = ref
+                seen.add(ref)
+            result.append(box)
+        with self.db() as db:
+            changed = db.execute("""UPDATE images SET boxes=?,reviewed=?,split=?,version=version+1
+                                    WHERE id=? AND version=?""", (json.dumps(result),reviewed,split,iid,version))
+            require(changed.rowcount, "La imagen cambió en otra pestaña. Vuelve a abrirla.")
+            if photo["batch"] and split != photo["split"]:
+                db.execute("""UPDATE images SET split=?, version=version+1
+                              WHERE project=? AND batch=? AND id<>?""",
+                           (split, photo["project"], photo["batch"], iid))
+
+    def snapshot(self, pid):
+        with self.db() as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+            require(row, "Proyecto inexistente.")
+            project = serialize(row,"labels")
+            project["images"] = [serialize(r,"boxes") for r in db.execute(
+                "SELECT * FROM images WHERE project=? AND reviewed=1 ORDER BY id", (pid,))]
+            project["sources"] = {r["id"]: r["source"] for r in db.execute(
+                "SELECT id,source FROM jobs WHERE project=? AND kind='predict'", (pid,))}
+        require(project["images"], "Primero aprueba al menos una imagen.")
+        return project

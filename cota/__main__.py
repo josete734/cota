@@ -1,0 +1,169 @@
+import argparse
+import json
+import mimetypes
+import os
+import shutil
+import tempfile
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.util import find_spec
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit, unquote
+
+from .dataset import archive
+from .jobs import Queue
+from .store import Invalid, Workspace, require
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT/"out"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, mime, size, download=None):
+        self.send_response(code)
+        self.send_header("Content-Type",mime)
+        self.send_header("Content-Length",str(size))
+        self.send_header("Cache-Control","no-store" if self.path.startswith("/api") else "no-cache")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("X-Frame-Options","DENY")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; "
+                         "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
+        self.end_headers()
+
+    def send_json(self, data, code=200):
+        raw = json.dumps(data, allow_nan=False).encode()
+        self.reply(code, "application/json", len(raw))
+        self.wfile.write(raw)
+
+    def file(self, path, download=None):
+        require(path.is_file(), "Archivo no encontrado.")
+        mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        with path.open("rb") as file:
+            self.reply(200,mime,os.fstat(file.fileno()).st_size,download)
+            shutil.copyfileobj(file,self.wfile)
+
+    def dispatch(self):
+        try:
+            port = self.server.server_port
+            host = self.headers.get("Host")
+            require(host in (f"127.0.0.1:{port}",f"localhost:{port}"),"Host inválido.")
+            origin = self.headers.get("Origin")
+            require(not origin or origin == f"http://{host}", "Origen inválido.")
+            self.ws, self.queue = self.server.workspace, self.server.queue
+            url = urlsplit(self.path)
+            self.query = {k:v[0] for k,v in parse_qs(url.query).items()}
+            if self.command == "POST":
+                require(self.headers.get("X-Cota")=="1", "Falta la cabecera de la aplicación.")
+                result = self.post(url.path)
+                self.send_json(result or {"ok":True})
+            else:
+                self.get(url.path)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Invalid as exc:
+            self.send_json({"error":str(exc)},400)
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            self.send_json({"error":"Parámetros no válidos."},400)
+        except Exception as exc:
+            self.send_json({"error":f"Error local ({type(exc).__name__})."},500)
+
+    do_GET = do_POST = dispatch
+
+    def get(self, path):
+        q = self.query
+        if path == "/api/projects":
+            self.send_json(self.ws.projects())
+        elif path == "/api/list":
+            self.send_json(self.ws.listing(int(q["project"])))
+        elif path == "/api/detail":
+            self.send_json(self.ws.detail(int(q["id"])))
+        elif path == "/api/image":
+            photo = self.ws.image(int(q["id"]))
+            self.file(self.ws.path(photo["digest"], q.get("thumb")=="1"))
+        elif path == "/api/export":
+            pid = int(q["project"])
+            snapshot = self.ws.snapshot(pid)
+            with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
+                target = Path(tmp)/"dataset.zip"
+                archive(snapshot, Path(tmp)/"dataset", self.ws, target)
+                self.file(target, f"cota-{pid}.zip")
+        elif path == "/api/weights":
+            number = int(q["job"])
+            self.file(self.ws.root/"runs"/str(number)/"fit/weights/best.pt", f"cota-{number}.pt")
+        else:
+            target = (WEB/(unquote(path).lstrip("/") or "index.html")).resolve()
+            if target.is_relative_to(WEB) and target.is_file():
+                self.file(target)
+            else:
+                self.send_json({"error":"No encontrado."},404)
+
+    def post(self, path):
+        length = int(self.headers["Content-Length"])
+        upload = path == "/api/upload"
+        require(0 < length <= (32*1024*1024 if upload else 2_000_000), "Tamaño no admitido (máx. 32 MB por imagen).")
+        data = self.rfile.read(length)
+        if upload:
+            q = self.query
+            return self.ws.add_image(int(q["project"]), q["name"], data, q.get("batch",""))
+        payload = json.loads(data)
+        if path == "/api/project":
+            return {"id":self.ws.create(payload["name"],payload["labels"])}
+        if path == "/api/demo":
+            assets = Path(find_spec("ultralytics").origin).parent/"assets"
+            pid = self.ws.create("Recorrido urbano", ["Persona=person","Autobús=bus","Corbata=tie"])
+            for name in ("bus.jpg","zidane.jpg"):
+                self.ws.add_image(pid,name,(assets/name).read_bytes())
+            self.queue.predict(pid, [dict(kind="yolo",model="yolo26n.pt")], "all")
+            return {"id":pid}
+        if path == "/api/review":
+            return self.ws.review(payload["id"],payload["version"],payload["boxes"],
+                                  payload["reviewed"],payload["split"])
+        if path == "/api/stop":
+            return self.queue.stop(payload["job"])
+        pid = int(payload["project"])
+        if path == "/api/labels":
+            return self.ws.extend(pid,payload["labels"])
+        if path == "/api/predict":
+            return {"jobs": self.queue.predict(pid,payload["configs"],payload["scope"],payload.get("id"))}
+        if path == "/api/train":
+            return {"job":self.queue.train(pid,payload["model"],payload["epochs"],payload["size"],payload["device"])}
+        raise Invalid("Operación desconocida.")
+
+
+def serve(root, port, open_browser=False):
+    # Bind before opening the database so a second start cannot interrupt active jobs.
+    with ThreadingHTTPServer(("127.0.0.1",port),Handler) as server:
+        server.workspace = Workspace(root)
+        os.environ.update(YOLO_CONFIG_DIR=str(server.workspace.root/"settings"), YOLO_AUTOINSTALL="false",
+                          YOLO_OFFLINE="true", YOLO_VERBOSE="false", YOLO_TELEMETRY="false")
+        server.queue = Queue(server.workspace)
+        url = f"http://127.0.0.1:{server.server_port}"
+        print(f"Cota · {url}", flush=True)
+        if open_browser:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.queue.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data",type=Path,default=ROOT/"data")
+    parser.add_argument("--port",type=int,default=4918)
+    parser.add_argument("--open", action="store_true", help="Open the studio in the default browser")
+    args = parser.parse_args()
+    if not (WEB/"index.html").exists():
+        parser.error("Compila la interfaz con pnpm build.")
+    os.umask(0o077)
+    serve(args.data,args.port,args.open)

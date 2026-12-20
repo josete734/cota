@@ -1,0 +1,31 @@
+{
+  "name": "cota-studio",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@12.30.1",
+  "scripts": {
+    "build": "next build --webpack",
+    "start": ".venv/bin/python -m cota",
+    "dev": "pnpm build && pnpm start",
+    "test": "vitest run && .venv/bin/python -m unittest discover -s tests -v",
+    "check": "biome check app tests/*.ts && tsc --noEmit",
+    "smoke": ".venv/bin/python tests/smoke.py"
+  },
+  "dependencies": {
+    "next": "16",
+    "react": "19",
+    "react-dom": "19",
+    "lucide-react": "latest"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4",
+    "typescript": "^5.9",
+    "vitest": "^4"
+  }
+}

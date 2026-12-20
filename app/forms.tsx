@@ -1,0 +1,445 @@
+import { ArrowRight, Check, Cloud, Cpu, Plus, Scan, Trash2, Upload, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { api, type Config, initial, type Listing, type Project } from "./domain";
+
+export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <header className="row">
+        <h2>{title}</h2>
+        <button type="button" title="Cerrar" onClick={close}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+type Feedback = { finish: (id?: number) => void; report: (message: string) => void };
+export function ProjectForm({ project, finish, report }: Feedback & { project?: Project }) {
+  const [name, setName] = useState(project?.name ?? "");
+  const [labels, setLabels] = useState(project?.labels.join("\n") ?? "");
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const classes = labels
+          .split(/[\n,]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        try {
+          const result = await api<{ id?: number }>(project ? "labels" : "project", {
+            name,
+            labels: classes,
+            project: project?.id,
+          });
+          finish(result.id ?? project?.id);
+        } catch (e) {
+          report((e as Error).message);
+        }
+      }}
+    >
+      {!project && (
+        <label>
+          Nombre del proyecto
+          <input
+            required
+            maxLength={80}
+            placeholder="Fauna del bosque"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+      )}
+      <label>
+        Clases
+        <textarea
+          rows={5}
+          value={labels}
+          required
+          onChange={(e) => setLabels(e.target.value)}
+          placeholder={"Persona=person\nCoche=car\nPerro=dog"}
+        />
+      </label>
+      <p>
+        Una por línea. Para YOLO preentrenado, añade el nombre inglés después de =. Por ejemplo, «Coche=car».
+        Puedes incluir más alias con otro =.
+      </p>
+      {project && (
+        <p>
+          Conserva el nombre y el orden de las clases existentes. Puedes editar alias y añadir clases al
+          final.
+        </p>
+      )}
+      <button className="primary" type="submit">
+        {project ? "Guardar clases" : "Crear proyecto"}
+        <ArrowRight />
+      </button>
+    </form>
+  );
+}
+
+export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) {
+  const [batch, setBatch] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [progress, setProgress] = useState<number>();
+  const [result, setResult] = useState("");
+  async function upload() {
+    let duplicates = 0,
+      errors = 0,
+      last = "";
+    setProgress(0);
+    for (const [i, file] of files.entries()) {
+      try {
+        const query = new URLSearchParams({ project: String(pid), name: file.name, batch: batch.trim() });
+        const row = await api<{ duplicate: boolean }>(`upload?${query}`, file);
+        if (row.duplicate) duplicates++;
+      } catch (e) {
+        errors++;
+        last = `${file.name} · ${(e as Error).message}`;
+      }
+      setProgress(i + 1);
+    }
+    if (duplicates || errors) {
+      setResult(
+        `${files.length - duplicates - errors} nuevas · ${duplicates} duplicadas · ${errors} fallidas. ${last}`,
+      );
+      report("");
+    } else finish();
+  }
+  return (
+    <div className="form">
+      <label className="drop">
+        <Upload size={24} />
+        {files.length === 1
+          ? "1 imagen seleccionada"
+          : files.length
+            ? `${files.length} imágenes seleccionadas`
+            : "Selecciona imágenes"}
+        <input
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          disabled={progress !== undefined}
+          onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+        />
+        <small>JPG, PNG o WebP · 32 MB y 36 Mpx por imagen</small>
+      </label>
+      <label>
+        Grupo de origen (opcional)
+        <input
+          maxLength={80}
+          disabled={progress !== undefined}
+          value={batch}
+          onChange={(e) => setBatch(e.target.value)}
+          placeholder="Vuelo 03, cámara sur…"
+        />
+      </label>
+      <p>
+        Las imágenes del mismo grupo siempre comparten partición. Deja el campo vacío para repartir las
+        imágenes por separado.
+      </p>
+      {result ? (
+        <>
+          <p>{result}</p>
+          <button type="button" className="primary" onClick={() => finish()}>
+            Terminar
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="primary"
+          disabled={!files.length || progress !== undefined}
+          onClick={upload}
+        >
+          {progress !== undefined ? `Importando ${progress} de ${files.length}` : "Importar imágenes"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const kinds = {
+  yolo: "YOLO local",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  anthropic: "Anthropic",
+  compatible: "Compatible con OpenAI",
+  detector: "Detector HTTP",
+};
+const examples = {
+  yolo: "yolo26n.pt",
+  openai: "gpt-4.1-mini",
+  anthropic: "claude-sonnet-4-5",
+  gemini: "gemini-2.5-flash",
+  compatible: "gemma3",
+  detector: "mi-detector",
+};
+export function Models({
+  configs,
+  setConfigs,
+  listing,
+  start,
+  hasPhoto,
+}: {
+  configs: Config[];
+  setConfigs: (cfg: Config[]) => void;
+  listing: Listing;
+  start: (scope: string) => Promise<void>;
+  hasPhoto: boolean;
+}) {
+  const [scope, setScope] = useState(hasPhoto ? "current" : "pending");
+  const [busy, setBusy] = useState(false);
+  const enabled = configs.filter((c) => c.enabled);
+  const external = enabled.filter((c) => c.kind !== "yolo");
+  const count =
+    scope === "current"
+      ? Number(hasPhoto)
+      : scope === "all"
+        ? listing.images.length
+        : listing.images.filter((i) => !i.reviewed).length;
+  function update(id: string, patch: Partial<Config>) {
+    setConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  }
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          await start(scope);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p>Activa uno o varios modelos. Cada uno genera su propia capa de propuestas.</p>
+      {configs.map((c) => (
+        <fieldset key={c.id}>
+          <div className="row">
+            <input
+              type="checkbox"
+              aria-label={`Activar ${kinds[c.kind]}`}
+              checked={c.enabled}
+              onChange={(e) => update(c.id, { enabled: e.target.checked })}
+            />
+            {c.kind === "yolo" ? <Cpu /> : <Cloud />}
+            <select
+              value={c.kind}
+              aria-label="Tipo de conexión"
+              onChange={(e) => {
+                const kind = e.target.value as Config["kind"];
+                update(c.id, {
+                  kind,
+                  model: examples[kind],
+                  url: kind === "compatible" ? "http://127.0.0.1:11434/v1/chat/completions" : "",
+                  key: "",
+                });
+              }}
+            >
+              {Object.entries(kinds).map(([v, n]) => (
+                <option key={v} value={v}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            {configs.length > 1 && (
+              <button
+                type="button"
+                title="Quitar conexión"
+                onClick={() => setConfigs(configs.filter((x) => x.id !== c.id))}
+              >
+                <Trash2 />
+              </button>
+            )}
+          </div>
+          {c.enabled &&
+            (c.kind === "yolo" ? (
+              <>
+                <label>
+                  Pesos
+                  <select value={c.model} onChange={(e) => update(c.id, { model: e.target.value })}>
+                    {listing.models.map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Confianza mínima · {Math.round(c.confidence * 100)} %
+                  <input
+                    type="range"
+                    min="0.01"
+                    max="0.99"
+                    step="0.01"
+                    value={c.confidence}
+                    onChange={(e) => update(c.id, { confidence: Number(e.target.value) })}
+                  />
+                </label>
+                <small>
+                  Los pesos oficiales se descargan si faltan. Añade tus propios archivos .pt de confianza en
+                  data/models.
+                </small>
+              </>
+            ) : (
+              <>
+                <label>
+                  Modelo de visión
+                  <input required value={c.model} onChange={(e) => update(c.id, { model: e.target.value })} />
+                </label>
+                {["compatible", "detector"].includes(c.kind) && (
+                  <label>
+                    URL completa del servicio
+                    <input
+                      type="url"
+                      required
+                      value={c.url}
+                      placeholder="https://ejemplo.com/detect"
+                      onChange={(e) => update(c.id, { url: e.target.value, key: "" })}
+                    />
+                  </label>
+                )}
+                <label>
+                  Clave API
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    required={!["compatible", "detector"].includes(c.kind)}
+                    value={c.key}
+                    onChange={(e) => update(c.id, { key: e.target.value })}
+                    placeholder="Solo en memoria"
+                  />
+                </label>
+              </>
+            ))}
+        </fieldset>
+      ))}
+      {configs.length < 6 && (
+        <button
+          type="button"
+          className="outline"
+          onClick={() =>
+            setConfigs([
+              ...configs,
+              { ...initial, id: crypto.randomUUID(), kind: "openai", model: examples.openai },
+            ])
+          }
+        >
+          <Plus />
+          Añadir modelo
+        </button>
+      )}
+      <label>
+        Procesar
+        <select value={scope} onChange={(e) => setScope(e.target.value)}>
+          {hasPhoto && <option value="current">Imagen actual</option>}
+          <option value="pending">Todas las pendientes</option>
+          <option value="all">Todo el proyecto</option>
+        </select>
+      </label>
+      {external.length > 0 && (
+        <p className="warning">
+          Se enviarán copias de las imágenes y clases a los servicios elegidos. Puede haber costes. Las claves
+          se olvidan al recargar la página.
+        </p>
+      )}
+      <button className="primary" disabled={busy || !enabled.length || !count} type="submit">
+        <Scan />
+        Autoetiquetar · {count} × {enabled.length}
+      </button>
+    </form>
+  );
+}
+
+export function Training({ pid, listing, finish, report }: Feedback & { pid: number; listing: Listing }) {
+  const [model, setModel] = useState("yolo26n.pt"),
+    [epochs, setEpochs] = useState(30),
+    [size, setSize] = useState(640),
+    [device, setDevice] = useState("cpu");
+  const [busy, setBusy] = useState(false);
+  const valid = listing.images.filter((i) => i.reviewed && i.count);
+  const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          await api("train", { project: pid, model, epochs, size, device });
+          finish();
+        } catch (e) {
+          report((e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p>
+        Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente
+        entrenamiento.
+      </p>
+      <label>
+        Modelo inicial
+        <select value={model} onChange={(e) => setModel(e.target.value)}>
+          {listing.models.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </label>
+      <div className="two">
+        <label>
+          Épocas
+          <input
+            required
+            type="number"
+            min={1}
+            max={1000}
+            value={epochs || ""}
+            onChange={(e) => setEpochs(+e.target.value)}
+          />
+        </label>
+        <label>
+          Resolución
+          <select value={size} onChange={(e) => setSize(+e.target.value)}>
+            {[128, 320, 640, 960, 1280].map((n) => (
+              <option key={n} value={n}>
+                {n} px
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        Dispositivo
+        <select value={device} onChange={(e) => setDevice(e.target.value)}>
+          <option value="cpu">CPU</option>
+          <option value="mps">Apple Silicon · MPS</option>
+          <option value="0">NVIDIA · CUDA 0</option>
+        </select>
+      </label>
+      {!ready && (
+        <p className="warning">
+          Hace falta una imagen aprobada con cajas en entrenamiento y otra en validación. Puedes elegir la
+          partición en el editor.
+        </p>
+      )}
+      <button className="primary" type="submit" disabled={!ready || busy}>
+        <Check />
+        Iniciar entrenamiento
+      </button>
+    </form>
+  );
+}

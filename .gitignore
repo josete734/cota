@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+.venv/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+.env*
+.DS_Store
+.gstack/
+data/
+runs/
+*.pt
+*.onnx
+*.sqlite*
+next-env.d.ts

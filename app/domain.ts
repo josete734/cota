@@ -1,0 +1,122 @@
+export type Label = string;
+export type Point = { x: number; y: number };
+export type Box = Point & { w: number; h: number; label: Label; score?: number; ref?: string };
+export type Split = "train" | "val" | "test";
+export type Photo = {
+  id: number;
+  name: string;
+  width: number;
+  height: number;
+  batch: string;
+  split: Split;
+  reviewed: number;
+  version: number;
+  count: number;
+  predictions: number;
+};
+export type Job = {
+  id: number;
+  kind: "train" | "predict";
+  source: string;
+  status: "done" | "queued" | "running" | "stopping" | "stopped" | "partial" | "error";
+  done: number;
+  total: number;
+  errors: number;
+  message: string;
+  created: string;
+};
+export type Listing = { images: Photo[]; jobs: Job[]; models: string[] };
+export type Project = { id: number; name: string; labels: string[] };
+export type Prediction = { job: number; source: string; boxes: Box[]; error: string };
+export type Detail = { image: Photo & { boxes: Box[] }; predictions: Prediction[] };
+export type Config = {
+  id: string;
+  enabled: boolean;
+  kind: "yolo" | "openai" | "anthropic" | "gemini" | "compatible" | "detector";
+  model: string;
+  confidence: number;
+  url: string;
+  key: string;
+};
+export const initial: Config = {
+  id: "base",
+  kind: "yolo",
+  model: "yolo26n.pt",
+  confidence: 0.25,
+  enabled: true,
+  url: "",
+  key: "",
+};
+export const splits = { train: "Entrenamiento", val: "Validación", test: "Prueba" };
+export const states = {
+  done: "Completada",
+  queued: "En cola",
+  running: "En curso",
+  stopping: "Deteniendo",
+  stopped: "Interrumpida",
+  partial: "Parcial",
+  error: "Error",
+};
+export function pending(j: Job) {
+  return ["queued", "running", "stopping"].includes(j.status);
+}
+export function clamp(n: number, min = 0, max = 1) {
+  return Math.max(min, Math.min(n, max));
+}
+export function rectangle(a: Point, b: Point, label: string): Box {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    w: Math.abs(a.x - b.x),
+    h: Math.abs(a.y - b.y),
+    label,
+  };
+}
+export function move(box: Box, dx: number, dy: number) {
+  return { ...box, x: clamp(box.x + dx, 0, 1 - box.w), y: clamp(box.y + dy, 0, 1 - box.h) };
+}
+export function iou(a: Box, b: Box) {
+  const intersection =
+    Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+    Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return intersection / (a.w * a.h + b.w * b.h - intersection);
+}
+export function merge(boxes: Box[], proposals: Box[]) {
+  const result = boxes.slice();
+  for (const b of proposals)
+    if (!result.some((a) => (a.ref && a.ref === b.ref) || (a.label === b.label && iou(a, b) >= 0.65)))
+      result.push(b);
+  return result;
+}
+export function votes(candidate: Box, source: Prediction, predictions: Prediction[]) {
+  const agreeing = new Set(
+    predictions
+      .filter((p) => p.boxes.some((b) => b.label === candidate.label && iou(candidate, b) >= 0.5))
+      .map((p) => p.source),
+  );
+  agreeing.add(source.source);
+  return agreeing.size;
+}
+export function color(labels: string[], label: string) {
+  return ["#a6ef68", "#6ad6ff", "#ffc364", "#ff92c4", "#b5a4ff", "#51f0cf"][
+    Math.max(0, labels.indexOf(label)) % 6
+  ];
+}
+export async function api<T>(url: string, body?: unknown): Promise<T> {
+  const response = await fetch(
+    `/api/${url}`,
+    body === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "POST",
+          headers: {
+            "X-Cota": "1",
+            "Content-Type": body instanceof File ? "application/octet-stream" : "application/json",
+          },
+          body: body instanceof File ? body : JSON.stringify(body),
+        },
+  );
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || "Falló la operación.");
+  return value;
+}
