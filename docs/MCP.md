@@ -20,24 +20,18 @@ Register a local stdio server named `cota` with the following fields. In T3 Code
 
 ### OpenCode
 
-Merge this server into your existing MCP configuration. If another tool generates your configuration, update its source. Restart the client after changing the environment.
+Run the following command from the installation directory. OpenCode writes the entry in the configuration format used by your client. If a separate tool generates your configuration, register the server in that source instead.
 
-```json
-{
-  "mcp": {
-    "cota": {
-      "type": "local",
-      "command": ["/opt/cota/.venv/bin/python", "-m", "cota.mcp_server"],
-      "environment": {
-        "PYTHONPATH": "/opt/cota",
-        "COTA_URL": "http://127.0.0.1:4918",
-        "COTA_MCP_READ_ONLY": "1"
-      },
-      "enabled": true
-    }
-  }
-}
+```sh
+opencode mcp add cota --global \
+  --env "PYTHONPATH=$PWD" \
+  --env COTA_URL=http://127.0.0.1:4918 \
+  --env COTA_MCP_READ_ONLY=1 \
+  -- "$PWD/.venv/bin/python" -m cota.mcp_server
+opencode mcp list
 ```
+
+Look for `cota` with status `connected`. OpenCode 2.6.4 stores the entry under `mcp.servers.cota`. Set `COTA_MCP_READ_ONLY` to `0` in the server environment and reconnect when you want to enable all 13 tools.
 
 ## Check the connection
 
