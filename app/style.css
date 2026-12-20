@@ -2,14 +2,14 @@
 @source "./";
 
 :root {
-  --ink: #1d2521;
-  --faint: #677068;
-  --rule: #dfe3dd;
-  --paper: #f6f7f3;
-  --accent: #fa612e;
-  --accentText: #b23a14;
-  --tint: #fff0e7;
-  --green: #206849;
+  --ink: #172635;
+  --faint: #617184;
+  --rule: #dfe5eb;
+  --paper: #f5f7fa;
+  --accent: #06736f;
+  --accentText: #086862;
+  --tint: #e2f5f2;
+  --green: var(--accent);
   --top: 65px;
 }
 * {
@@ -20,7 +20,10 @@ body {
   color: var(--ink);
   background: var(--paper);
   font:
-    14px / 1.45 "Avenir Next",
+    14px / 1.45 "Inter",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Helvetica Neue",
     "Segoe UI",
     Arial,
     sans-serif;
@@ -65,18 +68,18 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #d24c18;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .primary {
-  color: #211d15;
+  color: white;
   background: var(--accent);
   padding: 10px 16px;
   font-weight: 650;
   min-height: 39px;
 }
 .primary:hover:not(:disabled) {
-  background: #ff794b;
+  background: var(--accentText);
 }
 .outline {
   background: #fff;
@@ -190,7 +193,7 @@ nav,
   line-height: 1;
 }
 .brand svg {
-  color: #f35a24;
+  color: var(--accent);
 }
 .switch {
   border-left: 1px solid var(--rule);
@@ -247,61 +250,6 @@ nav button.current {
 }
 .loading {
   height: 100dvh;
-}
-.welcome {
-  display: grid;
-  grid-template-columns: 1fr 0.95fr;
-  align-items: center;
-  gap: 6vw;
-  max-width: 1320px;
-  padding: 5vw;
-  margin: 0 auto;
-  min-height: calc(100dvh - var(--top));
-}
-.welcome h1 {
-  font-size: clamp(44px, 4.95vw, 73px);
-  line-height: 1.02;
-  letter-spacing: -0.069em;
-  margin: 28px 0 24px;
-  font-weight: 620;
-}
-.welcome em {
-  font-family: Georgia, serif;
-  font-weight: 400;
-  color: #be481d;
-  letter-spacing: -0.065em;
-}
-.welcome p {
-  font-size: 18px;
-  max-width: 435px;
-  color: #555f57;
-}
-.welcome .actions {
-  margin: 32px 0 15px;
-}
-.actions button {
-  min-height: 44px;
-  padding: 10px 16px;
-}
-.eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #42634e;
-}
-.eyebrow span {
-  background: #398259;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.art {
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 18px 48px -20px #234d3933;
-  transform: rotate(1.6deg);
 }
 .studio {
   display: grid;
@@ -397,7 +345,7 @@ progress::-moz-progress-bar {
   border-left: 3px solid transparent;
 }
 .photo.focused {
-  background: #fff3ec;
+  background: var(--tint);
   border-left-color: var(--accent);
 }
 .photo span {
@@ -441,7 +389,7 @@ progress::-moz-progress-bar {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: #252a28;
+  background: #142331;
   color: #f8faf8;
 }
 .filebar,
@@ -460,17 +408,17 @@ progress::-moz-progress-bar {
 }
 .workspace button:hover:not(:disabled),
 .workspace .chosen {
-  background: #454c47;
+  background: #294155;
   color: white;
 }
 .workspace button {
   padding: 6px 8px;
 }
 .workspace .chosen {
-  color: #ffaf8a;
+  color: #c8f89d;
 }
 .tools select {
-  background: #343b36;
+  background: #233747;
   color: white;
   border: 1px solid #505651;
   max-width: 155px;
@@ -485,8 +433,8 @@ progress::-moz-progress-bar {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background-color: #191e1c;
-  background-image: radial-gradient(#303633 0.8px, transparent 1px);
+  background-color: #0c1822;
+  background-image: radial-gradient(#243744 0.8px, transparent 1px);
   background-size: 16px 16px;
   overscroll-behavior: contain;
 }

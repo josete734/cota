@@ -1,4 +1,11 @@
-# Cota 0.2.0
+# Cota 0.3.0
+
+- Cota Web en Cloudflare con inicio de sesión compartido con Cometa y almacenamiento en el navegador por cuenta. Copias de proyectos en ZIP.
+- Nuevo estudio con ilustración de costa, panel de proyectos, favoritos, archivo, búsqueda, lista y preferencias de aspecto y entrenamiento.
+- Google Colab desde ambos modos, con un cuaderno público, un paquete de entrenamiento y vuelta de métricas por clase a Actividad.
+- La edición local sigue funcionando sin cuenta con Python y YOLO. Los proyectos existentes conservan sus identificadores y sus imágenes.
+
+## 0.2.0
 
 - Biblioteca de imágenes CC0 con Openverse, Wikimedia Commons y The Met. Guarda las fuentes y revalida la ficha al importar.
 - Panel de calidad con cobertura por clase, particiones, tamaños, posición y revisión de posibles errores.

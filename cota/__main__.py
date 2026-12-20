@@ -82,7 +82,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path):
         q = self.query
-        if path == "/api/projects":
+        if path == "/api/session":
+            self.send_json(dict(cloud=False, authenticated=True, account="local", name="Equipo local"))
+        elif path == "/api/projects":
             self.send_json(self.ws.projects())
         elif path == "/api/list":
             self.send_json(self.ws.listing(int(q["project"])))
@@ -154,6 +156,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             return self.queue.stop(payload["job"])
         pid = int(payload["project"])
+        if path == "/api/configure":
+            return self.ws.configure(pid, payload["changes"])
         if path == "/api/library":
             self.ws.project(pid)
             return library.search(payload["provider"],payload["term"],payload["page"])

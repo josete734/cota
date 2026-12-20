@@ -61,6 +61,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, labels TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_settings (
+ project INTEGER PRIMARY KEY REFERENCES projects(id), description TEXT NOT NULL DEFAULT '',
+ favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS images (
  id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id), name TEXT NOT NULL,
  digest TEXT NOT NULL, width INTEGER, height INTEGER, batch TEXT NOT NULL, split TEXT NOT NULL,
@@ -108,7 +112,30 @@ class Workspace:
 
     def projects(self):
         with self.db() as db:
-            return [serialize(r, "labels") for r in db.execute("SELECT * FROM projects ORDER BY id DESC")]
+            return [serialize(r, "labels") for r in db.execute("""
+                SELECT p.*, coalesce(s.description,'') description, coalesce(s.favorite,0) favorite,
+                 coalesce(s.archived,0) archived, count(i.id) total, coalesce(sum(i.reviewed),0) approved,
+                 coalesce(sum(json_array_length(i.boxes)),0) boxes, min(i.id) cover
+                FROM projects p LEFT JOIN project_settings s ON s.project=p.id
+                LEFT JOIN images i ON i.project=p.id GROUP BY p.id ORDER BY p.id DESC""")]
+
+    def configure(self, pid, changes):
+        require(isinstance(changes,dict) and changes and
+                set(changes) <= {"name","description","favorite","archived"},"Ajustes inválidos.")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            require(db.execute("SELECT 1 FROM projects WHERE id=?",(pid,)).fetchone(),"Proyecto inexistente.")
+            db.execute("INSERT OR IGNORE INTO project_settings(project) VALUES (?)",(pid,))
+            if "name" in changes:
+                db.execute("UPDATE projects SET name=? WHERE id=?",(clean(changes["name"]),pid))
+            if "description" in changes:
+                description = changes["description"]
+                db.execute("UPDATE project_settings SET description=? WHERE project=?",
+                           ("" if description == "" else clean(description,180),pid))
+            for field in ("favorite","archived"):
+                if field in changes:
+                    require(type(changes[field]) is bool, "Ajuste inválido.")
+                    db.execute(f"UPDATE project_settings SET {field}=? WHERE project=?",(changes[field],pid))
 
     def project(self, pid):
         with self.db() as db:

@@ -30,6 +30,7 @@ import {
   splits,
   votes,
 } from "./domain";
+import { PhotoImage } from "./photo";
 
 type Drag = { start: Point; index: number; box?: Box; anchor?: Point };
 type Props = {
@@ -275,7 +276,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                 setTemp(undefined);
               }}
             >
-              <img alt={photo.name} src={`/api/image?id=${photo.id}`} draggable={false} />
+              <PhotoImage id={photo.id} name={photo.name} />
               {shown && proposals.map((b, i) => overlay(b, i, true))}
               {boxes.map((b, i) => overlay(temp && drag.current?.index === i ? temp : b, i))}
               {temp && drag.current?.index === -1 && overlay(temp, -1)}

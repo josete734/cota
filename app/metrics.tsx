@@ -7,7 +7,7 @@ type Key = keyof typeof fields;
 type Scores = Record<Key, number | null>;
 type Result = Scores & { classes: (Scores & { name: string })[]; error?: string };
 type Point = Scores & { epoch: number; loss: number | null; valLoss: number | null };
-type Run = {
+export type Run = {
   series: Point[];
   config: null | {
     version: string;
@@ -60,8 +60,6 @@ function ScoreTable({ values, title }: { values: Result; title: string }) {
 export function Metrics({ pid, job }: { pid: number; job: Job }) {
   const [run, setRun] = useState<Run>();
   const [error, setError] = useState("");
-  const [field, select] = useState<Key | "loss" | "valLoss">("map");
-  const [index, focus] = useState<number>();
   const url = `run?project=${pid}&job=${job.id}&v=${job.done}-${job.status}`;
   useEffect(() => {
     let alive = true;
@@ -81,7 +79,13 @@ export function Metrics({ pid, job }: { pid: number; job: Job }) {
     return (
       <p>{pending(job) ? "Preparando el entrenamiento…" : "Sin métricas detalladas para esta ejecución."}</p>
     );
+  return <RunDetails run={run} job={job} />;
+}
+export function RunDetails({ run, job }: { run: Run; job?: Job }) {
+  const [field, select] = useState<Key | "loss" | "valLoss">("map");
+  const [index, focus] = useState<number>();
   const { series, config: c } = run;
+  if (!c) return null;
   const max = Math.max(1, ...series.map((p) => p[field] ?? 0));
   const x = (i: number) => (series.length === 1 ? 300 : (600 * i) / (series.length - 1));
   const y = (p: Point) => 124 - (118 * (p[field] ?? 0)) / max;
@@ -96,13 +100,13 @@ export function Metrics({ pid, job }: { pid: number; job: Job }) {
           {c.images} fotos · {c.boxes} cajas
         </small>
         <div className="grow" />
-        {job.status === "done" && (
+        {job?.status === "done" && (
           <a href={`/api/model?job=${job.id}`}>
             <Download />
             Modelo y métricas
           </a>
         )}
-        {series.length > 0 && (
+        {job && series.length > 0 && (
           <a href={`/api/curve?job=${job.id}`}>
             <Download /> CSV
           </a>

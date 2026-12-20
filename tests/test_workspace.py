@@ -208,3 +208,19 @@ class WorkspaceTests(unittest.TestCase):
                              headers={"X-Cota":"1"})) as response:
             self.assertFalse(json.load(response)["duplicate"])
         self.assertEqual(len(self.w.listing(self.pid)["images"]),1)
+
+
+class ProjectSettingsTests(unittest.TestCase):
+    def test_project_preferences_survive_reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            space = Workspace(folder)
+            pid = space.create("A", ["Car"])
+            space.configure(pid, {"name":"Road", "description":"April", "favorite":True, "archived":True})
+            item = Workspace(folder).projects()[0]
+            self.assertEqual((item["name"],item["description"],item["favorite"],item["archived"]),("Road","April",1,1))
+            self.assertEqual((item["total"],item["approved"],item["boxes"]),(0,0,0))
+            space.configure(pid, {"archived":False})
+            self.assertEqual(space.projects()[0]["archived"],0)
+            with self.assertRaises(Invalid):
+                space.configure(pid, {"name":"", "archived":True})
+            self.assertEqual(space.projects()[0]["name"],"Road")

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./style.css";
+import "./studio.css";
 
 export const metadata: Metadata = {
   title: "Cota · Estudio de visión",

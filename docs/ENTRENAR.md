@@ -1,8 +1,10 @@
 # Cómo preparar tu primer detector
 
+Para entrenar en Google usa la [guía de Cota Web y Colab](WEB.md). Los pasos de CPU que siguen corresponden a la instalación local.
+
 ## Probarlo sin recopilar datos
 
-Pulsa **Entrenar con 60 imágenes sintéticas** en la portada o **Ejemplo de entrenamiento** en el selector de proyectos. Cota genera cuatro clases geométricas y conoce sus cajas exactas. El conjunto tiene 42 imágenes de entrenamiento, 12 de validación y 6 de prueba. Seis de las 60 no contienen objetos.
+Pulsa **Crear ejemplo** en la portada o **Ejemplo de entrenamiento** en el selector de proyectos. Cota genera cuatro clases geométricas y conoce sus cajas exactas. El conjunto tiene 42 imágenes de entrenamiento, 12 de validación y 6 de prueba. Seis de las 60 no contienen objetos.
 
 En **Dataset → Entrenar YOLO**, elige YOLO26n, 36 épocas, 128 px, CPU y lote 8. Para este ejemplo puedes activar la evaluación final. La primera descarga del modelo necesita Internet. La generación de las imágenes y el entrenamiento se ejecutan en tu máquina. En **Actividad** podrás consultar métricas, descargar el modelo o seleccionarlo desde **Autoetiquetar**.
 

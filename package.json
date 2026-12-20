@@ -1,6 +1,6 @@
 {
   "name": "cota-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "packageManager": "pnpm@12.30.1",
@@ -8,8 +8,8 @@
     "build": "next build --webpack",
     "start": ".venv/bin/python -m cota",
     "dev": "pnpm build && pnpm start",
-    "test": "vitest run && .venv/bin/python -m unittest discover -s tests -v",
-    "check": "biome check app tests/*.ts && tsc --noEmit",
+    "test": "vitest run --exclude tests/cloud.test.mjs && node --test tests/cloud.test.mjs && .venv/bin/python -m unittest discover -s tests -v",
+    "check": "biome check app tests/*.ts tests/*.mjs cloud/*.mjs && tsc --noEmit",
     "smoke": ".venv/bin/python tests/smoke.py"
   },
   "dependencies": {

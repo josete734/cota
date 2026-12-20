@@ -1,6 +1,9 @@
 import { ArrowRight, Check, Cloud, Cpu, Plus, Scan, Trash2, Upload, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Config, initial, type Listing, type Project } from "./domain";
+import { buildPackage, ColabSteps } from "./colab";
+import { api, type Config, datasetFile, initial, type Listing, type Project } from "./domain";
+import type { Preferences } from "./preferences";
+import { download } from "./zip";
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -190,12 +193,14 @@ const examples = {
   detector: "mi-detector",
 };
 export function Models({
+  cloud,
   configs,
   setConfigs,
   listing,
   start,
   hasPhoto,
 }: {
+  cloud: boolean;
   configs: Config[];
   setConfigs: (cfg: Config[]) => void;
   listing: Listing;
@@ -251,11 +256,13 @@ export function Models({
                 });
               }}
             >
-              {Object.entries(kinds).map(([v, n]) => (
-                <option key={v} value={v}>
-                  {n}
-                </option>
-              ))}
+              {Object.entries(kinds)
+                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic"].includes(k))
+                .map(([v, n]) => (
+                  <option key={v} value={v}>
+                    {n}
+                  </option>
+                ))}
             </select>
             {configs.length > 1 && (
               <button
@@ -352,8 +359,9 @@ export function Models({
       </label>
       {external.length > 0 && (
         <p className="warning">
-          Se enviarán copias de las imágenes y clases a los servicios elegidos. Puede haber costes. Las claves
-          se olvidan al recargar la página.
+          Se enviarán copias de las imágenes y clases a los servicios elegidos.{" "}
+          {cloud ? "La conexión se hace desde el navegador. Usa una clave propia y restringida." : ""} Puede
+          haber costes. Las claves se olvidan al recargar la página.
         </p>
       )}
       <button className="primary" disabled={busy || !enabled.length || !count} type="submit">
@@ -364,28 +372,61 @@ export function Models({
   );
 }
 
-export function Training({ pid, listing, finish, report }: Feedback & { pid: number; listing: Listing }) {
+export function Training({
+  pid,
+  listing,
+  finish,
+  report,
+  prefs,
+  cloud,
+}: Feedback & { pid: number; listing: Listing; prefs: Preferences; cloud: boolean }) {
   const [model, setModel] = useState("yolo26n.pt"),
-    [epochs, setEpochs] = useState(30),
-    [size, setSize] = useState(640),
-    [device, setDevice] = useState("cpu");
+    [epochs, setEpochs] = useState(prefs.epochs),
+    [size, setSize] = useState(prefs.size),
+    [device, setDevice] = useState(prefs.device);
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState({
-    batch: 2,
+    batch: prefs.batch,
     seed: 0,
     patience: 20,
     mosaic: 1,
     flip: 0.5,
     evaluate: false,
   });
+  const [prepared, packageName] = useState("");
+  const colab = device === "colab";
   const valid = listing.images.filter((i) => i.reviewed && i.count);
   const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
+  if (prepared)
+    return (
+      <div className="form">
+        <ColabSteps name={prepared} />
+        <button type="button" className="outline" onClick={() => packageName("")}>
+          Cambiar parámetros
+        </button>
+        <button type="button" className="primary" onClick={() => finish()}>
+          Ir a Actividad
+        </button>
+      </div>
+    );
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
         try {
+          if (colab) {
+            const result = await buildPackage(await datasetFile(pid, "yolo"), {
+              model,
+              epochs,
+              size,
+              options,
+            });
+            const filename = `cota-${result.version}.zip`;
+            download(result.data, filename);
+            packageName(filename);
+            return;
+          }
           await api("train", { project: pid, model, epochs, size, device, options });
           finish();
         } catch (e) {
@@ -395,14 +436,40 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
         }
       }}
     >
+      <div className="radios">
+        {!cloud && (
+          <button
+            type="button"
+            className="outline"
+            aria-pressed={!colab}
+            onClick={() => setDevice(prefs.device === "colab" ? "cpu" : prefs.device)}
+          >
+            <Cpu />
+            Este equipo
+          </button>
+        )}
+        <button
+          type="button"
+          className="outline"
+          aria-pressed={colab}
+          onClick={() => {
+            setDevice("colab");
+            if (!["yolo26n.pt", "yolo11n.pt"].includes(model)) setModel("yolo26n.pt");
+          }}
+        >
+          <Cloud />
+          Google Colab
+        </button>
+      </div>
       <p>
-        Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente
-        entrenamiento.
+        {colab
+          ? "Descarga las imágenes aprobadas, las cajas y los ajustes en un ZIP. Tú decides cuándo subirlo al cuaderno de Google. La GPU depende de la disponibilidad."
+          : "Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente entrenamiento."}
       </p>
       <label>
         Modelo inicial
         <select value={model} onChange={(e) => setModel(e.target.value)}>
-          {listing.models.map((m) => (
+          {(colab ? ["yolo26n.pt", "yolo11n.pt"] : listing.models).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </select>
@@ -430,14 +497,16 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
           </select>
         </label>
       </div>
-      <label>
-        Dispositivo
-        <select value={device} onChange={(e) => setDevice(e.target.value)}>
-          <option value="cpu">CPU</option>
-          <option value="mps">Apple Silicon · MPS</option>
-          <option value="0">NVIDIA · CUDA 0</option>
-        </select>
-      </label>
+      {!colab && (
+        <label>
+          Dispositivo
+          <select value={device} onChange={(e) => setDevice(e.target.value)}>
+            <option value="cpu">CPU</option>
+            <option value="mps">Apple Silicon · MPS</option>
+            <option value="0">NVIDIA · CUDA 0</option>
+          </select>
+        </label>
+      )}
       <details className="advanced">
         <summary>Ajustes avanzados</summary>
         <div className="two">
@@ -490,7 +559,7 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
       )}
       <button className="primary" type="submit" disabled={!ready || busy}>
         <Check />
-        Iniciar entrenamiento
+        {busy ? "Preparando…" : colab ? "Preparar ZIP para Colab" : "Iniciar entrenamiento"}
       </button>
     </form>
   );

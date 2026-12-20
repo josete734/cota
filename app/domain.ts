@@ -27,7 +27,19 @@ export type Job = {
   created: string;
 };
 export type Listing = { images: Photo[]; jobs: Job[]; models: string[] };
-export type Project = { id: number; name: string; labels: string[] };
+export type Project = {
+  id: number;
+  name: string;
+  labels: string[];
+  total: number;
+  approved: number;
+  boxes: number;
+  cover: number | null;
+  description: string;
+  favorite: number;
+  archived: number;
+};
+export type Session = { cloud: boolean; authenticated: boolean; account: string; name: string };
 export type Prediction = { job: number; source: string; boxes: Box[]; error: string };
 export type Detail = { image: Photo & { boxes: Box[] }; predictions: Prediction[] };
 export type Config = {
@@ -104,6 +116,7 @@ export function color(labels: string[], label: string) {
   ];
 }
 export async function api<T>(url: string, body?: unknown): Promise<T> {
+  if (offlineStore && url !== "session") return (await import("./browser")).request(url, body) as Promise<T>;
   const response = await fetch(
     `/api/${url}`,
     body === undefined
@@ -120,4 +133,19 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || "Falló la operación.");
   return value;
+}
+
+export async function datasetFile(pid: number, kind: string) {
+  if (browserOnly()) return (await import("./browser")).exportData(pid, kind);
+  const result = await fetch(`/api/export?project=${pid}&format=${kind}`);
+  if (!result.ok) throw new Error((await result.json()).error || "No se pudo preparar el dataset.");
+  return result.blob();
+}
+let offlineStore = false;
+export function browserOnly() {
+  return offlineStore;
+}
+export async function activateBrowser(account: string) {
+  await (await import("./browser")).connect(account);
+  offlineStore = true;
 }

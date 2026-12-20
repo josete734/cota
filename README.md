@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/cota.svg" alt="Cota · Estudio local de visión" width="100%">
+  <img src="docs/cota.svg" alt="Cota · Estudio de visión" width="100%">
 </p>
 
 <p align="center">
@@ -11,9 +11,27 @@
 <p align="center"><b>Compara detecciones, corrige cajas y entrena tu propio YOLO en el navegador.</b></p>
 <p align="center"><a href="#instalación">Instalación</a> · <a href="docs/ENTRENAR.md">Primer entrenamiento</a> · <a href="docs/FUENTES.md">Imágenes y licencias</a> · <a href="RESEARCH.md">Investigación</a></p>
 
-![Editor de Cota con cuatro propuestas del modelo entrenado en el ejemplo local](docs/editor.png)
+<p align="center"><a href="https://entrena.cometapp.org"><b>Abrir Cota Web</b></a> · <a href="https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb">Entrenar en Colab</a></p>
 
-Cota es un estudio de detección de objetos para una persona. El servicio local guarda tus proyectos en SQLite, ejecuta las tareas aunque cierres la pestaña y mantiene las propuestas originales separadas de tus decisiones.
+Cota organiza tus proyectos de detección de objetos. Puedes revisar las propuestas de varios modelos, preparar el dataset y entrenar un detector en tu equipo o en Google Colab.
+
+| | [Cota Web](https://entrena.cometapp.org) | [Aplicación local](https://github.com/josete734/cota/releases/latest) |
+| --- | --- | --- |
+| Acceso | Cuenta Cometa con GitHub o Google | Sin cuenta |
+| Datos | En el navegador por cuenta y equipo | En una carpeta local con SQLite |
+| Autoetiquetado | OpenAI, Gemini y Claude desde la pestaña | Además YOLO y servicios propios en segundo plano |
+| Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA o Colab |
+| Copia | Editar proyecto → Descargar copia | Copia del directorio de datos con la app detenida |
+
+En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde Configuración.
+
+![Proyectos con una muestra generada en el navegador](docs/proyectos.png)
+
+## En el navegador
+
+[Entra con Cometa](https://entrena.cometapp.org) y pulsa **Crear ejemplo → Dataset → Entrenar YOLO → Google Colab**. Elige tus parámetros y abre el [cuaderno público](https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb). Ejecuta las celdas, selecciona el ZIP y recupera el informe en **Actividad**. Google asigna el cómputo según disponibilidad. Los proyectos web permanecen en el dispositivo. [Cómo hacer una copia y entrenar](docs/WEB.md).
+
+![Acceso a Cota Web](docs/acceso.png)
 
 | Quiero… | En Cota |
 | --- | --- |
@@ -25,6 +43,8 @@ Cota es un estudio de detección de objetos para una persona. El servicio local 
 | Llevarme el trabajo | Descarga anotaciones, pesos, parámetros, métricas y fuentes de las imágenes. |
 
 ## Instalación
+
+La edición local funciona sin cuenta y ejecuta la cola de trabajo mientras el servicio de Python siga activo. Las instrucciones siguientes corresponden a esta edición.
 
 Se ha probado localmente en macOS Apple Silicon con Python 3.12, Node 24 y pnpm 12. Con estos runtimes instalados mediante mise, ejecuta lo siguiente.
 
@@ -46,11 +66,13 @@ Puedes cerrar la pestaña mientras se procesan las imágenes. El proceso de Pyth
 
 ### Entrenar en local con datos sintéticos
 
-Pulsa **Entrenar con 60 imágenes sintéticas**. Desde un proyecto existente usa **Ejemplo de entrenamiento** en el selector superior. Se generan 195 cajas y seis escenas negativas. Abre **Dataset → Entrenar YOLO**. La [guía de entrenamiento](docs/ENTRENAR.md) explica cómo reproducir la prueba en CPU, interpretar las curvas y pasar a tus propias fotos.
+Pulsa **Crear ejemplo**. Desde un proyecto existente usa **Ejemplo de entrenamiento** en el selector superior. Se generan 195 cajas y seis escenas negativas. Abre **Dataset → Entrenar YOLO**. La [guía de entrenamiento](docs/ENTRENAR.md) explica cómo reproducir la prueba en CPU, interpretar las curvas y pasar a tus propias fotos.
 
 ![Distribución de clases, control previo y mapa de posiciones del ejemplo generado](docs/dataset.png)
 
 ### Probar el etiquetado automático
+
+![Revisión de una escena sintética en el estudio](docs/estudio.png)
 
 1. Pulsa **Probar con dos fotos**. Cota toma dos fotos de ejemplo del paquete Ultralytics y usa YOLO26n. Los pesos oficiales pequeños se descargan en el primer uso si faltan. Para trabajar sin red, deja los pesos de confianza en `data/models/` antes de empezar.
 2. En **Etiquetar**, selecciona las propuestas correctas. Pulsa **Aceptar sin duplicados** para incorporar las restantes de la vista, omitiendo las de la misma clase que se solapen al menos un 65 % según IoU. Revisa los falsos positivos y los objetos que faltan.
@@ -106,7 +128,7 @@ Las coordenadas se normalizan entre 0 y 1 con origen en la esquina superior izqu
 
 Con varios resultados, el selector de propuestas permite alternar pasadas o **Comparar últimos resultados**. La comparación toma la última pasada por combinación de tipo y nombre de modelo. El indicador ×2, ×3… cuenta fuentes que coinciden en la clase y alcanzan IoU ≥ 0,50. Esto indica coincidencia geométrica. Dos modelos pueden omitir el mismo objeto o cometer el mismo error. Los porcentajes de confianza de modelos diferentes no están calibrados entre sí.
 
-## Privacidad y almacenamiento
+## Privacidad y almacenamiento local
 
 El servicio escucha únicamente en la interfaz local y carece de cuentas. Úsalo en un equipo de confianza. Evita publicarlo en una red o detrás de un proxy. Las conexiones externas requieren HTTPS, salvo los servidores de la propia máquina. Elige únicamente URL de confianza.
 
@@ -115,6 +137,8 @@ Las claves viven en la pestaña y en la memoria del trabajo. Al recargar debes v
 SQLite, imágenes, pesos y versiones se guardan bajo `data/`, excluido de Git. Detén Cota antes de hacer una copia de esa carpeta. Cada entrenamiento guarda la versión del dataset, el registro y las métricas en `data/runs/N/`. Las imágenes de cada versión pueden usar enlaces físicos. Evita modificar esos archivos en el sitio.
 
 ## Desarrollo
+
+El [Worker de Cloudflare](cloud/README.md) sirve la edición web. El almacenamiento de navegador se implementa en [browser.ts](app/browser.ts). El [cuaderno](notebooks/Cota.ipynb) es autocontenido.
 
 Next.js 16 exporta la interfaz estática en `out/`. Python sirve esos archivos y la API desde el mismo puerto. El núcleo usa SQLite, una cola de hilos y un proceso independiente por entrenamiento. Al modificar la web vuelve a compilar con `pnpm build`. Los conectores están en [providers.py](cota/providers.py), el formato de datos en [dataset.py](cota/dataset.py) y la ejecución en [jobs.py](cota/jobs.py).
 

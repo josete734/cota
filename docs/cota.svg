@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1160" height="250" viewBox="0 0 1160 250" role="img" aria-labelledby="name">
-  <title id="name">Cota · Estudio local de visión</title>
+  <title id="name">Cota · Estudio de visión · Web y local</title>
   <defs>
     <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#cfe6cf" opacity=".22"/></pattern>
   </defs>
-  <rect width="1160" height="250" rx="22" fill="#183d32"/>
+  <rect width="1160" height="250" rx="22" fill="#112333"/>
   <rect width="1160" height="250" rx="22" fill="url(#grid)"/>
-  <g transform="translate(48 70) scale(3.2)" fill="none" stroke="#ff7541" stroke-width="3.5">
+  <g transform="translate(48 70) scale(3.2)" fill="none" stroke="#daff85" stroke-width="3.5">
     <path d="M12 4H4v8m16-8h8v8M4 20v8h8m16-8v8h-8"/><path d="M21 13a6 6 0 1 0 0 6"/>
   </g>
   <g fill="#f3f5e9" font-family="Inter, Helvetica, Arial, sans-serif">
     <text x="169" y="146" font-size="99" font-weight="700" letter-spacing="-6">Cota</text>
-    <text x="174" y="185" font-size="23" letter-spacing="-0.5">Estudio local de visión</text>
+    <text x="174" y="185" font-size="23" letter-spacing="-0.5">Estudio de visión · Web y local</text>
   </g>
   <g fill="none" stroke-width="2">
     <rect x="570" y="79" width="121" height="121" stroke="#bce98b"/>
@@ -21,7 +21,7 @@
   <path d="M744 49h128v127H744z" fill="#ff7541"/>
   <path d="M999 86l74 127H925z" fill="#9fc6e5"/>
   <path fill="#bce98b" d="M569 58h75v22h-75z"/><path fill="#84d8fa" d="M739 24h90v22h-90z"/><path fill="#ffb5ce" d="M920 62h87v22h-87z"/>
-  <g fill="#183d32" font-family="Arial,sans-serif" font-size="14" font-weight="600">
+  <g fill="#112333" font-family="Arial,sans-serif" font-size="14" font-weight="600">
     <text x="580" y="74">Círculo</text><text x="749" y="40">Cuadrado</text><text x="929" y="78">Triángulo</text>
   </g>
 </svg>

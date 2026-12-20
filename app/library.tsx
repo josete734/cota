@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
-import { api } from "./domain";
+import { api, browserOnly } from "./domain";
 
 type Source = {
   provider: string;
@@ -186,7 +186,15 @@ export function Library({ pid, finish, report }: Props) {
                       setProgress("");
                     }}
                   >
-                    <img alt="" loading="lazy" src={`/api/library-thumb?provider=${s.provider}&id=${s.id}`} />
+                    <img
+                      alt=""
+                      loading="lazy"
+                      src={
+                        browserOnly()
+                          ? `/api/catalog?provider=${s.provider}&id=${s.id}&thumb=1`
+                          : `/api/library-thumb?provider=${s.provider}&id=${s.id}`
+                      }
+                    />
                     <span>{checked && <Check />}</span>
                     <strong className="truncate" title={s.title}>
                       {s.title}

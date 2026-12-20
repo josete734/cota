@@ -14,3 +14,7 @@ runs/
 *.onnx
 *.sqlite*
 next-env.d.ts
+cloud/.cloudflare/
+cloud/dist/
+cloud/public/
+cloud/.dev.vars*

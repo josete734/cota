@@ -11,7 +11,9 @@ import {
   Upload,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type Listing, type Split, splits } from "./domain";
+import { api, browserOnly, datasetFile, type Listing, type Split, splits } from "./domain";
+import { PhotoImage } from "./photo";
+import { download } from "./zip";
 
 type Part = { images: number; boxes: number; negative: number };
 type Summary = {
@@ -32,7 +34,7 @@ type Summary = {
   origins: Record<string, number>;
 };
 const parts = Object.keys(splits) as Split[];
-const palette = { train: "#21634c", val: "#fa713a", test: "#a0b7da" };
+const palette = { train: "#087c79", val: "#e78c3a", test: "#8988d9" };
 const legend = {
   synthetic: "Generador de Cota",
   local: "Local",
@@ -310,7 +312,19 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <option value="csv">CSV · píxeles</option>
         </select>
         {data.reviewed ? (
-          <a className="outline" href={`/api/export?project=${pid}&format=${format}`}>
+          <a
+            className="outline"
+            href={`/api/export?project=${pid}&format=${format}`}
+            onClick={async (e) => {
+              if (!browserOnly()) return;
+              e.preventDefault();
+              try {
+                download(await datasetFile(pid, format), `cota-${pid}-${format}.zip`);
+              } catch (e) {
+                window.alert((e as Error).message);
+              }
+            }}
+          >
             <Download />
             Descargar ZIP
           </a>
@@ -346,7 +360,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
       <div className="gallery">
         {rows.slice(0, cap).map((i) => (
           <button type="button" key={i.id} onClick={() => choose(i.id)}>
-            <img alt="" loading="lazy" src={`/api/image?thumb=1&id=${i.id}`} />
+            <PhotoImage id={i.id} thumb />
             <strong className="truncate">{i.name}</strong>
             <small>
               {splits[i.split]} · {i.count} cajas
