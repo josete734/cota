@@ -1,5 +1,6 @@
 """Bounded local execution. Never store provider credentials or raw provider errors."""
 import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -123,20 +124,40 @@ class Queue:
                 return "error", error
         return ("error" if failures==len(selected) else "partial" if failures else "done"), last
 
-    def train(self, pid, model, epochs, size, device):
+    def train(self, pid, model, epochs, size, device, options=None):
         snapshot = self.ws.snapshot(pid)
         validate_training(snapshot)
         require(model in self.ws.models(), "Pesos no válidos.")
         require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280)
                 and device in ("cpu","mps","0"), "Parámetros de entrenamiento inválidos.")
-        return self.submit(pid,"train",f"{model} · {size}px · {device}",epochs,self.fit,
-                           snapshot,model,epochs,size,device)
+        params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False)
+        if options is not None:
+            require(isinstance(options,dict) and set(options)<=set(params),"Opción no admitida.")
+            params.update(options)
+        for key,lo,hi in (("batch",1,128),("seed",0,2147483647),("patience",0,1000)):
+            require(type(params[key]) is int and lo<=params[key]<=hi, f"Parámetro inválido: {key}")
+        for key in ("mosaic","flip"):
+            require(type(params[key]) in (int,float) and 0<=params[key]<=1,"Aumento inválido.")
+        require(type(params["evaluate"]) is bool,"Evaluación no válida.")
+        if params["evaluate"]:
+            require(any(i["split"]=="test" and i["boxes"] for i in snapshot["images"]),
+                    "La prueba reservada necesita al menos una imagen positiva.")
+        data = [(i["digest"],i["split"],[{k:v for k,v in b.items() if k!="ref"} for b in i["boxes"]])
+                for i in snapshot["images"]]
+        labels = [r.split("=")[0] for r in snapshot["labels"]]
+        version = hashlib.sha256(json.dumps([labels,data],sort_keys=True).encode()).hexdigest()[:12]
+        cfg = dict(model=model,epochs=epochs,size=size,device=device,labels=labels,version=version,
+                   images=len(data),boxes=sum(len(row[2]) for row in data),**params)
+        return self.submit(pid,"train",f"{model} · {size}px · {device}",epochs,self.fit,snapshot,cfg)
 
-    def fit(self, job, event, snapshot, model, epochs, size, device):
-        weights = self.weights(model)
+    def fit(self, job, event, snapshot, cfg):
+        weights = self.weights(cfg["model"])
         run = self.ws.root/"runs"/str(job)
         prepare(snapshot,run/"dataset",self.ws)
-        command = [sys.executable,"-m","cota.train",str(run),str(weights),str(epochs),str(size),device]
+        with weights.open("rb") as file:
+            cfg["weightsSha256"]=hashlib.file_digest(file,"sha256").hexdigest()
+        (run/"config.json").write_text(json.dumps(cfg,indent=2))
+        command = [sys.executable,"-m","cota.train",str(run),str(weights)]
         with (run/"train.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                                        cwd=Path(__file__).resolve().parents[1])
@@ -168,7 +189,7 @@ class Queue:
         temp = target.with_suffix(".tmp")
         shutil.copyfile(best, temp)
         os.replace(temp,target)
-        self.update(job, done=int((run/"progress").read_text()) if (run/"progress").exists() else epochs)
+        self.update(job, done=int((run/"progress").read_text()) if (run/"progress").exists() else cfg["epochs"])
         stats = json.loads((run/"metrics.json").read_text())
         metrics = " · ".join(f"{key.split('/')[-1]} {value:.3f}" for key,value in stats.items())
         return "done", f"{name} · {metrics}"

@@ -11,6 +11,7 @@ import {
   FolderPlus,
   Images,
   Layers3,
+  LibraryBig,
   LoaderCircle,
   PanelLeft,
   Plus,
@@ -22,13 +23,18 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Detail, initial, type Listing, type Project, pending, splits, states } from "./domain";
+import { api, type Detail, initial, type Listing, type Project, pending, states } from "./domain";
 import { Editor } from "./editor";
 import { ImportForm, Modal, Models, ProjectForm, Training } from "./forms";
+import { Dataset } from "./insights";
+import { Library, ZipForm } from "./library";
+import { Metrics } from "./metrics";
 
 const tabs = ["Etiquetar", "Dataset", "Actividad"] as const;
 const titles = {
   create: "Nuevo proyecto",
+  library: "Biblioteca de imágenes",
+  zip: "Importar dataset",
   labels: "Clases y alias",
   upload: "Importar imágenes",
   models: "Modelos de IA",
@@ -55,7 +61,15 @@ function Brand() {
     </div>
   );
 }
-function Welcome({ create, demo, busy }: { create: () => void; demo: () => void; busy: boolean }) {
+function Welcome({
+  create,
+  demo,
+  busy,
+}: {
+  create: () => void;
+  demo: (synthetic?: boolean) => void;
+  busy: boolean;
+}) {
   return (
     <main className="welcome">
       <article>
@@ -75,12 +89,17 @@ function Welcome({ create, demo, busy }: { create: () => void; demo: () => void;
             <Plus />
             Nuevo proyecto
           </button>
-          <button type="button" className="outline" onClick={demo} disabled={busy}>
+          <button type="button" className="outline" onClick={() => demo()} disabled={busy}>
             Probar con dos fotos
             <ArrowRight />
           </button>
         </div>
-        <small>El ejemplo usa YOLO26n en tu equipo. No necesita clave API.</small>
+        <button type="button" className="sampleLink" onClick={() => demo(true)} disabled={busy}>
+          <Boxes />
+          Entrenar con 60 imágenes sintéticas
+          <ArrowRight />
+        </button>
+        <small className="block">Los ejemplos se ejecutan en tu equipo, sin clave API.</small>
       </article>
       <div className="art">
         <svg
@@ -308,11 +327,12 @@ export default function Page() {
     } else setNotice("Borrador guardado.");
     reload((n) => n + 1);
   }
-  async function demo() {
+  async function demo(synthetic = false) {
     setBusy(true);
     try {
-      const row = await api<{ id: number }>("demo", {});
+      const row = await api<{ id: number }>(synthetic ? "sample" : "demo", {});
       finish(row.id);
+      if (synthetic) setTab("Dataset");
     } catch (e) {
       report((e as Error).message);
     } finally {
@@ -350,6 +370,7 @@ export default function Page() {
                 onChange={(e) => {
                   if (!leave()) return;
                   if (e.target.value === "new") open("create");
+                  else if (e.target.value === "sample") void demo(true);
                   else switchProject(Number(e.target.value));
                 }}
               >
@@ -359,6 +380,9 @@ export default function Page() {
                   </option>
                 ))}
                 <option value="new">＋ Nuevo proyecto</option>
+                <option value="sample" disabled={busy}>
+                  Ejemplo de entrenamiento
+                </option>
               </select>
               <ChevronDown />
             </div>
@@ -396,6 +420,10 @@ export default function Page() {
               })}
             </nav>
             <div className="grow" />
+            <button type="button" title="Biblioteca de imágenes" onClick={() => open("library")}>
+              <LibraryBig />
+              <span className="wide">Biblioteca</span>
+            </button>
             <button type="button" title="Clases y alias" onClick={() => open("labels")}>
               <Settings2 />
               <span className="wide">Clases</span>
@@ -414,7 +442,7 @@ export default function Page() {
         {!project && (
           <>
             <div className="grow" />
-            <small>YOLO · v0.1</small>
+            <small>YOLO · v0.2</small>
           </>
         )}
       </header>
@@ -545,58 +573,14 @@ export default function Page() {
           )}
         </main>
       ) : tab === "Dataset" ? (
-        <main className="page">
-          <div className="row wrap">
-            <h1>Dataset</h1>
-            <div className="grow" />
-            {approved.length > 0 && (
-              <a className="outline" href={`/api/export?project=${pid}`}>
-                <Download />
-                YOLO + COCO
-              </a>
-            )}
-            <button type="button" className="primary" onClick={() => open("train")}>
-              <Boxes />
-              Entrenar YOLO
-            </button>
-          </div>
-          <p>
-            Solo se incluyen imágenes aprobadas. El ZIP contiene las fotos, anotaciones, clases y particiones.
-          </p>
-          <div className="summary">
-            {Object.entries(splits).map(([v, n]) => {
-              const items = approved.filter((i) => i.split === v);
-              return (
-                <div key={v}>
-                  <small>{n}</small>
-                  <strong>{items.length}</strong>
-                  <p>
-                    {items.reduce((a, b) => a + b.count, 0)} cajas · {items.filter((i) => !i.count).length}{" "}
-                    negativas
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-          <div className="row">
-            <h3>Imágenes aprobadas</h3>
-            <span className="number">
-              {approved.length} / {images.length}
-            </span>
-          </div>
-          {!approved.length && <p>Abre Etiquetar y aprueba tus primeras cajas.</p>}
-          <div className="gallery">
-            {approved.map((item) => (
-              <button type="button" key={item.id} onClick={() => choosePhoto(item.id)}>
-                <img alt="" loading="lazy" src={`/api/image?thumb=1&id=${item.id}`} />
-                <strong className="truncate">{item.name}</strong>
-                <small>
-                  {splits[item.split]} · {item.count} cajas
-                </small>
-              </button>
-            ))}
-          </div>
-        </main>
+        <Dataset
+          key={pid}
+          pid={project.id}
+          listing={listing}
+          open={open}
+          choose={choosePhoto}
+          revision={revision}
+        />
       ) : (
         <main className="page">
           <h1>Actividad</h1>
@@ -640,6 +624,7 @@ export default function Page() {
                 {j.created} UTC {j.errors > 0 && ` · ${j.errors} errores`}
               </small>
               {j.message && <p>{j.message}</p>}
+              {j.kind === "train" && <Metrics pid={project.id} job={j} />}
             </article>
           ))}
         </main>
@@ -654,7 +639,21 @@ export default function Page() {
           {(modal === "create" || modal === "labels") && (
             <ProjectForm {...feedback} project={modal === "labels" ? project : undefined} />
           )}
-          {modal === "upload" && pid && <ImportForm {...feedback} pid={pid} />}
+          {modal === "library" && pid && <Library {...feedback} pid={pid} />}
+          {modal === "zip" && pid && <ZipForm {...feedback} pid={pid} />}
+          {modal === "upload" && pid && (
+            <>
+              <div className="importChoices">
+                <button type="button" className="outline" onClick={() => open("library")}>
+                  Biblioteca CC0
+                </button>
+                <button type="button" className="outline" onClick={() => open("zip")}>
+                  Dataset ZIP
+                </button>
+              </div>
+              <ImportForm {...feedback} pid={pid} />
+            </>
+          )}
           {modal === "models" && (
             <Models
               configs={configs}

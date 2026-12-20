@@ -1,12 +1,36 @@
-# Cota
+<p align="center">
+  <img src="docs/cota.svg" alt="Cota · Estudio local de visión" width="100%">
+</p>
 
-Estudio local de detección de objetos. Importa imágenes, pide propuestas a varios modelos, edita las cajas en el navegador y entrena YOLO con las revisiones aprobadas. El proyecto está bajo [AGPL-3.0-only](LICENSE).
+<p align="center">
+  <a href="https://github.com/josete734/cota/actions/workflows/checks.yml"><img alt="Pruebas" src="https://github.com/josete734/cota/actions/workflows/checks.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="AGPL 3.0" src="https://img.shields.io/badge/license-AGPL_3.0-1b6149"></a>
+  <a href="https://github.com/josete734/cota/releases"><img alt="Versión" src="https://img.shields.io/github/v/release/josete734/cota?color=f76b39"></a>
+</p>
+
+<p align="center"><b>Compara detecciones, corrige cajas y entrena tu propio YOLO en el navegador.</b></p>
+<p align="center"><a href="#instalación">Instalación</a> · <a href="docs/ENTRENAR.md">Primer entrenamiento</a> · <a href="docs/FUENTES.md">Imágenes y licencias</a> · <a href="RESEARCH.md">Investigación</a></p>
+
+![Editor de Cota con cuatro propuestas del modelo entrenado en el ejemplo local](docs/editor.png)
+
+Cota es un estudio de detección de objetos para una persona. El servicio local guarda tus proyectos en SQLite, ejecuta las tareas aunque cierres la pestaña y mantiene las propuestas originales separadas de tus decisiones.
+
+| Quiero… | En Cota |
+| --- | --- |
+| Entrenar sin preparar archivos | Genera 60 imágenes sintéticas con cuatro clases, anotaciones y tres particiones en un clic. |
+| Trabajar con fotografías | Importa lotes, abre datasets anotados o consulta dos catálogos con filtro CC0 y verificación en origen. |
+| Comparar modelos | Selecciona YOLO, OpenAI, Gemini, Claude o un detector propio. Inspecciona coincidencias, errores y omisiones. |
+| Revisar la calidad | Consulta cobertura, tamaño, posición, negativas y cajas repetidas. Abre las imágenes señaladas para corregirlas. |
+| Evaluar el detector | Examina las curvas por época, métricas por clase y el resultado sobre una partición de prueba opcional. |
+| Llevarme el trabajo | Descarga anotaciones, pesos, parámetros, métricas y fuentes de las imágenes. |
 
 ## Instalación
 
-Se ha probado con macOS Apple Silicon, Python 3.12, Node 24 y pnpm 12. Desde la raíz del repositorio, con los runtimes instalados mediante mise, ejecuta lo siguiente.
+Se ha probado localmente en macOS Apple Silicon con Python 3.12, Node 24 y pnpm 12. Con estos runtimes instalados mediante mise, ejecuta lo siguiente.
 
 ```sh
+git clone https://github.com/josete734/cota.git
+cd cota
 mise exec python@3.12 -- python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 pnpm install --frozen-lockfile
@@ -18,7 +42,15 @@ Abre [127.0.0.1:4918](http://127.0.0.1:4918). En macOS también puedes abrir [Co
 
 Puedes cerrar la pestaña mientras se procesan las imágenes. El proceso de Python tiene que seguir activo. Los trabajos interrumpidos conservan sus resultados parciales y requieren un nuevo envío explícito. Para separar varios espacios utiliza directorios y puertos diferentes, por ejemplo `.venv/bin/python -m cota --data ./data/experimento --port 4919`. Ejecuta solo una instancia por directorio.
 
-## Primera prueba
+## Dos formas de empezar
+
+### Entrenar en local con datos sintéticos
+
+Pulsa **Entrenar con 60 imágenes sintéticas**. Desde un proyecto existente usa **Ejemplo de entrenamiento** en el selector superior. Se generan 195 cajas y seis escenas negativas. Abre **Dataset → Entrenar YOLO**. La [guía de entrenamiento](docs/ENTRENAR.md) explica cómo reproducir la prueba en CPU, interpretar las curvas y pasar a tus propias fotos.
+
+![Distribución de clases, control previo y mapa de posiciones del ejemplo generado](docs/dataset.png)
+
+### Probar el etiquetado automático
 
 1. Pulsa **Probar con dos fotos**. Cota toma dos fotos de ejemplo del paquete Ultralytics y usa YOLO26n. Los pesos oficiales pequeños se descargan en el primer uso si faltan. Para trabajar sin red, deja los pesos de confianza en `data/models/` antes de empezar.
 2. En **Etiquetar**, selecciona las propuestas correctas. Pulsa **Aceptar sin duplicados** para incorporar las restantes de la vista, omitiendo las de la misma clase que se solapen al menos un 65 % según IoU. Revisa los falsos positivos y los objetos que faltan.
@@ -33,8 +65,29 @@ Puedes cerrar la pestaña mientras se procesan las imágenes. El proceso de Pyth
 - El YOLO general solo propone categorías que conoce. Para una clase nueva como «copa de árbol» empieza con anotaciones manuales, un detector de vocabulario abierto conectado por HTTP o un modelo de visión. Un archivo `.pt` puede ejecutar código durante la carga. Usa únicamente pesos de detección compatibles con Ultralytics y de procedencia fiable.
 - Se aceptan JPEG, PNG y WebP fijos de hasta 32 MB y 36 megapíxeles. La copia de trabajo se orienta según EXIF y se convierte a JPEG RGB sin metadatos. Los originales permanecen intactos. Se deduplica por el contenido normalizado dentro de cada proyecto.
 - Usa el mismo grupo para todos los fotogramas de un vuelo, vídeo o escena. Cada diez grupos nuevos se asignan siete a entrenamiento, dos a validación y uno a prueba. La primera unidad va a entrenamiento y la segunda a validación. Cada foto sin grupo es una unidad independiente. Cambiar la partición de una imagen mueve todo su grupo. Comprueba el reparto por clases y por origen antes de entrenar.
-- Se exige al menos una imagen positiva aprobada en entrenamiento y otra en validación. Las imágenes de prueba se reservan. El servicio muestra métricas de validación, sin evaluar automáticamente la partición de prueba.
-- El ZIP contiene imágenes y etiquetas YOLO por partición, `data.yaml`, anotaciones COCO de detección en `instances_*.json` y un manifiesto con la procedencia. Para entrenar fuera de Cota comprueba que las carpetas de entrenamiento y validación tienen ejemplos suficientes. El ZIP incluye los nombres de archivo y de grupo.
+- Se exige al menos una imagen positiva aprobada en entrenamiento y otra en validación. Las imágenes de prueba se reservan. Activa la evaluación final solo si quieres medir los mejores pesos sobre la partición de prueba congelada.
+- Abre **Biblioteca** para buscar en Wikimedia Commons mediante Openverse o en The Met. Se comprueba la licencia en la fuente antes de descargar la imagen. Revisa los [derechos aplicables y los límites del catálogo](docs/FUENTES.md).
+
+## Formatos
+
+| Formato de detección | Importar ZIP | Exportar ZIP | Coordenadas |
+| --- | --- | --- | --- |
+| YOLO | Sí | Sí | Centro, ancho y alto normalizados |
+| COCO | Sí | Sí | Origen superior izquierdo, ancho y alto en píxeles |
+| Pascal VOC | — | Sí | Esquinas inclusivas en píxeles desde 1 |
+| CSV | — | Sí | Esquinas en píxeles desde 0 y referencia de la propuesta |
+
+En **Dataset → Importar ZIP**, las anotaciones entran como borradores. El archivo admite hasta 160 MB comprimidos, 512 MB descomprimidos y 5.000 entradas. Usa imágenes fijas con orientación ya aplicada.
+
+- Para YOLO organiza `images/train`, `images/val`, `labels/train` y `labels/val` con los mismos nombres base. Incluye `classes.txt` o un `data.yaml` con una lista sencilla de nombres o un índice por línea. Sin lista, se usa el orden de las clases del proyecto.
+- Para COCO incluye las imágenes y JSON con `images`, `categories` y `annotations`. Comprueba los nombres, dimensiones y rutas. Se leen las cajas de detección.
+- Para exportar elige un formato o todos juntos. Cada ZIP incorpora imágenes aprobadas, `manifest.json` y `sources.csv`. Conserva también el archivo original para no perder permisos, créditos o agrupaciones ajenas al formato.
+
+## Entrenamiento y resultados
+
+Ajusta pesos, tamaño de lote, resolución, dispositivo, épocas, paciencia, semilla, mosaico y volteo. Descarga el CSV por época o **Modelo y métricas**. La captura muestra una ejecución real sobre el ejemplo sintético. No mide la calidad del detector en fotografías reales.
+
+![Curvas de entrenamiento y métricas sobre validación y prueba](docs/training.png)
 
 ## Conectar varios modelos
 
@@ -73,4 +126,8 @@ pnpm smoke
 
 La prueba de integración requiere el build y los pesos locales `data/models/yolo26n.pt`. Crea un directorio temporal, ejecuta una época real en CPU y comprueba dos detectores concurrentes. Las pruebas de APIs comerciales usan respuestas simuladas. El entrenamiento integrado cubre detección YOLO. Otras tareas como segmentación, clasificación y pose precisan su propio editor, formato y entrenador.
 
-Ver [investigación y referencias](RESEARCH.md).
+La integración continua compila la interfaz y ejecuta las pruebas sin descargar pesos. Consulta la [guía de contribución](CONTRIBUTING.md) y la [investigación de alternativas](RESEARCH.md).
+
+## Licencia
+
+[GNU AGPL-3.0-only](LICENSE). Las imágenes, modelos y servicios conectados mantienen sus propias condiciones. El repositorio no incluye claves, fotografías de terceros ni pesos de modelos.

@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS images (
  boxes TEXT NOT NULL DEFAULT '[]', reviewed INTEGER NOT NULL DEFAULT 0, version INTEGER DEFAULT 0,
  UNIQUE(project, digest)
 );
+CREATE TABLE IF NOT EXISTS provenance (
+ image INTEGER PRIMARY KEY REFERENCES images(id), metadata TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS jobs (
  id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id), kind TEXT, source TEXT,
  status TEXT DEFAULT 'queued', done INTEGER DEFAULT 0, total INTEGER, errors INTEGER DEFAULT 0,
@@ -146,9 +149,14 @@ class Workspace:
     def path(self, digest, thumb=False):
         return self.root/"images"/(digest + (".thumb.jpg" if thumb else ".jpg"))
 
-    def add_image(self, pid, name, data, batch=""):
+    def add_image(self, pid, name, data, batch="", *, provenance=None, boxes=None, partition=None):
         self.project(pid)
         name = clean(name, 250)
+        with self.db() as db:
+            prior=db.execute("SELECT id FROM images WHERE project=? AND digest=?",
+                             (pid,hashlib.sha256(data).hexdigest())).fetchone()
+            if prior:
+                return dict(id=prior[0],duplicate=True)
         batch = clean(batch) if batch else ""
         try:
             with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as raw:
@@ -178,6 +186,17 @@ class Workspace:
             split = group[0] if group else {1:"val", 6:"val", 9:"test"}.get(n % 10, "train")
             iid = db.execute("""INSERT INTO images(project,name,digest,width,height,batch,split)
                                 VALUES(?,?,?,?,?,?,?)""", (pid,name,digest,width,height,batch,split)).lastrowid
+            if provenance:
+                db.execute("INSERT INTO provenance VALUES(?,?)",(iid,json.dumps(provenance)))
+            if partition is not None:
+                require(partition in ("train","val","test"), "Partición no válida.")
+                require(not group or group[0]==partition, "Grupo dividido entre particiones.")
+                db.execute("UPDATE images SET split=? WHERE id=?", (partition,iid))
+            if boxes:
+                labels = [v.split("=")[0] for v in self.project(pid)["labels"]]
+                require(len(boxes)<=5000, "Demasiadas cajas.")
+                checked = [valid_box(b,labels) for b in boxes]
+                db.execute("UPDATE images SET boxes=? WHERE id=?", (json.dumps(checked),iid))
             return dict(id=iid, duplicate=False)
 
     def image(self, iid):
@@ -191,6 +210,8 @@ class Workspace:
         with self.db() as db:
             rows = db.execute("""SELECT job,source,boxes,error FROM predictions JOIN jobs ON job=jobs.id
                                  WHERE image=? ORDER BY job DESC""", (iid,))
+            record = db.execute("SELECT metadata FROM provenance WHERE image=?", (iid,)).fetchone()
+            image["provenance"] = json.loads(record[0]) if record else None
             return dict(image=image, predictions=[serialize(r,"boxes") for r in rows])
 
     def review(self, iid, version, boxes, reviewed, split):
@@ -218,15 +239,19 @@ class Workspace:
                               WHERE project=? AND batch=? AND id<>?""",
                            (split, photo["project"], photo["batch"], iid))
 
-    def snapshot(self, pid):
+    def snapshot(self, pid, *, include_pending=False):
         with self.db() as db:
             db.execute("BEGIN")
             row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
             require(row, "Proyecto inexistente.")
             project = serialize(row,"labels")
             project["images"] = [serialize(r,"boxes") for r in db.execute(
-                "SELECT * FROM images WHERE project=? AND reviewed=1 ORDER BY id", (pid,))]
+                "SELECT * FROM images WHERE project=? AND (reviewed=1 OR ?) ORDER BY id", (pid, include_pending))]
+            origins = {r[0]:json.loads(r[1]) for r in db.execute(
+                "SELECT image,metadata FROM provenance JOIN images ON image=id WHERE project=?", (pid,))}
+            for item in project["images"]:
+                item["provenance"] = origins.get(item["id"])
             project["sources"] = {r["id"]: r["source"] for r in db.execute(
                 "SELECT id,source FROM jobs WHERE project=? AND kind='predict'", (pid,))}
-        require(project["images"], "Primero aprueba al menos una imagen.")
+        require(include_pending or project["images"], "Primero aprueba al menos una imagen.")
         return project

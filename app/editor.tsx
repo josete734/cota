@@ -350,6 +350,15 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
       </section>
       <aside className="inspector">
         <div className="scroll">
+          {photo.provenance?.source && (
+            <div className="section credits">
+              <a href={photo.provenance.source} target="_blank" rel="noreferrer">
+                {photo.provenance.provider === "commons" ? "Wikimedia Commons" : "The Met"} ·{" "}
+                {photo.provenance.license} ↗
+              </a>
+              <small className="truncate">{photo.provenance.author || photo.provenance.title}</small>
+            </div>
+          )}
           <div className="section">
             <div className="row">
               <h3>Propuestas</h3>

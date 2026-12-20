@@ -5,6 +5,7 @@ import shutil
 import zipfile
 
 from .store import require
+from .formats import exports, FORMATS
 
 
 def prepare(snapshot, directory, workspace):
@@ -52,8 +53,15 @@ def validate_training(snapshot):
                 "Aprueba al menos una imagen con cajas en entrenamiento y otra en validación.")
 
 
-def archive(snapshot, directory, workspace, target):
+def archive(snapshot, directory, workspace, target, kind="all"):
+    require(kind in FORMATS, "Formato no admitido.")
     prepare(snapshot, directory, workspace)
+    exports(snapshot,directory,kind)
     with zipfile.ZipFile(target, "w") as archive_file:
         for path in directory.rglob("*"):
-            archive_file.write(path, path.relative_to(directory))
+            relative=path.relative_to(directory)
+            if relative.parts[0] in ("labels","data.yaml") and kind not in ("all","yolo"):
+                continue
+            if path.name.startswith("instances_") and kind not in ("all","coco"):
+                continue
+            archive_file.write(path,relative)

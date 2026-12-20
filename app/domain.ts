@@ -13,6 +13,7 @@ export type Photo = {
   version: number;
   count: number;
   predictions: number;
+  provenance?: { provider: string; author: string; source: string; license: string; title: string };
 };
 export type Job = {
   id: number;

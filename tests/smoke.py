@@ -1,5 +1,7 @@
 """Offline smoke test with real weights. Run with pnpm smoke after building."""
+import io
 import json
+import zipfile
 import shutil
 import subprocess
 import sys
@@ -47,6 +49,12 @@ def check(base):
     print(result["jobs"][0]["message"])
     with urlopen(base+f"/api/weights?job={train}") as response:
         assert len(response.read())>100000
+    with urlopen(base+f"/api/model?job={train}") as response:
+        with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+            assert {"best.pt","config.json","data.yaml","results.csv","validation.json"}<=set(archive.namelist())
+            assert not any(name.endswith(".jpg") for name in archive.namelist())
+    report = call(f"run?project={pid}&job={train}")
+    assert len(report["series"])==1 and report["validation"] and not report["test"]
     call("predict",dict(project=pid,scope="all",configs=[
         dict(kind="yolo",model=model) for model in ("yolo26n.pt",trained)]))
     latest = wait(pid)

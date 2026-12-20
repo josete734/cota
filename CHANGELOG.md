@@ -1,0 +1,13 @@
+# Cota 0.2.0
+
+- Biblioteca de imágenes CC0 con Openverse, Wikimedia Commons y The Met. Guarda las fuentes y revalida la ficha al importar.
+- Panel de calidad con cobertura por clase, particiones, tamaños, posición y revisión de posibles errores.
+- Importación de ZIP YOLO y COCO como borradores. Exportación a YOLO, COCO, Pascal VOC y CSV.
+- Entrenamiento de detección con semilla, lote, paciencia, aumentos, curvas por época y evaluación opcional de prueba.
+- Descarga del modelo junto a sus parámetros y métricas. Ejemplo local de 60 imágenes generadas con anotaciones.
+
+Consulta la [guía para entrenar](docs/ENTRENAR.md) y las [fuentes admitidas](docs/FUENTES.md).
+
+## 0.1.0
+
+Primera versión local del editor, la cola de trabajo, los conectores de visión y el entrenamiento YOLO.

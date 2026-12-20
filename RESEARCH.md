@@ -32,6 +32,10 @@ La comparación de modelos ya existe. Para un usuario individual, el ahorro est�
 4. Registra el tiempo de corrección por imagen, coste por cien fotos y cajas añadidas a mano. Revisa una muestra aleatoria de las fotos donde todos los modelos coinciden o devuelven cero.
 5. Compara los detectores entrenados con el mismo conjunto de prueba reservado. Elige la combinación con menor esfuerzo de revisión que mantenga la calidad exigida en las clases importantes.
 
+## Actualización 0.2
+
+Se han incorporado las comprobaciones del dataset, la comparación de métricas por clase, la evaluación opcional de prueba y una biblioteca con verificación de fuentes. La [comparativa de licencias](docs/FUENTES.md) explica los filtros y exclusiones. La [guía de entrenamiento](docs/ENTRENAR.md) incluye un procedimiento reproducible y criterios para recopilar ejemplos.
+
 ## Prioridades posteriores
 
 Primero, ordenar las fotos por discrepancia y detectar casi duplicados entre particiones. Después, integrar un detector de vocabulario abierto y medir cuántas omisiones corrige. Para segmentación habría que conservar máscaras, ofrecer corrección de contornos y exportar anotaciones compatibles antes de habilitar el entrenamiento.

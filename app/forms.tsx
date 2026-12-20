@@ -370,6 +370,14 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
     [size, setSize] = useState(640),
     [device, setDevice] = useState("cpu");
   const [busy, setBusy] = useState(false);
+  const [options, setOptions] = useState({
+    batch: 2,
+    seed: 0,
+    patience: 20,
+    mosaic: 1,
+    flip: 0.5,
+    evaluate: false,
+  });
   const valid = listing.images.filter((i) => i.reviewed && i.count);
   const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
   return (
@@ -378,7 +386,7 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
         e.preventDefault();
         setBusy(true);
         try {
-          await api("train", { project: pid, model, epochs, size, device });
+          await api("train", { project: pid, model, epochs, size, device, options });
           finish();
         } catch (e) {
           report((e as Error).message);
@@ -430,6 +438,50 @@ export function Training({ pid, listing, finish, report }: Feedback & { pid: num
           <option value="0">NVIDIA · CUDA 0</option>
         </select>
       </label>
+      <details className="advanced">
+        <summary>Ajustes avanzados</summary>
+        <div className="two">
+          {(
+            [
+              ["batch", "Tamaño de lote", 1, 128, 1],
+              ["patience", "Paciencia", 0, 1000, 1],
+              ["seed", "Semilla", 0, 2147483647, 1],
+              ["mosaic", "Mosaico", 0, 1, 0.05],
+              ["flip", "Volteo horizontal", 0, 1, 0.05],
+            ] as const
+          ).map(([key, title, min, max, step]) => (
+            <label key={key}>
+              {title}
+              <input
+                type="number"
+                required
+                min={min}
+                max={max}
+                step={step}
+                value={options[key]}
+                onChange={(e) => setOptions({ ...options, [key]: Number(e.target.value) })}
+              />
+            </label>
+          ))}
+        </div>
+        <small>
+          Paciencia 0 desactiva la parada temprana. Mosaico y volteo son probabilidades entre 0 y 1.
+        </small>
+      </details>
+      <label className="consent">
+        <input
+          type="checkbox"
+          checked={options.evaluate}
+          disabled={!valid.some((i) => i.split === "test")}
+          onChange={(e) => setOptions({ ...options, evaluate: e.target.checked })}
+        />
+        Evaluar los mejores pesos en prueba
+      </label>
+      <small>
+        {valid.some((i) => i.split === "test")
+          ? "Reserva esta evaluación para el modelo final. Ajustar con sus resultados sesga la estimación."
+          : "Aprueba imágenes con objetos en prueba para activar la evaluación final."}
+      </small>
       {!ready && (
         <p className="warning">
           Hace falta una imagen aprobada con cajas en entrenamiento y otra en validación. Puedes elegir la

@@ -4,6 +4,7 @@ import mimetypes
 import os
 import shutil
 import tempfile
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
@@ -11,6 +12,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive
+from . import library, insights, sample
+from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
 
@@ -83,6 +86,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(self.ws.projects())
         elif path == "/api/list":
             self.send_json(self.ws.listing(int(q["project"])))
+        elif path == "/api/summary":
+            self.send_json(insights.summary(self.ws,int(q["project"])))
+        elif path == "/api/run":
+            self.send_json(insights.read_run(self.ws,int(q["project"]),int(q["job"])))
+        elif path == "/api/curve":
+            number=int(q["job"])
+            self.file(self.ws.root/"runs"/str(number)/"fit/results.csv", f"metrics-{number}.csv")
+        elif path == "/api/library-thumb":
+            blob=library.preview(q["provider"],int(q["id"]),int(time.time()//600))
+            self.reply(200,"image/jpeg",len(blob))
+            self.wfile.write(blob)
         elif path == "/api/detail":
             self.send_json(self.ws.detail(int(q["id"])))
         elif path == "/api/image":
@@ -93,8 +107,14 @@ class Handler(BaseHTTPRequestHandler):
             snapshot = self.ws.snapshot(pid)
             with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
                 target = Path(tmp)/"dataset.zip"
-                archive(snapshot, Path(tmp)/"dataset", self.ws, target)
+                archive(snapshot, Path(tmp)/"dataset", self.ws, target,q.get("format","all"))
                 self.file(target, f"cota-{pid}.zip")
+        elif path == "/api/model":
+            job=int(q["job"])
+            with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
+                target=Path(tmp)/"model.zip"
+                insights.model_package(self.ws,job,target)
+                self.file(target, f"cota-model-{job}.zip")
         elif path == "/api/weights":
             number = int(q["job"])
             self.file(self.ws.root/"runs"/str(number)/"fit/weights/best.pt", f"cota-{number}.pt")
@@ -107,6 +127,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         length = int(self.headers["Content-Length"])
+        if path == "/api/import-zip":
+            require(0<length<=160*1024**2, "ZIP demasiado grande. Máximo de 160 MB.")
+            return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])
         upload = path == "/api/upload"
         require(0 < length <= (32*1024*1024 if upload else 2_000_000), "Tamaño no admitido (máx. 32 MB por imagen).")
         data = self.rfile.read(length)
@@ -116,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
         payload = json.loads(data)
         if path == "/api/project":
             return {"id":self.ws.create(payload["name"],payload["labels"])}
+        if path == "/api/sample":
+            return {"id":sample.generate(self.ws)}
         if path == "/api/demo":
             assets = Path(find_spec("ultralytics").origin).parent/"assets"
             pid = self.ws.create("Recorrido urbano", ["Persona=person","Autobús=bus","Corbata=tie"])
@@ -129,12 +154,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             return self.queue.stop(payload["job"])
         pid = int(payload["project"])
+        if path == "/api/library":
+            self.ws.project(pid)
+            return library.search(payload["provider"],payload["term"],payload["page"])
+        if path == "/api/library-import":
+            require(payload.get("confirmed") is True,"Revisa la fuente y confirma los derechos antes de importar.")
+            return library.import_photo(self.ws,pid,payload["provider"],payload["id"],payload["revision"])
         if path == "/api/labels":
             return self.ws.extend(pid,payload["labels"])
         if path == "/api/predict":
             return {"jobs": self.queue.predict(pid,payload["configs"],payload["scope"],payload.get("id"))}
         if path == "/api/train":
-            return {"job":self.queue.train(pid,payload["model"],payload["epochs"],payload["size"],payload["device"])}
+            return {"job":self.queue.train(pid,payload["model"],payload["epochs"],payload["size"],payload["device"],payload.get("options"))}
         raise Invalid("Operación desconocida.")
 
 
