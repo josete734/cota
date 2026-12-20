@@ -1,177 +1,118 @@
 <p align="center">
-  <img src="docs/cota.svg" alt="Cota · Estudio de visión" width="100%">
+  <img src="docs/cota.svg" width="100%" alt="Cota · Self-hosted object detection studio">
 </p>
 
 <p align="center">
-  <a href="https://github.com/josete734/cota/actions/workflows/checks.yml"><img alt="Pruebas" src="https://github.com/josete734/cota/actions/workflows/checks.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="AGPL 3.0" src="https://img.shields.io/badge/license-AGPL_3.0-1b6149"></a>
-  <a href="https://github.com/josete734/cota/releases"><img alt="Versión" src="https://img.shields.io/github/v/release/josete734/cota?color=f76b39"></a>
+  <a href="https://github.com/josete734/cota/releases/latest"><strong>Download Cota</strong></a>
+  &nbsp; · &nbsp; <a href="#quick-start">Quick start</a>
+  &nbsp; · &nbsp; <a href="docs/TRAINING.md">Train a detector</a>
+  &nbsp; · &nbsp; <a href="docs/MCP.md">Connect an agent</a>
 </p>
 
-<p align="center"><b>Compara detecciones, corrige cajas y entrena tu propio YOLO en el navegador.</b></p>
-<p align="center"><a href="#instalación">Instalación</a> · <a href="docs/ENTRENAR.md">Primer entrenamiento</a> · <a href="docs/FUENTES.md">Imágenes y licencias</a> · <a href="RESEARCH.md">Investigación</a></p>
+<p align="center">
+  <a href="https://github.com/josete734/cota/actions/workflows/checks.yml"><img src="https://github.com/josete734/cota/actions/workflows/checks.yml/badge.svg" alt="Checks"></a>
+  <a href="https://github.com/josete734/cota/releases/latest"><img src="https://img.shields.io/github/v/release/josete734/cota?color=087c79&amp;label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-164646" alt="AGPL-3.0-only"></a>
+</p>
 
-<p align="center"><a href="#instalación"><b>Instalar Cota selfhosted</b></a> · <a href="https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb">Entrenar en Colab</a></p>
+**Cota lets you compare model predictions, correct bounding boxes and train a YOLO detector in your browser.** A Python process serves the interface and keeps your projects, images and weights on your machine. You can run the full workflow without a Cota account, API key or GPU.
 
-**Cota es 100 % selfhosted.** La interfaz, la API, SQLite, las imágenes y los modelos se ejecutan y se guardan en tu equipo. No necesitas cuenta, Cometa, Cloudflare ni ningún servicio gestionado. Puedes abrir Cota en loopback o compartirla mediante HTTPS y códigos de un solo uso dentro de tu red privada.
+![Cota’s annotation editor showing a generated scene, the image queue and editable boxes](docs/studio.png)
 
-Cota organiza tus proyectos de detección de objetos. Revisa propuestas de varios modelos, prepara el dataset y entrena un detector en tu equipo. Google Colab es únicamente una opción externa de cómputo: la aplicación nunca depende de él para funcionar.
+## Quick start
 
-| Característica | Selfhosted |
+Download **`cota-studio-0.7.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.7.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+
+With Python 3.12 on macOS or Linux, run these commands from the download directory.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+unzip cota-studio-0.7.0.zip
+cd cota-studio-0.7.0
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m cota --open
+```
+
+Open [127.0.0.1:4918](http://127.0.0.1:4918). Keep the terminal running while jobs finish. Press `Ctrl+C` to stop the service. [Upgrading an existing installation?](docs/SETUP.md#upgrade)
+
+### Try it with no data of your own
+
+1. **Create sample** generates 60 labeled images across four classes, including six empty scenes. Open **Dataset** to inspect class coverage and the training, validation and test splits.
+2. Select **Train YOLO → Quick test**, choose CPU and start training. Cota downloads the official starting weights on first use. Follow the run in **Activity**.
+3. Open **Auto-label** on a sample image. Choose the new `cota-N.pt` weights to see what the detector learned. Compare the suggestions with the original boxes.
+
+For a faster look at annotation, choose **Try two photos** on the home screen. Cota runs YOLO on two images from the installed Ultralytics package.
+
+## From images to a detector
+
+| Step | What you can do |
 | --- | --- |
-| Acceso | Sin cuenta en el equipo de origen y vinculación por código en la LAN |
-| Datos | SQLite, imágenes y modelos en una carpeta local |
-| Autoetiquetado | YOLO, QDivZero, NaN, OpenAI, Gemini, Claude y servicios propios |
-| Entrenamiento | CPU, MPS, CUDA o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local), opcional |
-| Copias | Formato `cota-web-1` con fotos, clases, grupos, cajas, borradores y procedencia |
+| Collect | Upload JPEG, PNG or WebP files, import YOLO or COCO annotations, or search Wikimedia Commons and The Met. |
+| Label | Run up to six models in one batch. Filter suggestions by confidence or agreement, then edit, accept or dismiss them. |
+| Review | Save drafts, approve negative examples and check for tiny or repeated boxes. Only approved images enter training and dataset exports. |
+| Split | Keep related images together by source group. Preview the split and inspect class coverage before training. |
+| Train | Use CPU, Apple Silicon MPS, CUDA or optional Google Colab. Compare validation metrics and evaluate the final model on held-out data. |
+| Export | Download YOLO, COCO, Pascal VOC or CSV annotations, a project backup, or the trained model with metrics. |
 
-En **Proyectos** puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde **Configuración**. Usa `⌘/Ctrl+K` para abrir todas las herramientas.
+<details>
+<summary><strong>See the project dashboard, dataset checks and training results</strong></summary>
 
-![Proyectos con una muestra generada en el navegador](docs/proyectos.png)
+### Projects
 
-## Alojamiento propio
+![Project search, review progress and sample project](docs/projects.png)
 
-Tras la [instalación](#instalación), abre `http://127.0.0.1:4918`. Para usar Cota desde otro dispositivo de tu red, configura el [acceso HTTPS por LAN](#compartir-en-una-red-privada) y vincula cada equipo con un código de un solo uso. No expongas el puerto en el router ni lo publiques en Internet.
+### Dataset
 
-| Quiero… | En Cota |
-| --- | --- |
-| Entrenar sin preparar archivos | Genera 60 imágenes sintéticas con cuatro clases, anotaciones y tres particiones en un clic. |
-| Trabajar con fotografías | Importa lotes, abre datasets anotados o consulta dos catálogos con filtro CC0 y verificación en origen. |
-| Comparar modelos | Selecciona YOLO, QDivZero, NaN, OpenAI, Gemini, Claude o un detector propio. Inspecciona coincidencias, errores y omisiones. |
-| Revisar la calidad | Consulta cobertura, tamaño, posición, negativas y cajas repetidas. Filtra las imágenes por clase y reparte las particiones con vista previa. |
-| Trabajar más rápido | Abre herramientas con `⌘/Ctrl+K`, filtra la cola y usa los atajos de edición precisa y revisión por lotes. |
-| Evaluar el detector | Examina las curvas por época, métricas por clase y prueba opcional. Compara dos entrenamientos lado a lado. |
-| Llevarme el trabajo | Descarga anotaciones, pesos, parámetros, métricas y fuentes de las imágenes. |
+![Class distribution, preflight checks and object locations](docs/dataset.png)
 
-## Instalación
+### Activity
 
-La edición local funciona sin cuenta y ejecuta la cola de trabajo mientras el servicio de Python siga activo. Las instrucciones siguientes corresponden a esta edición.
+![Training history and metrics from a real run on generated data](docs/training.png)
 
-Se ha probado localmente en macOS Apple Silicon con Python 3.12, Node 24 y pnpm 12. Con estos runtimes instalados mediante mise, ejecuta lo siguiente.
+</details>
+
+## Models and agents
+
+Start with local YOLO or connect **QDivZero, NaN, OpenAI, Gemini, Anthropic**, an OpenAI-compatible vision endpoint or a custom HTTP detector. These models suggest boxes. The built-in trainer supports **YOLO object detection**. Segmentation, pose estimation and image classification are outside its scope.
+
+[Provider setup](docs/PROVIDERS.md) explains how to keep keys on the host and allow specific models. Only use remote services when you can share the selected images and class names with them. [Google Colab](docs/TRAINING.md#google-colab) is optional.
+
+Cota also ships a [local MCP server](docs/MCP.md) for T3 Code, OpenCode and other agents. Try it in read-only mode while Cota is running.
+
+```sh
+COTA_MCP_READ_ONLY=1 .venv/bin/python -m cota.mcp_server
+```
+
+The server waits for JSON-RPC messages on standard input. See the [client configuration and test request](docs/MCP.md#check-the-connection) for a working example.
+
+## Build from source
+
+Use Python 3.12, Node.js 24 and pnpm 12. Node.js is only needed to build and check the frontend.
 
 ```sh
 git clone https://github.com/josete734/cota.git
 cd cota
-mise exec python@3.12 -- python -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 pnpm install --frozen-lockfile
 pnpm build
 pnpm start
 ```
 
-Abre [127.0.0.1:4918](http://127.0.0.1:4918). En macOS también puedes abrir [Cota.command](Cota.command) con doble clic después de la instalación. Usa Ctrl+C en la terminal para detener el servicio. Solo se necesita Node para compilar la interfaz.
+The default server listens on loopback without a password. For another device on a trusted network, use [HTTPS pairing](docs/SETUP.md#private-network). Keep the service off the public internet.
 
-Puedes cerrar la pestaña mientras se procesan las imágenes. El proceso de Python tiene que seguir activo. Los trabajos interrumpidos conservan sus resultados parciales y requieren un nuevo envío explícito. Para separar varios espacios utiliza directorios y puertos diferentes, por ejemplo `.venv/bin/python -m cota --data ./data/experimento --port 4919`. Ejecuta solo una instancia por directorio.
+## Documentation
 
-## Dos formas de empezar
+| Guide | Contents |
+| --- | --- |
+| [Installation and storage](docs/SETUP.md) | Upgrades, backups, private networks and troubleshooting |
+| [Datasets and review](docs/DATASETS.md) | Keyboard shortcuts, file formats, splits and image sources |
+| [Model connections](docs/PROVIDERS.md) | Provider accounts, model comparison and the HTTP detector contract |
+| [Training and evaluation](docs/TRAINING.md) | Local runs, Colab, metrics and inference with the best checkpoint |
+| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 13 tools |
+| [Design notes](RESEARCH.md) | Engineering decisions and a protocol for comparing labelers |
 
-### Entrenar en local con datos sintéticos
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [AGPL-3.0-only](LICENSE)
 
-Pulsa **Crear ejemplo**. Desde un proyecto existente usa **Ejemplo de entrenamiento** en el selector superior. Se generan 195 cajas y seis escenas negativas. Abre **Dataset → Entrenar YOLO**. La [guía de entrenamiento](docs/ENTRENAR.md) explica cómo reproducir la prueba en CPU, interpretar las curvas y pasar a tus propias fotos.
-
-![Distribución de clases, control previo y mapa de posiciones del ejemplo generado](docs/dataset.png)
-
-### Probar el etiquetado automático
-
-![Revisión de una escena sintética en el estudio](docs/estudio.png)
-
-1. Pulsa **Probar con dos fotos**. Cota toma dos fotos de ejemplo del paquete Ultralytics y usa YOLO26n. Los pesos oficiales pequeños se descargan en el primer uso si faltan. Para trabajar sin red, deja los pesos de confianza en `data/models/` antes de empezar.
-2. En **Etiquetar**, selecciona las propuestas correctas. Filtra por confianza o acuerdo entre modelos y pulsa **Aceptar sin duplicados** para incorporar las propuestas visibles, omitiendo las de la misma clase que se solapen al menos un 65 % según IoU. Revisa los falsos positivos y los objetos que faltan.
-3. Pulsa **B** y arrastra para dibujar. Mueve las cajas desde el interior o cambia su tamaño desde las esquinas. **Esc** vuelve a selección, **H** oculta las propuestas, **Supr** quita la caja seleccionada y **⌘/Ctrl+Z** deshace. Las flechas cambian de foto o, con una caja seleccionada, la mueven 1 px (10 px con Mayús). **⌘/Ctrl+D** la duplica y los números cambian su clase. Pulsa `?` para ver todos los atajos.
-4. Guarda el borrador o pulsa **Aprobar y seguir**. Solo las imágenes aprobadas entran en la exportación y el entrenamiento. Confirma sin objetos únicamente si has revisado que no aparece ninguna clase del proyecto. Descartar una sugerencia la oculta en la vista actual. Las propuestas originales siguen disponibles para contrastar decisiones.
-5. En **Dataset**, descarga el ZIP o inicia un entrenamiento. Para probar el circuito bastan una época, 128 px y CPU. Las fotos de ejemplo sirven para validar la instalación. Entrenar un detector útil exige datos representativos y una evaluación con imágenes independientes.
-6. Abre **Actividad** para consultar errores, cancelar trabajos o descargar los mejores pesos. Con dos entrenamientos terminados, selecciónalos en **Comparar entrenamientos** para ver sus diferencias de validación y prueba. El nuevo modelo aparece en **Autoetiquetar** como `cota-N.pt`.
-
-## Datos propios
-
-- Define clases separadas por líneas, por ejemplo `Persona=person`, `Coche=car` o `Barco=boat`. El primer nombre es el que se exporta. Los demás son alias de las categorías del modelo. Puedes editar los alias y añadir clases al final sin cambiar los índices de las existentes.
-- El YOLO general solo propone categorías que conoce. Para una clase nueva como «copa de árbol» empieza con anotaciones manuales, un detector de vocabulario abierto conectado por HTTP o un modelo de visión. Un archivo `.pt` puede ejecutar código durante la carga. Usa únicamente pesos de detección compatibles con Ultralytics y de procedencia fiable.
-- Se aceptan JPEG, PNG y WebP fijos de hasta 32 MB y 36 megapíxeles. La copia de trabajo se orienta según EXIF y se convierte a JPEG RGB sin metadatos. Los originales permanecen intactos. Se deduplica por el contenido normalizado dentro de cada proyecto.
-- Usa el mismo grupo para todos los fotogramas de un vuelo, vídeo o escena. Cada diez grupos nuevos se asignan siete a entrenamiento, dos a validación y uno a prueba. La primera unidad va a entrenamiento y la segunda a validación. Cada foto sin grupo es una unidad independiente. Cambiar la partición de una imagen mueve todo su grupo. En **Dataset → Repartir** puedes ajustar los porcentajes con vista previa, siempre sin separar grupos ni cambiar anotaciones. Comprueba el reparto por clases y por origen antes de entrenar.
-- Se exige al menos una imagen positiva aprobada en entrenamiento y otra en validación. Las imágenes de prueba se reservan. Activa la evaluación final solo si quieres medir los mejores pesos sobre la partición de prueba congelada.
-- Abre **Biblioteca** para buscar en Wikimedia Commons mediante Openverse o en The Met. Se comprueba la licencia en la fuente antes de descargar la imagen. Revisa los [derechos aplicables y los límites del catálogo](docs/FUENTES.md).
-
-## Formatos
-
-| Formato de detección | Importar ZIP | Exportar ZIP | Coordenadas |
-| --- | --- | --- | --- |
-| YOLO | Sí | Sí | Centro, ancho y alto normalizados |
-| COCO | Sí | Sí | Origen superior izquierdo, ancho y alto en píxeles |
-| Pascal VOC | — | Sí | Esquinas inclusivas en píxeles desde 1 |
-| CSV | — | Sí | Esquinas en píxeles desde 0 y referencia de la propuesta |
-
-En **Dataset → Importar ZIP**, las anotaciones entran como borradores. El archivo admite hasta 160 MB comprimidos, 512 MB descomprimidos y 5.000 entradas. Usa imágenes fijas con orientación ya aplicada.
-
-- Para YOLO organiza `images/train`, `images/val`, `labels/train` y `labels/val` con los mismos nombres base. Incluye `classes.txt` o un `data.yaml` con una lista sencilla de nombres o un índice por línea. Sin lista, se usa el orden de las clases del proyecto.
-- Para COCO incluye las imágenes y JSON con `images`, `categories` y `annotations`. Comprueba los nombres, dimensiones y rutas. Se leen las cajas de detección.
-- Para exportar elige un formato o todos juntos. Cada ZIP incorpora imágenes aprobadas, `manifest.json` y `sources.csv`. Conserva también el archivo original para no perder permisos, créditos o agrupaciones ajenas al formato.
-
-## Entrenamiento y resultados
-
-Ajusta pesos, tamaño de lote, resolución, dispositivo, épocas, paciencia, semilla, mosaico y volteo. Descarga el CSV por época o **Modelo y métricas**. La captura muestra una ejecución real sobre el ejemplo sintético. No mide la calidad del detector en fotografías reales.
-
-![Curvas de entrenamiento y métricas sobre validación y prueba](docs/training.png)
-
-## Conectar varios modelos
-
-**Autoetiquetar → Añadir modelo** permite preparar hasta seis conexiones por envío. Hay cuatro tareas de predicción simultáneas y un entrenamiento a la vez. Puedes procesar la imagen actual, las pendientes o todo el proyecto. El servidor aplica un límite de espera de 60 segundos en las operaciones de red. Una petición ya enviada puede terminar y conllevar un coste aunque canceles la tarea.
-
-- **YOLO local** permite elegir pesos y confianza mínima.
-- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. Revisa tu plan antes de elegir un identificador `subscription:`, que puede consumir créditos. Cota selfhosted conecta directamente desde tu equipo, sin reenvíos ni Worker intermedios.
-- **[NaN](https://nan.builders/docs/api)** en web y local ofrece siete modelos de visión, empezando por `qwen3.8-flash`. Introduce una clave de inferencia. Cota rechaza los tokens de plataforma y señala si NaN informa de una sustitución de modelo. Para ambos proveedores, **Otro identificador** permite escribir un modelo de imagen compatible con tu cuenta.
-- **OpenAI, Anthropic y Gemini** requieren clave y un identificador de modelo de visión accesible en tu cuenta. Los nombres iniciales son ejemplos editables. Prueba primero una imagen y comprueba la localización.
-- **Compatible con OpenAI** acepta la URL completa de Chat Completions, por ejemplo `http://127.0.0.1:11434/v1/chat/completions` para un modelo de Ollama que entienda imágenes.
-- **Detector HTTP** permite conectar otra arquitectura sin modificar la interfaz. Cota envía un POST JSON con `model`, `labels` e `image` en JPEG base64 sin prefijo. Si indicas una clave, se usa un encabezado Bearer. El detector debe responder con el siguiente esquema.
-
-```json
-{"boxes":[{"label":"Persona","x":0.1,"y":0.2,"w":0.3,"h":0.5,"score":0.91}]}
-```
-
-Las coordenadas se normalizan entre 0 y 1 con origen en la esquina superior izquierda. El campo `score` es opcional. Para indicar que no hay objetos devuelve `{"boxes":[]}`. En los modelos conversacionales se pide el orden `[ymin,xmin,ymax,xmax]` de 0 a 1000 y se convierte internamente. Las respuestas inválidas quedan como errores, nunca como aprobaciones.
-
-Con varios resultados, el selector de propuestas permite alternar pasadas o **Comparar últimos resultados**. La comparación toma la última pasada por combinación de tipo y nombre de modelo. El indicador ×2, ×3… cuenta fuentes que coinciden en la clase y alcanzan IoU ≥ 0,50. Esto indica coincidencia geométrica. Dos modelos pueden omitir el mismo objeto o cometer el mismo error. Los porcentajes de confianza de modelos diferentes no están calibrados entre sí.
-
-## Privacidad y almacenamiento local
-
-De forma predeterminada el servicio escucha solo en la interfaz de bucle local, sin contraseña. Úsalo en un equipo de confianza. Las conexiones externas requieren HTTPS, salvo los servidores de la propia máquina. Elige únicamente URL de confianza.
-
-Las claves viven en la pestaña y en la memoria del trabajo. Al recargar debes volver a introducirlas. Las conexiones de IA reciben las clases y una copia de la imagen de hasta 1800 px de lado mayor. Con YOLO local no se envían las fotos a una API. Comprueba los permisos sobre imágenes, modelos y resultados antes de compartir datos o entrenar con un proveedor.
-
-SQLite, imágenes, pesos y versiones se guardan bajo `data/`, excluido de Git. Detén Cota antes de hacer una copia de esa carpeta. Cada entrenamiento guarda la versión del dataset, el registro y las métricas en `data/runs/N/`. Las imágenes de cada versión pueden usar enlaces físicos. Evita modificar esos archivos en el sitio.
-
-## Compartir en una red privada
-
-El acceso por LAN es opcional. Todos los dispositivos vinculados comparten los proyectos, datos, modelos y permisos del equipo de origen, incluida la posibilidad de iniciar tareas de Colab con la cuenta del equipo. Úsalo solo en una red de confianza. Evita abrir puertos en el router, publicar el servicio en Internet o situarlo detrás de un proxy.
-
-Prepara un certificado TLS con la IP del equipo en el campo SAN. Si utilizas un nombre local, inclúyelo también en el certificado. Mantén la clave privada fuera del repositorio y limita sus permisos al propietario. Este ejemplo usa una IP de muestra y un certificado existente.
-
-```sh
-chmod 600 "$HOME/.config/cota/lan-key.pem"
-.venv/bin/python -m cota --lan 192.168.1.25/24 --lan-name equipo.local \
-  --cert "$HOME/.config/cota/lan-cert.pem" --key "$HOME/.config/cota/lan-key.pem"
-```
-
-1. En el equipo que ejecuta Cota, abre **Configuración → Red local** o [el panel de vinculación](http://127.0.0.1:4918/lan). El panel muestra las direcciones HTTPS y la huella SHA-256 del certificado.
-2. Visita una de las direcciones desde otro dispositivo de la misma red. Si el certificado es autofirmado, verifica su huella desde un canal de confianza antes de aceptarlo.
-3. En el equipo de origen pulsa **Generar código**. Introdúcelo en el otro dispositivo. Cada código admite un uso y caduca a los cinco minutos, tras cinco intentos o al generar otro.
-4. La sesión dura doce horas y termina al reiniciar Cota. Para cerrar todas las sesiones, pulsa **Revocar todos los accesos** en el equipo de origen. En otro dispositivo, **Red local** solo permite desconectar ese dispositivo.
-
-Elige una dirección estable o una reserva DHCP. Si cambia, actualiza el parámetro de red y el certificado antes de arrancar de nuevo.
-
-## Desarrollo
-
-Next.js 16 exporta la interfaz estática en `out/`. Python sirve esos archivos y la API desde el mismo puerto. No hay Worker, login externo ni despliegue gestionado. El [cuaderno](notebooks/Cota.ipynb) es autocontenido y opcional. El núcleo usa SQLite, una cola de hilos y un proceso independiente por entrenamiento. Al modificar la web vuelve a compilar con `pnpm build`. Los conectores están en [providers.py](cota/providers.py), el formato de datos en [dataset.py](cota/dataset.py) y la ejecución en [jobs.py](cota/jobs.py).
-
-```sh
-pnpm check
-pnpm test
-pnpm smoke
-```
-
-La prueba de integración requiere el build y los pesos locales `data/models/yolo26n.pt`. Crea un directorio temporal, ejecuta una época real en CPU y comprueba dos detectores concurrentes. Las pruebas de APIs comerciales usan respuestas simuladas. El entrenamiento integrado cubre detección YOLO. Otras tareas como segmentación, clasificación y pose precisan su propio editor, formato y entrenador.
-
-La integración continua compila la interfaz y ejecuta las pruebas sin descargar pesos. Consulta la [guía de contribución](CONTRIBUTING.md) y la [investigación de alternativas](RESEARCH.md).
-
-## Licencia
-
-[GNU AGPL-3.0-only](LICENSE). Las imágenes, modelos y servicios conectados mantienen sus propias condiciones. El repositorio no incluye claves, fotografías de terceros ni pesos de modelos.
+Cota does not bundle model weights or provider credentials. Check the terms for your images, models and connected services separately.

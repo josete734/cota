@@ -31,3 +31,5 @@ jobs:
       - run: pnpm build
       - run: pnpm check
       - run: pnpm test
+      - name: Verify the release ZIP, English interface and MCP connection
+        run: .venv/bin/python .github/package_release.py

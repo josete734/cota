@@ -17,7 +17,7 @@ type TrainingPlan = {
 export async function buildPackage(dataset: Blob, params: TrainingPlan) {
   const files = await unzip(dataset);
   const manifest = files.get("manifest.json");
-  if (!manifest) throw new Error("Falta el manifiesto del dataset.");
+  if (!manifest) throw new Error("Dataset manifest missing.");
   const meta = JSON.parse(await manifest.text());
   const labels = meta.labels.map((v: string) => v.split("=")[0]);
   const entries: Entry[] = Array.from(files).filter(([filename]) =>
@@ -40,16 +40,16 @@ export async function buildPackage(dataset: Blob, params: TrainingPlan) {
 export function ColabSteps({ name }: { name: string }) {
   return (
     <div className="steps">
-      <strong>Paquete preparado</strong>
+      <strong>Package ready</strong>
       <ol>
-        <li>Abre el cuaderno y conecta una GPU si está disponible.</li>
+        <li>Open the notebook and select a GPU if available.</li>
         <li>
-          Ejecuta las celdas y selecciona <b>{name}</b> cuando lo pida Google.
+          Run the cells and select <b>{name}</b> when prompted.
         </li>
-        <li>Al terminar, descarga los resultados y ábrelos en Actividad.</li>
+        <li>Download the results and import them in Activity.</li>
       </ol>
       <a className="outline" href={notebook} target="_blank" rel="noreferrer">
-        Abrir en Google Colab <ArrowUpRight />
+        Open in Google Colab <ArrowUpRight />
       </a>
     </div>
   );
@@ -59,12 +59,12 @@ export async function parseResult(blob: Blob, project: Pick<Project, "id" | "lab
   const files = await unzip(blob),
     json = files.get("cota-results.json");
   if (!json || json.size > 3_000_000 || !files.has("best.pt") || !files.has("results.csv"))
-    throw new Error("Elige el ZIP de resultados de Cota.");
+    throw new Error("Choose the Cota results ZIP.");
   const run = JSON.parse(await json.text());
   const c = run?.config;
   const names = project.labels.map((l) => l.split("=")[0]);
   if (c?.project !== project.id || JSON.stringify(c?.labels) !== JSON.stringify(names))
-    throw new Error("El resultado pertenece a otro proyecto o a otra lista de clases.");
+    throw new Error("These results belong to a different project or class list.");
   const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
   const scores = (row: Record<string, unknown>) =>
     row && ["precision", "recall", "map", "map50"].every((k) => row[k] === null || finite(row[k]));
@@ -93,7 +93,7 @@ export async function parseResult(blob: Blob, project: Pick<Project, "id" | "lab
           )),
     )
   )
-    throw new Error("El informe de Colab no es válido.");
+    throw new Error("Invalid Colab report.");
   return run as Run;
 }
 
@@ -126,7 +126,7 @@ export function ColabResults({ project, account }: { project: Project; account: 
         <strong>Google Colab</strong>
         <div className="grow" />
         <label className="outline filePick">
-          {busy ? <LoaderCircle className="animate-spin" /> : <FileUp />}Importar resultados
+          {busy ? <LoaderCircle className="animate-spin" /> : <FileUp />}Import results
           <input
             type="file"
             accept=".zip"
@@ -140,8 +140,8 @@ export function ColabResults({ project, account }: { project: Project; account: 
         </label>
       </div>
       <p>
-        Selecciona el ZIP que genera el cuaderno. Solo se conserva el último informe en este navegador. Los
-        pesos permanecen en tu ZIP.
+        Choose the ZIP from the notebook. This browser keeps only the latest report. The weights stay in your
+        ZIP.
       </p>
       {error && <p className="error">{error}</p>}
       {run && (
@@ -156,7 +156,7 @@ export function ColabResults({ project, account }: { project: Project; account: 
               }
             >
               <Download />
-              Informe JSON
+              JSON report
             </button>
             <button
               type="button"
@@ -166,7 +166,7 @@ export function ColabResults({ project, account }: { project: Project; account: 
                 setRun(undefined);
               }}
             >
-              Quitar informe
+              Remove report
             </button>
           </div>
         </>

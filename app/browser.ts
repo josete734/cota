@@ -12,7 +12,7 @@ type RecordSet = {
 let db: IDBDatabase;
 const controllers = new Map<number, AbortController>();
 export function connect(account: string) {
-  check(account, "Sesión no válida.");
+  check(account, "Invalid session.");
   return new Promise<void>((resolve, reject) => {
     const opening = indexedDB.open(`cota-v1-${account}`, 1);
     opening.onupgradeneeded = () => opening.result.createObjectStore("studio");
@@ -20,7 +20,7 @@ export function connect(account: string) {
       db = opening.result;
       resolve();
     };
-    opening.onerror = () => reject(new Error("Activa el almacenamiento de este navegador."));
+    opening.onerror = () => reject(new Error("Enable storage in this browser."));
   });
 }
 function read<T>(key: string) {
@@ -32,7 +32,7 @@ function read<T>(key: string) {
 }
 export async function readImage(id: number, thumb = false) {
   const result = await read<Blob>(`${thumb ? "thumb" : "image"}-${id}`);
-  check(result, "No se encontró la imagen.");
+  check(result, "Image not found.");
   return result;
 }
 async function metadata(): Promise<RecordSet> {
@@ -45,7 +45,7 @@ function update<T>(fn: (data: RecordSet, store: IDBObjectStore) => T) {
     const store = tx.objectStore("studio"),
       req = store.get("metadata");
     let value: T;
-    tx.onabort = () => reject(new Error("No se pudo guardar. Comprueba el espacio de este navegador."));
+    tx.onabort = () => reject(new Error("Could not save your work. Check available browser storage."));
     tx.oncomplete = () => resolve(value);
     req.onsuccess = () => {
       try {
@@ -61,11 +61,11 @@ function update<T>(fn: (data: RecordSet, store: IDBObjectStore) => T) {
 }
 function project(data: RecordSet, id: number) {
   const p = data.projects.find((item) => item.id === id);
-  check(p, "El proyecto no existe.");
+  check(p, "Project not found.");
   return p;
 }
 function create(name: string, labels: string[]) {
-  check(name?.trim() && name.length <= 80, "El proyecto necesita un nombre.");
+  check(name?.trim() && name.length <= 80, "Enter a project name.");
   const rules = catalog(labels);
   return update((d) => {
     const id = d.next++;
@@ -96,7 +96,7 @@ async function jpeg(bitmap: ImageBitmap, n: number) {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("Imagen no compatible."))),
+      (blob) => (blob ? resolve(blob) : reject(new Error("Unsupported image."))),
       "image/jpeg",
       0.94,
     ),
@@ -115,13 +115,13 @@ type Input = {
   height?: number;
 };
 async function prepare(input: Input) {
-  check(input.blob.size <= 32 * 1024 ** 2, "Máximo 32 MB por imagen.");
+  check(input.blob.size <= 32 * 1024 ** 2, "Each image must be 32 MiB or smaller.");
   const head = new Uint8Array(await input.blob.slice(0, 12).arrayBuffer());
   check(
     (head[0] === 255 && head[1] === 216) ||
       (head[0] === 137 && head[1] === 80) ||
       String.fromCharCode(...head.slice(8)) === "WEBP",
-    "Solo JPG, PNG y WebP.",
+    "Choose JPG, PNG or WebP files.",
   );
   const bitmap = await createImageBitmap(input.blob);
   try {
@@ -130,7 +130,7 @@ async function prepare(input: Input) {
       width * height <= 36_000_000 &&
         (!input.width || input.width === width) &&
         (!input.height || input.height === height),
-      "Dimensiones incorrectas o más de 36 Mpx.",
+      "Invalid dimensions or more than 36 megapixels.",
     );
     const photo = input.preserve ? input.blob : await jpeg(bitmap, Infinity),
       thumb = await jpeg(bitmap, 260),
@@ -175,7 +175,7 @@ async function add(
       boxes = 0;
     for (const entry of prepared) {
       const { digest, name, width, height, batch = "", provenance } = entry;
-      check(!groupConflict(groups, batch, entry.split), "El grupo mezcla particiones.");
+      check(!groupConflict(groups, batch, entry.split), "All images in a group must use the same split.");
       if (known.has(digest)) {
         duplicates++;
         continue;
@@ -238,14 +238,14 @@ export async function backup(id: number) {
   const data = await zip(files);
   check(
     data.size <= 512 * 1024 * 1024 && files.length <= 10000,
-    "Esta copia supera el límite de 512 MB o 10.000 archivos.",
+    "The backup exceeds 512 MiB or 10,000 files.",
   );
   return data;
 }
 export async function restore(file: File) {
   const files = await unzip(file);
   const raw = files.get("project.json");
-  check(raw, "Elige una copia de proyecto de Cota Web.");
+  check(raw, "Choose a Cota project backup.");
   const data = JSON.parse(await raw.text());
   check(
     data.format === "cota-web-1" &&
@@ -265,7 +265,7 @@ export async function restore(file: File) {
         ["train", "val", "test"].includes(row.split) &&
         Array.isArray(row.boxes),
     );
-    check((await hash(blob)) === row.digest, "La imagen no coincide con la copia.");
+    check((await hash(blob)) === row.digest, "Image does not match the backup.");
     if (row.provenance) {
       const src = row.provenance;
       check(
@@ -294,7 +294,7 @@ export async function restore(file: File) {
   });
 }
 async function sample() {
-  const labels = ["Círculo", "Triángulo", "Cuadrado", "Estrella"];
+  const labels = ["Circle", "Triangle", "Square", "Star"];
   const rows: Input[] = [];
   const palette = ["#e35433", "#1f6856", "#326292", "#c4841b", "#a25284"];
   let seed = 72;
@@ -350,17 +350,17 @@ async function sample() {
       });
     }
     const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Fallo al crear el ejemplo.")))),
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not create the sample project.")))),
     );
     rows.push({
       name: `shape-${i + 1}.png`,
       blob,
       boxes,
       reviewed: true,
-      provenance: { provider: "synthetic", title: "Cota · Web", source: "", license: "", author: "" },
+      provenance: { provider: "synthetic", title: "Cota · Browser", source: "", license: "", author: "" },
     });
   }
-  return add(0, rows, { name: "Formas · Sintético", labels, description: "" });
+  return add(0, rows, { name: "Shapes · Synthetic", labels, description: "" });
 }
 export async function exportData(id: number, kind: string) {
   const d = await metadata();
@@ -398,7 +398,10 @@ async function predict(args: Payload, data: RecordSet) {
       i.project === p.id &&
       (args.scope === "current" ? i.id === args.id : args.scope === "all" || !i.reviewed),
   );
-  check(selected.length && args.configs.length && args.configs.length <= 6, "Sin imágenes o modelos.");
+  check(
+    selected.length && args.configs.length && args.configs.length <= 6,
+    "Choose images and models first.",
+  );
   const authorized = args.relayCount === selected.length;
   for (const config of args.configs) validateService(config, authorized);
   const ids = await update((d) =>
@@ -481,7 +484,7 @@ export async function request(url: string, body: unknown) {
   if (action === "project") return create(args.name, args.labels);
   if (action === "sample") return sample();
   if (action === "upload")
-    return add(pid, [{ blob: body as File, name: q.get("name") || "Imagen", batch: q.get("batch") || "" }]);
+    return add(pid, [{ blob: body as File, name: q.get("name") || "Image", batch: q.get("batch") || "" }]);
   if (action === "library") return search(args.provider, args.term, args.page);
   if (action === "library-import") {
     check(args.confirmed);
@@ -490,7 +493,10 @@ export async function request(url: string, body: unknown) {
   if (action === "review")
     return update((d) => {
       const row = d.images.find((i) => i.id === id);
-      check(row && row.version === args.version, "Esta imagen cambió en otra pestaña. Vuelve a abrirla.");
+      check(
+        row && row.version === args.version,
+        "This image changed in another tab. Reopen it before saving.",
+      );
       const names = project(d, row.project).labels.map((l) => l.split("=")[0]);
       check(["train", "test", "val"].includes(args.split) && args.boxes.length <= 5000);
       row.boxes = args.boxes.map((b) => normalized(b, names));
@@ -513,13 +519,13 @@ export async function request(url: string, body: unknown) {
         const rules = catalog(args.labels);
         check(
           p.labels.every((r, i) => r.split("=")[0] === rules[i]?.split("=")[0]),
-          "Conserva las clases y su orden.",
+          "Keep the existing classes in their original order.",
         );
         p.labels = rules;
       } else {
         const c = args.changes;
         if (c.name !== undefined) {
-          check(c.name.trim() && c.name.length <= 80, "Nombre inválido.");
+          check(c.name.trim() && c.name.length <= 80, "Invalid name.");
           p.name = c.name.trim();
         }
         if (c.description !== undefined) p.description = c.description.slice(0, 180);
@@ -562,7 +568,7 @@ export async function request(url: string, body: unknown) {
       d.jobs = await update((state) => {
         for (const job of state.jobs.filter(expired)) {
           job.status = "stopped";
-          job.message = "La pestaña dejó de procesar el lote. Se conservan las propuestas recibidas.";
+          job.message = "This tab stopped processing the batch. Completed predictions are still available.";
         }
         return state.jobs;
       });
@@ -574,5 +580,5 @@ export async function request(url: string, body: unknown) {
   }
   if (action === "summary") return summarize(p, rows);
   if (action === "import-zip") return add(pid, await readDataset(body as Blob, p, q.get("format") || "yolo"));
-  throw new Error("Operación disponible en la aplicación local.");
+  throw new Error("This action requires the local service.");
 }

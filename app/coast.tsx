@@ -6,7 +6,7 @@ export function Coast({ portrait = false }: { portrait?: boolean }) {
       viewBox={portrait ? "0 -202 760 770" : "0 0 760 340"}
       preserveAspectRatio="xMidYMid slice"
       role="img"
-      aria-label="Costa ilustrada con un faro y un velero enmarcados por el detector"
+      aria-label="A lighthouse and a sailboat on an illustrated coast, each marked with a bounding box"
     >
       <defs>
         <linearGradient id="sky" x2="0" y2="1">
@@ -141,12 +141,12 @@ export function Coast({ portrait = false }: { portrait?: boolean }) {
         style={{ mixBlendMode: "multiply" }}
       />
       {[
-        [225, 19, 66, 143, "Faro"],
-        [481, 139, 102, 101, "Velero"],
+        [225, 19, 66, 143, "Lighthouse"],
+        [481, 139, 102, 101, "Sailboat"],
       ].map(([x, y, w, h, title]) => (
         <g key={title} transform={`translate(${x} ${y})`}>
           <rect width={w} height={h} fill="none" stroke="#ddff76" strokeWidth="2" />
-          <path d="M-1 -1h59v19H-1z" fill="#ddff76" transform={`translate(0 ${h})`} />
+          <path d="M-1 -1h81v19H-1z" fill="#ddff76" transform={`translate(0 ${h})`} />
           <text x="6" y={Number(h) + 13} fontSize="12" fontWeight="650" fill="#142328">
             {title}
           </text>

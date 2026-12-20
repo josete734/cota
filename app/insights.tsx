@@ -39,13 +39,13 @@ type Summary = {
 const parts = Object.keys(splits) as Split[];
 const palette = { train: "#087c79", val: "#e78c3a", test: "#8988d9" };
 const legend = {
-  synthetic: "Generador de Cota",
+  synthetic: "Cota generator",
   local: "Local",
   commons: "Wikimedia Commons",
   met: "The Met",
 };
-const percent = (n: number, total: number) => (total ? `${Math.round((n / total) * 100)} %` : "—");
-const fmt = (n: number) => n.toLocaleString("es-ES");
+const percent = (n: number, total: number) => (total ? `${Math.round((n / total) * 100)}%` : "—");
+const fmt = (n: number) => n.toLocaleString("en-US");
 type Open = "train" | "library" | "zip" | "upload" | "labels" | "partition";
 type Props = {
   pid: number;
@@ -104,7 +104,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
     .filter((c) => c.name.toLocaleLowerCase().includes(classQuery.trim().toLocaleLowerCase()))
     .sort((a, b) =>
       classSort === "name"
-        ? a.name.localeCompare(b.name, "es")
+        ? a.name.localeCompare(b.name, "en")
         : classSort === "count"
           ? b.train + b.val + b.test - (a.train + a.val + a.test)
           : a.train - b.train || a.train + a.val + a.test - (b.train + b.val + b.test),
@@ -115,25 +115,23 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
   const empty = data.total === 0;
   const missing = data.missing.train;
   const issues = [
-    [!empty, `${fmt(data.total)} imágenes · ${fmt(data.groups)} grupos aprobados`],
-    [!!data.counts.train.boxes, "Objetos aprobados para entrenar"],
-    [!!data.counts.val.boxes, "Objetos aprobados para validar"],
+    [!empty, `${fmt(data.total)} images · ${fmt(data.groups)} approved groups`],
+    [!!data.counts.train.boxes, "Approved objects in training"],
+    [!!data.counts.val.boxes, "Approved objects in validation"],
     [
       !missing.length,
-      missing.length ? `Sin entrenar · ${missing.join(", ")}` : "Todas las clases en entrenamiento",
+      missing.length ? `Missing from training · ${missing.join(", ")}` : "All classes in training",
     ],
     [
       !data.missing.val.length,
       data.missing.val.length
-        ? `Sin validar · ${data.missing.val.join(", ")}`
-        : "Todas las clases en validación",
+        ? `Missing from validation · ${data.missing.val.join(", ")}`
+        : "All classes in validation",
     ],
-    [!!data.counts.test.boxes, "Prueba reservada con objetos"],
+    [!!data.counts.test.boxes, "Test split includes objects"],
     [
       !sparse,
-      sparse
-        ? `${sparse} clases con menos de 5 cajas en entrenamiento`
-        : "Al menos 5 cajas por clase en entrenamiento",
+      sparse ? `${sparse} classes have fewer than 5 training boxes` : "At least 5 training boxes per class",
     ],
   ] as const;
   const clear = issues.every(([ok]) => ok) && !data.duplicates.length && !data.tiny.length;
@@ -144,27 +142,31 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         <div className="grow" />
         <button type="button" className="outline" onClick={() => open("upload")}>
           <Upload />
-          Imágenes
+          Images
         </button>
         <button type="button" className="outline" onClick={() => open("zip")}>
           <FileArchive />
-          Importar ZIP
+          Import ZIP
         </button>
         <button type="button" className="outline" disabled={!data.reviewed} onClick={() => open("partition")}>
           <Shuffle />
-          Repartir
+          Split dataset
         </button>
         <button type="button" className="primary" onClick={() => open("train")}>
           <Boxes />
-          Entrenar YOLO
+          Train YOLO
         </button>
       </div>
       <div className="statGrid">
         {[
-          ["Imágenes", data.total, `${data.total - data.reviewed} pendientes`],
-          ["Aprobadas", data.reviewed, `${percent(data.reviewed, data.total)} del proyecto`],
-          ["Objetos", data.boxes, `${data.accepted} de IA · ${data.boxes - data.accepted} de otras fuentes`],
-          ["Negativas", data.negative.length, "Revisadas sin objetos"],
+          ["Images", data.total, `${data.total - data.reviewed} pending`],
+          ["Approved", data.reviewed, `${percent(data.reviewed, data.total)} of project`],
+          [
+            "Objects",
+            data.boxes,
+            `${data.accepted} from models · ${data.boxes - data.accepted} from other sources`,
+          ],
+          ["Negatives", data.negative.length, "Reviewed with no objects"],
         ].map(([label, n, note]) => (
           <div key={label}>
             <small>{label}</small>
@@ -176,9 +178,9 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
       <section className="dashboard">
         <article className="panel distribution">
           <div className="row">
-            <h3>Clases y particiones</h3>
+            <h3>Classes and splits</h3>
             <div className="grow" />
-            <button type="button" title="Clases y alias" onClick={() => open("labels")}>
+            <button type="button" title="Classes and aliases" onClick={() => open("labels")}>
               <SlidersHorizontal />
             </button>
           </div>
@@ -194,20 +196,20 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             <div className="find">
               <Search />
               <input
-                aria-label="Buscar clase"
-                placeholder="Buscar clase"
+                aria-label="Find a class"
+                placeholder="Find a class"
                 value={classQuery}
                 onChange={(e) => setClassQuery(e.target.value)}
               />
             </div>
             <select
-              aria-label="Ordenar clases"
+              aria-label="Sort classes"
               value={classSort}
               onChange={(e) => setClassSort(e.target.value)}
             >
-              <option value="scarce">Menos ejemplos primero</option>
-              <option value="count">Más objetos primero</option>
-              <option value="name">Nombre</option>
+              <option value="scarce">Fewest examples first</option>
+              <option value="count">Most objects first</option>
+              <option value="name">Name</option>
             </select>
           </div>
           <div className="distributionRows">
@@ -218,7 +220,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                   type="button"
                   key={c.name}
                   className="classBars"
-                  title={`Ver fotos aprobadas con ${c.name}`}
+                  title={`View approved images with ${c.name}`}
                   onClick={() => {
                     setClassFilter(c.name);
                     show(24);
@@ -227,7 +229,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                 >
                   <div className="row">
                     <strong>{c.name}</strong>
-                    <small>{c.images} fotos</small>
+                    <small>{c.images} images</small>
                     <div className="grow" />
                     <strong>{fmt(n)}</strong>
                   </div>
@@ -235,7 +237,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                     {parts.map((k) => (
                       <span
                         key={k}
-                        title={`${splits[k]} · ${c[k]} cajas`}
+                        title={`${splits[k]} · ${c[k]} boxes`}
                         style={{ background: palette[k], width: `${(c[k] / peak) * 100}%` }}
                       />
                     ))}
@@ -244,22 +246,22 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                 </button>
               );
             })}
-            {!visibleClasses.length && <p>No hay clases que coincidan con la búsqueda.</p>}
+            {!visibleClasses.length && <p>No classes match your search.</p>}
           </div>
         </article>
         <article className="panel readiness">
           <div className="row">
             <span className="signal" />
-            <small>Control previo</small>
+            <small>Preflight check</small>
           </div>
           <h2>
             {data.ready
               ? clear
-                ? "Listo para entrenar"
-                : "Puedes entrenar con avisos"
+                ? "Ready to train"
+                : "Ready with warnings"
               : empty
-                ? "Empieza con tus imágenes"
-                : "Faltan ejemplos aprobados"}
+                ? "Add your first images"
+                : "More approvals needed"}
           </h2>
           {issues.map(([ok, text]) => (
             <div key={text} className="row">
@@ -280,26 +282,26 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             }
           >
             {empty
-              ? "Importar imágenes"
+              ? "Import images"
               : pending
-                ? "Revisar siguiente"
+                ? "Review next"
                 : data.ready
-                  ? "Configurar entrenamiento"
-                  : "Revisar particiones"}
+                  ? "Set up training"
+                  : "Review splits"}
             <ArrowRight />
           </button>
         </article>
         <article className="panel geometry">
           <div>
-            <h3>Posición de los objetos</h3>
-            <small>Centros de las cajas aprobadas</small>
+            <h3>Object locations</h3>
+            <small>Centers of approved boxes</small>
             <div className="heat">
               {data.heat.map((r, y) =>
                 r.map((v, x) => (
                   <span
                     // biome-ignore lint/suspicious/noArrayIndexKey: Coordinates identify fixed grid cells.
                     key={`${y}-${x}`}
-                    title={`Fila ${y + 1}, columna ${x + 1} · ${v} cajas`}
+                    title={`Row ${y + 1}, column ${x + 1} · ${v} boxes`}
                     style={{
                       background: v ? `rgba(27,105,73,${0.16 + (0.84 * v) / hottest})` : "#eef1eb",
                       color: v / hottest > 0.53 ? "white" : "#335342",
@@ -312,9 +314,9 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             </div>
           </div>
           <div>
-            <h3>Tamaño relativo</h3>
-            <small>Área ocupada en la imagen</small>
-            {["Pequeño · < 1 %", "Medio · 1–10 %", "Grande · ≥ 10 %"].map((label, i) => (
+            <h3>Relative size</h3>
+            <small>Share of image area</small>
+            {["Small · < 1%", "Medium · 1–10%", "Large · ≥ 10%"].map((label, i) => (
               <div className="area" key={label}>
                 <div className="row">
                   <small>{label}</small>
@@ -327,7 +329,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           </div>
         </article>
         <article className="panel">
-          <h3>Origen y calidad</h3>
+          <h3>Sources and quality</h3>
           {Object.entries(data.origins).map(([k, n]) => (
             <div className="row sourceLine" key={k}>
               {legend[k as keyof typeof legend] ?? k}
@@ -335,7 +337,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
               <strong>{n}</strong>
             </div>
           ))}
-          {!approved.length && <p>Al aprobar imágenes verás aquí su procedencia.</p>}
+          {!approved.length && <p>Sources appear here as you approve images.</p>}
           <div className="flagList">
             {(["duplicates", "tiny"] as const).map((k) => (
               <button
@@ -347,7 +349,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                   document.getElementById("approved")?.scrollIntoView();
                 }}
               >
-                {data[k].length} fotos con {k === "tiny" ? "cajas de menos de 4 px" : "cajas repetidas"}
+                {data[k].length} images with {k === "tiny" ? "boxes under 4 px" : "duplicate boxes"}
                 <ArrowUpRight />
               </button>
             ))}
@@ -356,20 +358,16 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
       </section>
       <section className="panel exportRow row wrap">
         <div>
-          <h3>Exportar dataset</h3>
-          <small>Imágenes aprobadas, anotaciones, manifiesto y fuentes</small>
+          <h3>Export dataset</h3>
+          <small>Approved images, annotations, manifest and sources</small>
         </div>
         <div className="grow" />
-        <select
-          aria-label="Formato de exportación"
-          value={format}
-          onChange={(e) => setFormat(e.target.value)}
-        >
-          <option value="all">Todos los formatos</option>
+        <select aria-label="Export format" value={format} onChange={(e) => setFormat(e.target.value)}>
+          <option value="all">All formats</option>
           <option value="yolo">YOLO Detect · TXT</option>
           <option value="coco">COCO · JSON</option>
           <option value="voc">Pascal VOC · XML</option>
-          <option value="csv">CSV · píxeles</option>
+          <option value="csv">CSV · pixels</option>
         </select>
         {data.reviewed ? (
           <a
@@ -386,43 +384,43 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             }}
           >
             <Download />
-            Descargar ZIP
+            Download ZIP
           </a>
         ) : (
           <button type="button" disabled>
-            Descargar ZIP
+            Download ZIP
           </button>
         )}
       </section>
       <div id="approved" className="row wrap">
-        <h3>Imágenes aprobadas</h3>
+        <h3>Approved images</h3>
         <span className="number">{rows.length}</span>
         <div className="grow" />
         <select
-          aria-label="Filtrar aprobadas"
+          aria-label="Filter approved images"
           value={group}
           onChange={(e) => {
             select(e.target.value);
             show(24);
           }}
         >
-          <option value="all">Todas</option>
+          <option value="all">All</option>
           {parts.map((k) => (
             <option key={k} value={k}>
               {splits[k]}
             </option>
           ))}
-          <option value="negative">Negativas</option>
-          <option value="duplicates">Cajas repetidas</option>
-          <option value="tiny">Cajas diminutas</option>
+          <option value="negative">Negatives</option>
+          <option value="duplicates">Duplicate boxes</option>
+          <option value="tiny">Tiny boxes</option>
         </select>
       </div>
       <div className="galleryTools">
         <div className="find">
           <Search />
           <input
-            aria-label="Buscar imagen aprobada"
-            placeholder="Buscar por nombre"
+            aria-label="Search approved images"
+            placeholder="Search by name"
             value={galleryQuery}
             onChange={(e) => {
               setGalleryQuery(e.target.value);
@@ -431,17 +429,17 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           />
         </div>
         <select
-          aria-label="Filtrar por clase"
+          aria-label="Filter by class"
           value={classFilter}
           onChange={(e) => {
             setClassFilter(e.target.value);
             show(24);
           }}
         >
-          <option value="all">Todas las clases</option>
+          <option value="all">All classes</option>
           {data.classes.map((c) => (
             <option value={c.name} key={c.name}>
-              {c.name} · {c.images} fotos
+              {c.name} · {c.images} images
             </option>
           ))}
         </select>
@@ -455,15 +453,15 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
               select("all");
             }}
           >
-            Limpiar filtros
+            Clear filters
           </button>
         )}
       </div>
       {!rows.length && (
         <div className="empty galleryEmpty">
           <Search />
-          <h3>No hay imágenes con estos filtros</h3>
-          <p>Cambia la clase, la partición o el texto de búsqueda.</p>
+          <h3>No matching images</h3>
+          <p>Change the class, split or search term.</p>
         </div>
       )}
       <div className="gallery">
@@ -472,14 +470,14 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             <PhotoImage id={i.id} thumb />
             <strong className="truncate">{i.name}</strong>
             <small>
-              {splits[i.split]} · {i.count} cajas
+              {splits[i.split]} · {i.count} boxes
             </small>
           </button>
         ))}
       </div>
       {rows.length > cap && (
         <button type="button" className="outline" onClick={() => show(cap + 24)}>
-          Ver más
+          Show more
         </button>
       )}
     </main>

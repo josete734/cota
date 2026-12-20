@@ -1501,6 +1501,174 @@ dialog:has(.presetField) {
   min-width: 44px;
   text-align: right;
 }
+/* Splice-inspired workspace, with a Pulse-style data card. */
+body {
+  background: #f5f6f3;
+}
+.shell[data-accent="lagoon"] {
+  --accent: #202b25;
+  --accentText: #0f5137;
+  --tint: #e5f2e9;
+  --paper: #f6f7f4;
+  --rule: #e1e4dc;
+}
+.side {
+  color: #374139;
+  background: #f0f1ed;
+  border-right: 1px solid #e0e3dc;
+  padding-top: 26px;
+}
+.side .brand {
+  margin: 0 10px 22px;
+  color: #172019;
+  font-size: 27px;
+}
+.side .brand svg {
+  color: #6a9e72;
+}
+.sideSearch {
+  min-height: 36px;
+  margin: 0 1px 16px;
+  padding: 0 9px;
+  background: #fff;
+  border: 1px solid #dfe3da;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px #1b271b05;
+}
+.sideSearch:focus-within {
+  outline: 2px solid var(--green);
+}
+.find.sideSearch input {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  padding: 5px 0 5px 24px;
+  font-size: 12px;
+}
+.sideSearch kbd {
+  color: #879186;
+  font-size: 10px;
+}
+.side button,
+.side a {
+  min-height: 38px;
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.side button:hover,
+.side a:hover {
+  color: #172019;
+  background: #e5e8e0;
+}
+.side button[aria-pressed="true"] {
+  color: #172019;
+  background: #e2e6dd;
+}
+.side [aria-pressed="true"] svg {
+  color: #4f8359;
+}
+.menu button span {
+  color: #899186;
+  font-size: 11px;
+}
+.side .pins {
+  margin: 19px 0;
+}
+.pins button {
+  color: #59645b;
+}
+.side .profile {
+  border-top-color: #dfe3da;
+}
+.profile small {
+  color: #7b857a;
+}
+.avatar {
+  color: #4f8359;
+  background: #dfe9df;
+}
+.sidePulse {
+  display: grid;
+  gap: 11px;
+  margin: 8px 0 16px;
+  padding: 13px;
+  color: #eff5ee;
+  background: #171e19;
+  border: 1px solid #28342b;
+  border-radius: 10px;
+  box-shadow: 0 2px 4px #1520150a;
+}
+.sidePulse .row {
+  align-items: baseline;
+}
+.sidePulse small {
+  color: #a3b1a4;
+  font-size: 10px;
+}
+.sidePulse strong {
+  color: #d5f58c;
+  font-size: 23px;
+  font-weight: 580;
+  letter-spacing: -0.04em;
+}
+.pulseGrid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+.pulseGrid i {
+  display: block;
+  aspect-ratio: 1;
+  background: #b9e875;
+  border-radius: 2px;
+}
+.desk {
+  background: #f7f8f5;
+}
+.projectCard,
+.panel,
+.job,
+.runComparison {
+  border-color: #e1e4dc;
+  box-shadow: none;
+}
+.top {
+  background: #fcfdfb;
+}
+.top nav {
+  background: #eff1ec;
+}
+.readiness {
+  background: #171e19;
+  border: 1px solid #28342b;
+}
+@media (min-width: 821px) {
+  .hub {
+    background: #f7f8f5;
+  }
+}
+.accountButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.accountButton {
+  color: var(--accentText);
+  background: var(--tint);
+  border-color: #c7dfc9;
+}
+.accountReady {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #347149;
+}
+.accountReady svg {
+  width: 14px;
+  height: 14px;
+}
 @media (max-width: 700px) {
   .presetGrid,
   .compareConfig {

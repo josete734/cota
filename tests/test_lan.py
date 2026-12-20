@@ -101,7 +101,7 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(self.call("/lan/issue","",True,Origin="")[0],400)
         status,headers,page=self.call("/")
         self.assertEqual(status,200)
-        self.assertIn("Vincular este dispositivo",page)
+        self.assertIn("Pair this device",page)
         self.assertNotIn("Private project",page)
         self.assertEqual(headers["Cache-Control"],"no-store")
         self.assertEqual(headers["Referrer-Policy"],"same-origin")

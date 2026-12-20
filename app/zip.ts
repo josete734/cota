@@ -24,7 +24,7 @@ export async function zip(files: Entry[]) {
     index: BlobPart[] = [];
   let offset = 0,
     directory = 0;
-  if (files.length > 65000) throw new Error("Demasiados archivos. Divide el proyecto.");
+  if (files.length > 65000) throw new Error("Too many files. Split the project.");
   for (const [name, content] of files) {
     const filename = encoder.encode(name);
     const bytes =
@@ -52,8 +52,7 @@ export async function zip(files: Entry[]) {
     index.push(central.data, filename);
     offset += 30 + filename.length + bytes.length;
     directory += 46 + filename.length;
-    if (offset + directory > 1_000_000_000)
-      throw new Error("Divide el proyecto en paquetes de menos de 1 GB.");
+    if (offset + directory > 1_000_000_000) throw new Error("Split the project into packages under 1 GB.");
   }
   const end = header(22);
   end.long(0, 0x06054b50);
@@ -64,7 +63,7 @@ export async function zip(files: Entry[]) {
   return new Blob([...output, ...index, end.data], { type: "application/zip" });
 }
 export async function unzip(file: Blob) {
-  const invalid = () => new Error("ZIP no compatible o dañado.");
+  const invalid = () => new Error("Unsupported or corrupt ZIP file.");
   if (file.size < 22 || file.size > 512 * 1024 * 1024) throw invalid();
   const data = new DataView(await file.arrayBuffer());
   const short = (pos: number) => data.getUint16(pos, true),

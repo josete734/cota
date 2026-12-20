@@ -1,4 +1,46 @@
-import { initial } from "./domain";
+import { type Config, initial } from "./domain";
+
+const configKinds: Config["kind"][] = [
+  "yolo",
+  "openai",
+  "anthropic",
+  "gemini",
+  "qdivzero",
+  "nan",
+  "compatible",
+  "detector",
+];
+export function publicModelConfigs(value: unknown): Config[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 6).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const c = item as Partial<Config>;
+    if (!configKinds.includes(c.kind as Config["kind"])) return [];
+    if (typeof c.model !== "string" || !c.model.trim() || c.model.length > 150) return [];
+    return [
+      {
+        id: typeof c.id === "string" && c.id.length <= 100 ? c.id : crypto.randomUUID(),
+        kind: c.kind as Config["kind"],
+        model: c.model,
+        enabled: c.enabled !== false,
+        confidence:
+          typeof c.confidence === "number" && c.confidence >= 0.01 && c.confidence <= 0.99
+            ? c.confidence
+            : 0.25,
+        url: typeof c.url === "string" && c.url.length <= 500 ? c.url : "",
+        key: "",
+      },
+    ];
+  });
+}
+export function readModelConfigs(key: string, fallback: Config): Config[] {
+  try {
+    const configs = publicModelConfigs(JSON.parse(localStorage.getItem(key) || "[]"));
+    return configs.length ? configs : [fallback];
+  } catch {
+    return [fallback];
+  }
+}
 
 export const defaults = {
   accent: "lagoon",

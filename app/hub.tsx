@@ -70,7 +70,7 @@ export function PreferencesForm({
       .then(({ usage, quota }) => {
         if (usage !== undefined && quota)
           estimate(
-            `${(usage / 1024 ** 2).toFixed(1)} MB usados · ${(quota / 1024 ** 3).toFixed(1)} GB de cuota del sitio`,
+            `${(usage / 1024 ** 2).toFixed(1)} MB used · ${(quota / 1024 ** 3).toFixed(1)} GB site quota`,
           );
       })
       .catch(() => {});
@@ -89,8 +89,8 @@ export function PreferencesForm({
           <strong>{session.name}</strong>
           <p>
             {session.cloud
-              ? "Datos en este navegador. Exporta una copia antes de borrar los datos del sitio."
-              : "Archivos y modelos en el directorio de datos de Cota."}
+              ? "Data lives in this browser. Download a backup before clearing site data."
+              : "Files and models live in the Cota data directory."}
           </p>
           {used && <small>{used}</small>}
         </div>
@@ -98,16 +98,16 @@ export function PreferencesForm({
       {session.lan && (
         <a className="outline" href="/lan">
           <Monitor />
-          Red local
+          Local network
           <ArrowUpRight />
         </a>
       )}
-      <h3>Apariencia</h3>
+      <h3>Appearance</h3>
       <div className="radios">
         {[
-          ["lagoon", "Océano", "#057d77"],
-          ["iris", "Índigo", "#5255c9"],
-          ["ember", "Arcilla", "#bd4e24"],
+          ["lagoon", "Ocean", "#057d77"],
+          ["iris", "Indigo", "#5255c9"],
+          ["ember", "Clay", "#bd4e24"],
         ].map(([accent, title, color]) => (
           <button
             type="button"
@@ -121,14 +121,14 @@ export function PreferencesForm({
           </button>
         ))}
       </div>
-      <h3>Entrenamiento por defecto</h3>
+      <h3>Training defaults</h3>
       <div className="two">
         <label>
-          Motor
+          Device
           <select value={p.device} onChange={(e) => set({ ...p, device: e.target.value })}>
             {!session.cloud && (
               <>
-                <option value="cpu">CPU local</option>
+                <option value="cpu">Local CPU</option>
                 <option value="mps">Apple · MPS</option>
                 <option value="0">NVIDIA · CUDA</option>
               </>
@@ -137,7 +137,7 @@ export function PreferencesForm({
           </select>
         </label>
         <label>
-          Resolución
+          Image size
           <select value={p.size} onChange={(e) => set({ ...p, size: +e.target.value })}>
             {[128, 320, 640, 960, 1280].map((n) => (
               <option value={n} key={n}>
@@ -147,7 +147,7 @@ export function PreferencesForm({
           </select>
         </label>
         <label>
-          Épocas
+          Epochs
           <input
             required
             type="number"
@@ -158,7 +158,7 @@ export function PreferencesForm({
           />
         </label>
         <label>
-          Tamaño de lote
+          Batch size
           <input
             required
             type="number"
@@ -171,7 +171,7 @@ export function PreferencesForm({
       </div>
       {!session.cloud && (
         <label>
-          Confianza inicial de YOLO · {Math.round(p.confidence * 100)} %
+          Default YOLO confidence · {Math.round(p.confidence * 100)}%
           <input
             type="range"
             min={1}
@@ -187,11 +187,11 @@ export function PreferencesForm({
           className="link"
           onClick={() => set({ ...defaults, device: session.cloud ? "colab" : "cpu" })}
         >
-          Restablecer
+          Reset
         </button>
         <div className="grow" />
         <button className="primary" type="submit">
-          Guardar ajustes
+          Save settings
         </button>
       </div>
     </form>
@@ -224,7 +224,7 @@ export function Hub({
   prefs,
   save,
 }: Props) {
-  const [section, view] = useState("Proyectos");
+  const [section, view] = useState("Projects");
   const [query, search] = useState("");
   const [editing, edit] = useState<Project>();
   const [copying, copy] = useState(false);
@@ -233,7 +233,7 @@ export function Hub({
   const active = projects.filter((p) => !p.archived);
   const pinned = active.filter((p) => p.favorite);
   const archived = projects.filter((p) => p.archived);
-  const items = section === "Archivados" ? archived : section === "Favoritos" ? pinned : active;
+  const items = section === "Archived" ? archived : section === "Favorites" ? pinned : active;
   const visible = items
     .filter((p) =>
       [p.name, p.description, ...p.labels]
@@ -243,7 +243,7 @@ export function Hub({
     )
     .sort((a, b) =>
       sort === "name"
-        ? a.name.localeCompare(b.name, "es")
+        ? a.name.localeCompare(b.name, "en")
         : sort === "size"
           ? b.total - a.total
           : b.id - a.id,
@@ -260,9 +260,9 @@ export function Hub({
     }
   }
   const menus = [
-    ["Proyectos", FolderOpen, active.length],
-    ["Favoritos", Star, pinned.length],
-    ["Archivados", Archive, archived.length],
+    ["Projects", FolderOpen, active.length],
+    ["Favorites", Star, pinned.length],
+    ["Archived", Archive, archived.length],
   ] as const;
   const bannerKey = `cota.hide-sample.${session.account}`;
   const [hidden, hide] = useState(() => localStorage.getItem(bannerKey) === "yes");
@@ -271,7 +271,16 @@ export function Hub({
     <div className="hub">
       <aside className="side">
         <Brand />
-        <div className="caption">Espacio de trabajo</div>
+        <div className="find sideSearch">
+          <Search />
+          <input
+            aria-label="Search workspace"
+            placeholder="Search workspace"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <kbd>⌘K</kbd>
+        </div>
         <div className="menu">
           {menus.map(([title, Icon, count]) => (
             <button
@@ -289,9 +298,33 @@ export function Hub({
             </button>
           ))}
         </div>
+        {!!active.length && (
+          <section className="sidePulse" aria-label="Workspace review progress">
+            <div className="row">
+              <small>Review progress</small>
+              <div className="grow" />
+              <strong>{total ? Math.round((approved / total) * 100) : 0}%</strong>
+            </div>
+            <div className="pulseGrid" aria-hidden="true">
+              {Array.from({ length: 24 }, (_, index) => {
+                const p = active[index];
+                return (
+                  <i
+                    key={p?.id ?? `empty-${index}`}
+                    title={p ? `${p.name} · ${p.approved} of ${p.total} approved` : undefined}
+                    style={{ opacity: p ? 0.18 + 0.82 * (p.total ? p.approved / p.total : 0) : 0.07 }}
+                  />
+                );
+              })}
+            </div>
+            <small>
+              {approved.toLocaleString("en-US")} of {total.toLocaleString("en-US")} images
+            </small>
+          </section>
+        )}
         {!!pinned.length && (
           <div className="pins">
-            <div className="caption">Acceso rápido</div>
+            <div className="caption">Quick access</div>
             {pinned.slice(0, 6).map((p) => (
               <button type="button" key={p.id} onClick={() => select(p.id)}>
                 <Folder />
@@ -306,16 +339,16 @@ export function Hub({
             <CodeXml />
             GitHub <ArrowUpRight />
           </a>
-          <button type="button" onClick={settings} title="Configuración">
+          <button type="button" onClick={settings} title="Settings">
             <Settings />
-            <span>Configuración</span>
+            <span>Settings</span>
           </button>
         </div>
         <button type="button" className="profile" onClick={settings}>
           <span className="avatar">{session.cloud ? <Cloud /> : <Cpu />}</span>
           <span className="truncate">
             {session.name}
-            <small>{session.cloud ? "Navegador" : "Modo local"}</small>
+            <small>{session.cloud ? "Browser" : "Local mode"}</small>
           </span>
           <ChevronRight />
         </button>
@@ -327,20 +360,20 @@ export function Hub({
             <p>
               {active.length ? (
                 <>
-                  {total.toLocaleString("es-ES")} imágenes · {approved.toLocaleString("es-ES")} aprobadas ·{" "}
-                  {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("es-ES")} objetos
+                  {total.toLocaleString("en-US")} images · {approved.toLocaleString("en-US")} approved ·{" "}
+                  {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("en-US")} objects
                 </>
               ) : (
-                "Estudio de visión artificial"
+                "Computer vision studio"
               )}
             </p>
           </div>
           <div className="grow" />
-          <label title="Restaurar copia de proyecto" className="outline filePick restore">
+          <label title="Restore project backup" className="outline filePick restore">
             <FileUp />
-            <span>{copying ? "Restaurando…" : "Restaurar copia"}</span>
+            <span>{copying ? "Restoring…" : "Restore backup"}</span>
             <input
-              aria-label="Restaurar copia de proyecto"
+              aria-label="Restore project backup"
               accept=".zip"
               type="file"
               disabled={copying}
@@ -365,17 +398,17 @@ export function Hub({
           </label>
           <button type="button" className="primary" onClick={create}>
             <Plus />
-            Nuevo proyecto
+            New project
           </button>
         </div>
-        {section === "Proyectos" && !query && (!active.length || !hidden) && (
+        {section === "Projects" && !query && (!active.length || !hidden) && (
           <div className={active.length ? "feature compact" : "feature"}>
             {!!active.length && (
               <button
                 type="button"
                 className="hideSample"
-                aria-label="Ocultar ejemplo"
-                title="Ocultar ejemplo"
+                aria-label="Hide sample"
+                title="Hide sample"
                 onClick={() => {
                   hide(true);
                   localStorage.setItem(bannerKey, "yes");
@@ -386,25 +419,23 @@ export function Hub({
             )}
             <div className="featureCopy">
               <div className="caption">
-                <span /> {active.length ? "Proyecto de ejemplo" : "Primer entrenamiento"}
+                <span /> {active.length ? "Sample project" : "First training run"}
               </div>
-              <h2>
-                {active.length ? "Entrena con el ejemplo" : "De la primera imagen a tu propio detector."}
-              </h2>
+              <h2>{active.length ? "Train on the sample dataset" : "Train your first object detector."}</h2>
               <p>
                 {active.length
-                  ? "60 imágenes sintéticas, cuatro clases y cajas listas para YOLO."
-                  : "Crea un proyecto o prueba el flujo completo con 60 imágenes sintéticas ya etiquetadas."}
+                  ? "60 synthetic images with boxes for four classes, ready for YOLO."
+                  : "Create a project or start with 60 labeled synthetic images."}
               </p>
               <div className="row wrap">
                 <button type="button" disabled={busy} onClick={() => demo(true)}>
                   <Boxes />
-                  {busy ? "Preparando…" : "Crear ejemplo"}
+                  {busy ? "Preparing…" : "Create sample"}
                   <ChevronRight />
                 </button>
                 {!session.cloud && (
                   <button type="button" disabled={busy} onClick={() => demo(false)}>
-                    Probar con dos fotos
+                    Try two photos
                   </button>
                 )}
               </div>
@@ -414,31 +445,26 @@ export function Hub({
             </div>
           </div>
         )}
-        {!active.length && section === "Proyectos" && !query ? (
+        {!active.length && section === "Projects" && !query ? (
           <div className="onboard">
-            <h2>Tu flujo de trabajo</h2>
+            <h2>How it works</h2>
             <div>
               {(
                 [
                   [
                     ImageIcon,
                     "01",
-                    "Reúne imágenes",
-                    "Importa fotos y anotaciones o empieza con datos sintéticos.",
+                    "Collect images",
+                    "Import images and annotations or use the sample dataset.",
                   ],
-                  [
-                    Layers,
-                    "02",
-                    "Revisa las cajas",
-                    "Compara propuestas de IA y decide qué objetos aprobar.",
-                  ],
+                  [Layers, "02", "Review boxes", "Compare model suggestions and choose what to keep."],
                   [
                     CircleCheck,
                     "03",
-                    "Entrena y evalúa",
+                    "Train and evaluate",
                     session.cloud
-                      ? "Prepara el conjunto para Colab y recupera las métricas."
-                      : "Elige tu equipo o Colab y compara las métricas por clase.",
+                      ? "Prepare a dataset for Colab and import the results."
+                      : "Train locally or on Colab and compare per-class metrics.",
                   ],
                 ] as const
               ).map(([Icon, n, title, desc]) => (
@@ -454,10 +480,10 @@ export function Hub({
         ) : (
           <>
             <div className="hubTools">
-              {hidden && section === "Proyectos" && (
+              {hidden && section === "Projects" && (
                 <button
                   type="button"
-                  title="Mostrar ejemplo"
+                  title="Show sample"
                   className="outline"
                   onClick={() => {
                     hide(false);
@@ -465,33 +491,33 @@ export function Hub({
                   }}
                 >
                   <Boxes />
-                  Ejemplo
+                  Sample
                 </button>
               )}
               <div className="find">
                 <Search />
                 <input
-                  placeholder="Buscar proyecto o clase"
-                  aria-label="Buscar proyecto o clase"
+                  placeholder="Find a project or class"
+                  aria-label="Find a project or class"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
                 {query && (
-                  <button type="button" aria-label="Limpiar búsqueda" onClick={() => search("")}>
+                  <button type="button" aria-label="Clear search" onClick={() => search("")}>
                     <X />
                   </button>
                 )}
               </div>
               <div className="grow" />
-              <select value={sort} aria-label="Ordenar proyectos" onChange={(e) => order(e.target.value)}>
-                <option value="recent">Más recientes</option>
-                <option value="name">Nombre</option>
-                <option value="size">Más imágenes</option>
+              <select value={sort} aria-label="Sort projects" onChange={(e) => order(e.target.value)}>
+                <option value="recent">Most recent</option>
+                <option value="name">Name</option>
+                <option value="size">Most images</option>
               </select>
               <div className="seg">
                 {[
-                  ["cards", Grid2X2, "Cuadrícula"],
-                  ["list", List, "Lista"],
+                  ["cards", Grid2X2, "Grid"],
+                  ["list", List, "List"],
                 ].map(([mode, Icon, title]) => (
                   <button
                     type="button"
@@ -512,7 +538,7 @@ export function Hub({
                     <span className="cover">
                       {p.cover ? <PhotoImage id={p.cover} thumb /> : <Folder />}
                       <span>
-                        {p.labels.length} {p.labels.length === 1 ? "clase" : "clases"}
+                        {p.labels.length} {p.labels.length === 1 ? "class" : "classes"}
                       </span>
                     </span>
                     <span className="projectInfo">
@@ -521,12 +547,12 @@ export function Hub({
                         {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
                       </small>
                       <span className="projectStats">
-                        <span>{p.total} imágenes</span>
-                        <span>{p.boxes} objetos</span>
+                        <span>{p.total} images</span>
+                        <span>{p.boxes} objects</span>
                       </span>
                       <progress max={Math.max(1, p.total)} value={p.approved} />
                       <small>
-                        {p.approved} de {p.total} aprobadas
+                        {p.approved} of {p.total} approved
                       </small>
                     </span>
                   </button>
@@ -534,14 +560,14 @@ export function Hub({
                     <button
                       type="button"
                       aria-pressed={!!p.favorite}
-                      title={p.favorite ? "Quitar de favoritos" : "Añadir a favoritos"}
+                      title={p.favorite ? "Remove from favorites" : "Add to favorites"}
                       onClick={() => change(p.id, { favorite: !p.favorite })}
                     >
                       <Star fill={p.favorite ? "currentColor" : "none"} />
                     </button>
                     <button
                       type="button"
-                      title="Editar proyecto"
+                      title="Edit project"
                       onClick={() => {
                         warn("");
                         edit(p);
@@ -551,7 +577,7 @@ export function Hub({
                     </button>
                     <button
                       type="button"
-                      title={p.archived ? "Restaurar proyecto" : "Archivar proyecto"}
+                      title={p.archived ? "Restore project" : "Archive project"}
                       onClick={() => change(p.id, { archived: !p.archived })}
                     >
                       {p.archived ? <Undo2 /> : <Archive />}
@@ -564,18 +590,14 @@ export function Hub({
               <div className="empty">
                 <FolderOpen />
                 <h2>
-                  {query
-                    ? "Sin coincidencias"
-                    : section === "Archivados"
-                      ? "Sin proyectos archivados"
-                      : "Sin favoritos"}
+                  {query ? "No matches" : section === "Archived" ? "No archived projects" : "No favorites"}
                 </h2>
                 <p>
                   {query
-                    ? "Prueba con otro nombre o clase."
-                    : section === "Favoritos"
-                      ? "Marca una estrella para tener un proyecto a mano."
-                      : "Aquí podrás recuperar los proyectos que archives."}
+                    ? "Try a different name or class."
+                    : section === "Favorites"
+                      ? "Star a project to keep it handy."
+                      : "Restore archived projects here."}
                 </p>
               </div>
             )}
@@ -583,7 +605,7 @@ export function Hub({
         )}
       </main>
       {editing && (
-        <Modal title="Editar proyecto" close={() => edit(undefined)}>
+        <Modal title="Edit project" close={() => edit(undefined)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -591,7 +613,7 @@ export function Hub({
             }}
           >
             <label>
-              Nombre
+              Name
               <input
                 required
                 maxLength={80}
@@ -600,7 +622,7 @@ export function Hub({
               />
             </label>
             <label>
-              Descripción
+              Description
               <input
                 maxLength={180}
                 value={editing.description}
@@ -618,7 +640,7 @@ export function Hub({
                   try {
                     download(
                       await (await import("./browser")).backup(editing.id),
-                      `cota-proyecto-${editing.id}.zip`,
+                      `cota-project-${editing.id}.zip`,
                     );
                   } catch (e) {
                     warn((e as Error).message);
@@ -628,21 +650,21 @@ export function Hub({
                 }}
               >
                 <FileDown />
-                {copying ? "Preparando…" : "Descargar copia del proyecto"}
+                {copying ? "Preparing…" : "Download project backup"}
               </button>
             ) : (
               <a className="outline" href={`/api/backup?project=${editing.id}`}>
                 <FileDown />
-                Descargar copia del proyecto
+                Download project backup
               </a>
             )}
             <small>
-              Incluye fotos, clases, grupos, cajas, particiones y borradores. Compatible con Cota local y web.
-              No incluye claves, trabajos de IA ni informes.
+              Includes images, classes, groups, boxes, splits and drafts. Excludes keys, prediction jobs and
+              reports.
             </small>
             {problem && <p className="error">{problem}</p>}
             <button type="submit" className="primary">
-              Guardar cambios
+              Save changes
             </button>
           </form>
         </Modal>

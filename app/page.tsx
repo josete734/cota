@@ -50,21 +50,28 @@ import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
 import { PhotoImage } from "./photo";
-import { defaultModel, defaults, type Preferences, readPreferences } from "./preferences";
+import {
+  defaultModel,
+  defaults,
+  type Preferences,
+  publicModelConfigs,
+  readModelConfigs,
+  readPreferences,
+} from "./preferences";
 
-const tabs = ["Etiquetar", "Dataset", "Actividad"] as const;
+const tabs = ["Label", "Dataset", "Activity"] as const;
 const titles = {
-  settings: "Configuración",
-  create: "Nuevo proyecto",
-  library: "Biblioteca de imágenes",
-  zip: "Importar dataset",
-  labels: "Clases y alias",
-  upload: "Importar imágenes",
-  models: "Modelos de IA",
-  train: "Entrenar con YOLO",
-  partition: "Repartir dataset",
-  commands: "Herramientas y comandos",
-  shortcuts: "Atajos de teclado",
+  settings: "Settings",
+  create: "New project",
+  library: "Image library",
+  zip: "Import dataset",
+  labels: "Classes and aliases",
+  upload: "Import images",
+  models: "AI models",
+  train: "Train YOLO",
+  partition: "Split dataset",
+  commands: "Tools and commands",
+  shortcuts: "Keyboard shortcuts",
 };
 const blank: Listing = { jobs: [], models: ["yolo26n.pt"], images: [] };
 
@@ -83,7 +90,7 @@ export default function Page() {
   const [listing, setListing] = useState<Listing>(blank);
   const [id, setId] = useState<number>();
   const [detail, setDetail] = useState<Detail>();
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Etiquetar");
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Label");
   const [modal, setModal] = useState<keyof typeof titles>();
   const [configs, setConfigs] = useState([initial]);
   const [busy, setBusy] = useState(false);
@@ -128,21 +135,20 @@ export default function Page() {
   );
   const index = images.findIndex((i) => i.id === id);
   function leave() {
-    return !dirty || window.confirm("Hay cambios sin guardar. ¿Descartarlos?");
+    return !dirty || window.confirm("Discard unsaved changes?");
   }
   function choosePhoto(target?: number, force = false) {
     if (!force && !leave()) return;
     markDirty(false);
     setId(target);
     toggle(false);
-    setTab("Etiquetar");
+    setTab("Label");
   }
   function switchProject(target: number) {
     sequence.current++;
     setPid(target);
     showHome(false);
     setListing(blank);
-    setConfigs([defaultModel(prefs, session.cloud)]);
     setDetail(undefined);
     choosePhoto(undefined, true);
     search("");
@@ -165,11 +171,13 @@ export default function Page() {
         identify(s);
         if (!s.authenticated) {
           if (new URLSearchParams(location.search).has("login"))
-            report("No se pudo completar el acceso. Prueba de nuevo con Google o GitHub.");
+            report("Could not start the session. Try again.");
           setReady(true);
           return;
         }
-        update(readPreferences(`cota.preferences.${s.account}`, s.cloud));
+        const preferences = readPreferences(`cota.preferences.${s.account}`, s.cloud);
+        update(preferences);
+        setConfigs(readModelConfigs(`cota.models.${s.account}`, defaultModel(preferences, s.cloud)));
         await loadProjects();
       })
       .catch((e) => {
@@ -188,7 +196,7 @@ export default function Page() {
         if (!alive || token !== sequence.current) return;
         setListing(data);
         const latest = data.jobs[0];
-        if (latest?.status === "error" && latest.message) setNotice(`Error en actividad · ${latest.message}`);
+        if (latest?.status === "error" && latest.message) setNotice(`Job error · ${latest.message}`);
         setId((old) => (data.images.some((i) => i.id === old) ? old : data.images[0]?.id));
         if (data.jobs.some(pending)) timer = setTimeout(refresh, 1000);
       } catch (e) {
@@ -224,6 +232,14 @@ export default function Page() {
       alive = false;
     };
   }, [detailUrl]);
+  useEffect(() => {
+    if (!session.account) return;
+    try {
+      localStorage.setItem(`cota.models.${session.account}`, JSON.stringify(publicModelConfigs(configs)));
+    } catch {
+      /* Model selection is a convenience, never a requirement. */
+    }
+  }, [configs, session.account]);
   useEffect(() => {
     function before(e: BeforeUnloadEvent) {
       if (dirty) {
@@ -265,7 +281,7 @@ export default function Page() {
       setModal(undefined);
       report("");
     } catch {
-      report("No se pudieron guardar los ajustes del navegador.");
+      report("Could not save browser settings.");
     }
   }
   function goHome() {
@@ -278,7 +294,6 @@ export default function Page() {
     setDetail(undefined);
     setListing(blank);
     setId(undefined);
-    setConfigs([initial]);
     setNotice("");
     loadProjects().catch((e) => report(e.message));
   }
@@ -299,8 +314,8 @@ export default function Page() {
     if (advance) {
       const next = [...images.slice(index + 1), ...images.slice(0, index)].find((i) => !i.reviewed);
       if (next) choosePhoto(next.id, true);
-      else setNotice("Todas las imágenes están revisadas. Ya puedes exportar o entrenar.");
-    } else setNotice("Borrador guardado.");
+      else setNotice("All images reviewed. You can now export or train.");
+    } else setNotice("Draft saved.");
     reload((n) => n + 1);
   }
   async function demo(synthetic = false) {
@@ -325,7 +340,7 @@ export default function Page() {
         relayCount,
       });
       finish();
-      setNotice("Autoetiquetado iniciado. Sigue el progreso en Actividad.");
+      setNotice("Auto-labeling started. Track progress in Activity.");
     } catch (e) {
       report((e as Error).message);
     }
@@ -353,24 +368,24 @@ export default function Page() {
       ? [
           {
             id: "home",
-            title: "Volver a todos los proyectos",
-            detail: "Buscar, crear o cambiar de proyecto",
+            title: "Back to all projects",
+            detail: "Find, create or switch projects",
             run: goHome,
           },
           {
             id: "review",
-            title: "Revisar la siguiente imagen pendiente",
-            detail: `${images.filter((i) => !i.reviewed).length} pendientes`,
+            title: "Review next pending image",
+            detail: `${images.filter((i) => !i.reviewed).length} pending`,
             run: () => {
               const next = images.find((i) => !i.reviewed);
               if (next) choosePhoto(next.id);
-              else setNotice("No quedan imágenes pendientes.");
+              else setNotice("No pending images.");
             },
           },
           ...tabs.map((name) => ({
             id: `tab-${name}`,
-            title: `Ir a ${name}`,
-            detail: name === "Actividad" && active.length ? `${active.length} tareas activas` : "Sección",
+            title: `Go to ${name}`,
+            detail: name === "Activity" && active.length ? `${active.length} active jobs` : "Section",
             run: () => {
               if (leave()) {
                 markDirty(false);
@@ -379,63 +394,63 @@ export default function Page() {
               }
             },
           })),
-          { id: "upload", title: "Importar imágenes", detail: "JPG, PNG o WebP", run: () => open("upload") },
-          { id: "zip", title: "Importar dataset ZIP", detail: "YOLO o COCO", run: () => open("zip") },
+          { id: "upload", title: "Import images", detail: "JPG, PNG or WebP", run: () => open("upload") },
+          { id: "zip", title: "Import dataset ZIP", detail: "YOLO or COCO", run: () => open("zip") },
           {
             id: "library",
-            title: "Buscar en la biblioteca CC0",
-            detail: "Commons y The Met",
+            title: "Search the CC0 library",
+            detail: "Commons and The Met",
             run: () => open("library"),
           },
           {
             id: "labels",
-            title: "Editar clases y alias",
-            detail: `${labels.length} clases`,
+            title: "Edit classes and aliases",
+            detail: `${labels.length} classes`,
             run: () => open("labels"),
           },
           {
             id: "models",
-            title: "Configurar autoetiquetado",
-            detail: "Comparar varios modelos",
+            title: "Set up auto-labeling",
+            detail: "Compare models",
             run: () => open("models"),
           },
           {
             id: "train",
-            title: "Entrenar con YOLO",
-            detail: "Local o Google Colab",
+            title: "Train YOLO",
+            detail: "Local or Google Colab",
             run: () => open("train"),
           },
           {
             id: "partition",
-            title: "Repartir dataset",
-            detail: "Entrenamiento, validación y prueba",
+            title: "Split dataset",
+            detail: "Training, validation and test",
             run: () => open("partition"),
           },
         ]
       : [
           {
             id: "create",
-            title: "Crear un proyecto",
-            detail: "Nombre, clases y alias",
+            title: "Create a project",
+            detail: "Name, classes and aliases",
             run: () => open("create"),
           },
           {
             id: "sample",
-            title: "Crear el ejemplo de 60 imágenes",
-            detail: "Listo para entrenar",
+            title: "Create a 60-image sample",
+            detail: "Ready to train",
             run: () => void demo(true),
           },
         ]),
     {
       id: "settings",
-      title: "Abrir configuración",
-      detail: "Apariencia y valores por defecto",
+      title: "Open settings",
+      detail: "Appearance and defaults",
       run: () => open("settings"),
     },
     {
       id: "shortcuts",
-      title: "Ver atajos de teclado",
-      detail: "⌘K para abrir este menú",
+      title: "Show keyboard shortcuts",
+      detail: "⌘K to open this menu",
       run: () => open("shortcuts"),
     },
   ];
@@ -455,9 +470,9 @@ export default function Page() {
     return (
       <main className="loading">
         <Brand />
-        <p>{error || "No se pudo iniciar el estudio."}</p>
+        <p>{error || "Could not start Cota."}</p>
         <button className="primary" type="button" onClick={() => location.reload()}>
-          Reintentar
+          Retry
         </button>
       </main>
     );
@@ -465,13 +480,13 @@ export default function Page() {
     <div className="shell" data-accent={prefs.accent}>
       {project && (
         <header className="top">
-          <button type="button" className="backHome" title="Todos los proyectos" onClick={goHome}>
+          <button type="button" className="backHome" title="All projects" onClick={goHome}>
             <LayoutGrid />
-            <span>Proyectos</span>
+            <span>Projects</span>
           </button>
           <div className="switch">
             <select
-              aria-label="Proyecto"
+              aria-label="Project"
               value={pid}
               onChange={(e) => {
                 if (!leave()) return;
@@ -485,9 +500,9 @@ export default function Page() {
                   {p.name}
                 </option>
               ))}
-              <option value="new">＋ Nuevo proyecto</option>
+              <option value="new">＋ New project</option>
               <option value="sample" disabled={busy}>
-                Ejemplo de entrenamiento
+                Training sample
               </option>
             </select>
             <ChevronDown />
@@ -516,21 +531,21 @@ export default function Page() {
             })}
           </nav>
           <div className="grow" />
-          <button type="button" title="Herramientas y comandos (⌘K)" onClick={() => open("commands")}>
+          <button type="button" title="Tools and commands (⌘K)" onClick={() => open("commands")}>
             <CommandIcon />
-            <span className="wide">Herramientas</span>
+            <span className="wide">Tools</span>
             <kbd>⌘K</kbd>
           </button>
           <button
             type="button"
             className="primary"
-            title="Modelos y autoetiquetado"
+            title="Models and auto-labeling"
             onClick={() => open("models")}
           >
             <Boxes />
-            <span>{images.length ? "Autoetiquetar" : "Modelos"}</span>
+            <span>{images.length ? "Auto-label" : "Models"}</span>
           </button>
-          <button type="button" title="Configuración" onClick={() => open("settings")}>
+          <button type="button" title="Settings" onClick={() => open("settings")}>
             <Settings />
           </button>
         </header>
@@ -540,7 +555,7 @@ export default function Page() {
           {error || notice}
           <button
             type="button"
-            title="Cerrar aviso"
+            title="Dismiss notification"
             onClick={() => {
               report("");
               setNotice("");
@@ -564,68 +579,68 @@ export default function Page() {
           busy={busy}
           select={switchProject}
         />
-      ) : tab === "Etiquetar" ? (
+      ) : tab === "Label" ? (
         <main className={`studio ${showQueue ? "showQueue" : ""}`}>
           <button type="button" className="toggle" onClick={() => toggle(!showQueue)}>
             <PanelLeft />
-            {showQueue ? "Cerrar lista" : "Imágenes"} · {approved.length}/{images.length}
+            {showQueue ? "Close list" : "Images"} · {approved.length}/{images.length}
           </button>
           <aside className="rail">
             <div className="section">
               <div className="row">
-                <h3>Imágenes</h3>
+                <h3>Images</h3>
                 <span className="number">{images.length}</span>
                 <div className="grow" />
                 <button
                   type="button"
                   className="outline"
-                  title="Importar imágenes"
+                  title="Import images"
                   onClick={() => open("upload")}
                 >
                   <Upload />
                 </button>
               </div>
               <div className="row justify-between">
-                <small>{approved.length} aprobadas</small>
+                <small>{approved.length} approved</small>
                 <small>{images.length ? Math.round((100 * approved.length) / images.length) : 0}%</small>
               </div>
               <progress max={Math.max(images.length, 1)} value={approved.length} />
               <div className="find">
                 <Search />
                 <input
-                  placeholder="Buscar imagen"
-                  aria-label="Buscar imagen"
+                  placeholder="Search images"
+                  aria-label="Search images"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
               </div>
               <div className="queueFilters">
                 <select
-                  aria-label="Filtrar por estado"
+                  aria-label="Filter by status"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 >
-                  <option value="all">Todos los estados</option>
-                  <option value="pending">Pendientes</option>
-                  <option value="approved">Aprobadas</option>
-                  <option value="draft">Borradores</option>
-                  <option value="ai">Con propuestas de IA</option>
-                  <option value="negative">Negativas</option>
+                  <option value="all">All statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="draft">Drafts</option>
+                  <option value="ai">With suggestions</option>
+                  <option value="negative">Negatives</option>
                 </select>
                 <select
-                  aria-label="Filtrar por partición"
+                  aria-label="Filter by split"
                   value={splitFilter}
                   onChange={(e) => setSplitFilter(e.target.value)}
                 >
-                  <option value="all">Todas las particiones</option>
-                  <option value="train">Entrenamiento</option>
-                  <option value="val">Validación</option>
-                  <option value="test">Prueba</option>
+                  <option value="all">All splits</option>
+                  <option value="train">Training</option>
+                  <option value="val">Validation</option>
+                  <option value="test">Test</option>
                 </select>
               </div>
               <div className="row queueMeta">
                 <small>
-                  {visible.length} de {images.length} imágenes
+                  {visible.length} of {images.length} images
                 </small>
                 {(query || filter !== "all" || splitFilter !== "all") && (
                   <button
@@ -637,7 +652,7 @@ export default function Page() {
                       setSplitFilter("all");
                     }}
                   >
-                    Limpiar filtros
+                    Clear filters
                   </button>
                 )}
               </div>
@@ -655,12 +670,14 @@ export default function Page() {
                     {item.name}
                     <small>
                       {item.reviewed
-                        ? `${item.count} cajas`
+                        ? item.count === 1
+                          ? "1 box"
+                          : `${item.count} boxes`
                         : item.count
-                          ? "Borrador"
+                          ? "Draft"
                           : item.predictions
-                            ? "Revisar IA"
-                            : "Pendiente"}{" "}
+                            ? "Review AI"
+                            : "Pending"}{" "}
                       · {item.split}
                     </small>
                   </span>
@@ -670,7 +687,7 @@ export default function Page() {
               {!visible.length && !!images.length && (
                 <div className="queueEmpty">
                   <Search />
-                  <p>Sin coincidencias con estos filtros.</p>
+                  <p>No images match these filters.</p>
                   <button
                     type="button"
                     className="link"
@@ -687,17 +704,17 @@ export default function Page() {
             </div>
             <button type="button" className="outline import" onClick={() => open("upload")}>
               <Plus />
-              Importar
+              Import
             </button>
           </aside>
           {!images.length ? (
             <div className="empty">
               <Images />
-              <h2>Importa tus primeras imágenes</h2>
-              <p>JPG, PNG o WebP · Los originales se quedan en tu equipo.</p>
+              <h2>Import your first images</h2>
+              <p>JPG, PNG or WebP · Originals stay on your computer.</p>
               <button type="button" className="primary" onClick={() => open("upload")}>
                 <Upload />
-                Elegir imágenes
+                Choose images
               </button>
             </div>
           ) : detail && detail.image.id === id ? (
@@ -734,36 +751,36 @@ export default function Page() {
         <main className="page">
           <div className="row wrap head">
             <div>
-              <h1>Actividad</h1>
+              <h1>Activity</h1>
               <p className="activityIntro">
                 {session.cloud
-                  ? "El etiquetado web necesita esta pestaña abierta. El entrenamiento se ejecuta en tu cuaderno de Google."
-                  : "Las tareas locales continúan con el navegador cerrado mientras el servicio siga activo."}
+                  ? "Keep this tab open while labeling. Training runs in your Google notebook."
+                  : "Local jobs continue after you close the browser while the service is running."}
               </p>
             </div>
             <div className="grow" />
             <select
-              aria-label="Filtrar actividad"
+              aria-label="Filter activity"
               value={jobFilter}
               onChange={(e) => setJobFilter(e.target.value)}
             >
-              <option value="all">Toda la actividad · {jobs.length}</option>
-              <option value="active">En curso · {active.length}</option>
-              <option value="train">Entrenamientos</option>
-              <option value="predict">Autoetiquetado</option>
-              <option value="issues">Con errores o avisos</option>
+              <option value="all">All activity · {jobs.length}</option>
+              <option value="active">Running · {active.length}</option>
+              <option value="train">Training runs</option>
+              <option value="predict">Auto-labeling</option>
+              <option value="issues">Errors or warnings</option>
             </select>
           </div>
           <ColabResults project={project} account={session.account} key={project.id} />
           <RunComparison key={project.id} pid={project.id} jobs={jobs} />
-          {!jobs.length && <p>Todavía no hay tareas en este proyecto.</p>}
-          {!!jobs.length && !visibleJobs.length && <p>No hay tareas con este filtro.</p>}
+          {!jobs.length && <p>This project has no jobs yet.</p>}
+          {!!jobs.length && !visibleJobs.length && <p>No jobs match this filter.</p>}
           {visibleJobs.map((j) => (
             <article className="job" key={j.id}>
               <div className="row wrap">
                 <small>#{j.id}</small>
                 <strong>
-                  {j.kind === "train" ? "Entrenamiento" : "Detección"} · {j.source}
+                  {j.kind === "train" ? "Training" : "Detection"} · {j.source}
                 </strong>
                 <div className="grow" />
                 <small>
@@ -781,7 +798,7 @@ export default function Page() {
                     }
                   >
                     <Square />
-                    Cancelar
+                    Cancel
                   </button>
                 )}
                 {j.kind === "train" && j.status === "done" && (
@@ -793,7 +810,7 @@ export default function Page() {
               </div>
               <progress max={j.total} value={j.done} />
               <small>
-                {j.created} UTC {j.errors > 0 && ` · ${j.errors} errores`}
+                {j.created} UTC {j.errors > 0 && ` · ${j.errors} errors`}
               </small>
               {j.message && <p>{j.message}</p>}
               {j.kind === "train" && <Metrics pid={project.id} job={j} />}
@@ -820,7 +837,7 @@ export default function Page() {
             <>
               <div className="importChoices">
                 <button type="button" className="outline" onClick={() => open("library")}>
-                  Biblioteca CC0
+                  CC0 library
                 </button>
                 <button type="button" className="outline" onClick={() => open("zip")}>
                   Dataset ZIP
@@ -836,6 +853,7 @@ export default function Page() {
               setConfigs={setConfigs}
               listing={listing}
               hasPhoto={!!current}
+              accounts={session.accounts}
               start={start}
             />
           )}
@@ -850,7 +868,7 @@ export default function Page() {
               listing={listing}
               finish={() => {
                 finish();
-                setTab("Actividad");
+                setTab("Activity");
               }}
             />
           )}

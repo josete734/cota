@@ -88,7 +88,7 @@ def names_from_yaml(data):
         entry = re.fullmatch(r"\s*(?:(\d+):|-)\s+(.+)",line)
         if not entry:
             break
-        require(entry[1] is None or int(entry[1])==len(result),"Índices YOLO no consecutivos.")
+        require(entry[1] is None or int(entry[1])==len(result),"YOLO class indices must be consecutive.")
         result.append(entry[2].strip().strip("'\""))
     return result
 
@@ -107,12 +107,12 @@ def yolo_rows(z, names, mapping, project):
         if base in ("data.yaml","data.yml","classes.txt"):
             raw = z.read(name).decode("utf-8-sig")
             classes = raw.splitlines() if base=="classes.txt" else names_from_yaml(raw)
-            require(classes and isinstance(classes,list), "Usa names en lista o numerado, o classes.txt.")
+            require(classes and isinstance(classes,list), "Supply a list or numbered names in data.yaml, or use classes.txt.")
             break
     if classes is None:
         classes = [s.split("=")[0] for s in project["labels"]]
     require(all(isinstance(s,str) and s.strip().casefold() in mapping for s in classes),
-            "Hay clases desconocidas. Añádelas al proyecto o a sus alias.")
+            "Unknown classes. Add them as classes or aliases first.")
     matched=set()
     for name in sorted(names):
         p = PurePosixPath(name)
@@ -127,36 +127,36 @@ def yolo_rows(z, names, mapping, project):
                 if not line.strip():
                     continue
                 values = line.split()
-                require(len(values)==5, "YOLO requiere clase y cuatro coordenadas para detección.")
+                require(len(values)==5, "YOLO detection needs a class and four coordinates.")
                 cls = int(values[0])
-                require(0<=cls<len(classes), "Índice de clase fuera de rango.")
+                require(0<=cls<len(classes), "Class index out of range.")
                 cx,cy,w,h = map(float,values[1:])
                 x,y = cx-w/2,cy-h/2
-                require(min(x,y)>=-1e-6 and x+w<=1.000001 and y+h<=1.000001, "Caja YOLO fuera del lienzo.")
+                require(min(x,y)>=-1e-6 and x+w<=1.000001 and y+h<=1.000001, "YOLO box outside image bounds.")
                 x,y=max(0,x),max(0,y)
                 boxes.append(dict(label=mapping[classes[cls].strip().casefold()],x=x,y=y,
                                   w=min(1-x,w),h=min(1-y,h)))
         yield name,boxes,detect_split(name),None
-    require(matched, "No se encontraron archivos de etiquetas junto a las imágenes o en labels/.")
+    require(matched, "No labels next to the images or in labels/.")
     require(not any("labels" in PurePosixPath(f).parts and f.endswith(".txt") and f not in matched
-                    for f in names), "Hay etiquetas YOLO sin imagen correspondiente.")
+                    for f in names), "A YOLO label file has no matching image.")
 
 
 def coco_rows(z,names,mapping):
     files = [n for n in names if n.lower().endswith(".json") and PurePosixPath(n).name!="manifest.json"]
-    require(files,"Falta el JSON de COCO.")
+    require(files,"Missing COCO JSON file.")
     for file in sorted(files):
         obj = json.loads(z.read(file))
         if not isinstance(obj,dict) or not all(k in obj for k in ("images","categories","annotations")):
             continue
         categories = {c["id"]:c["name"].casefold() for c in obj["categories"]}
         images = {i["id"]:i for i in obj["images"]}
-        require(len(images)==len(obj["images"]), "Identificadores de imagen repetidos.")
+        require(len(images)==len(obj["images"]), "Duplicate image IDs.")
         boxes = {i:[] for i in images}
         for a in obj["annotations"]:
             im = images[a["image_id"]]
             label = mapping.get(categories[a["category_id"]])
-            require(label,"Clase COCO desconocida. Añade su alias al proyecto.")
+            require(label,"Unknown COCO category. Add an alias to the project.")
             x,y,w,h = a["bbox"]
             boxes[a["image_id"]].append(dict(label=label,x=x/im["width"],y=y/im["height"],
                                              w=w/im["width"],h=h/im["height"]))
@@ -167,7 +167,7 @@ def coco_rows(z,names,mapping):
                 name=candidate
             if name not in names:
                 matches=[n for n in names if n.endswith("/"+name)]
-                require(len(matches)==1,"Imagen COCO ausente o ambigua.")
+                require(len(matches)==1,"Missing or ambiguous COCO image.")
                 name=matches[0]
             split=detect_split(name) or detect_split(file)
             if not split:
@@ -177,35 +177,35 @@ def coco_rows(z,names,mapping):
 
 
 def import_zip(ws,pid,data,kind):
-    require(kind in ("yolo","coco"),"Selecciona YOLO o COCO.")
+    require(kind in ("yolo","coco"),"Choose YOLO or COCO.")
     project=ws.project(pid)
     mapping=aliases(project["labels"])
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             infos=z.infolist()
             require(len(infos)<=5000 and sum(i.file_size for i in infos)<=512*1024**2,
-                    "Máximo de 5.000 archivos y 512 MB descomprimidos.")
+                    "Limit of 5,000 files and 512 MiB extracted.")
             names=set()
             for item in infos:
                 path=PurePosixPath(item.filename)
                 require(not path.is_absolute() and ".." not in path.parts and "\\" not in item.filename
                         and not item.flag_bits&1 and item.file_size<=32*1024**2
-                        and item.filename not in names,"Ruta, tamaño o cifrado no admitidos en el ZIP.")
+                        and item.filename not in names,"Unsupported ZIP path, size or encryption.")
                 if not item.is_dir() and "__MACOSX" not in path.parts and not path.name.startswith("."):
                     names.add(item.filename)
             rows = list(yolo_rows(z,names,mapping,project) if kind=="yolo" else coco_rows(z,names,mapping))
-            require(rows and len({r[0] for r in rows})==len(rows),"Sin imágenes o con entradas repetidas.")
+            require(rows and len({r[0] for r in rows})==len(rows),"Missing images or duplicate entries.")
             if kind=="yolo":
                 require(any(n.lower().endswith(".txt") and PurePosixPath(n).name!="classes.txt" for n in names),
-                        "Faltan los archivos de etiquetas YOLO.")
+                        "Missing YOLO labels.")
             for name,boxes,_,dimensions in rows:
-                require(len(boxes)<=5000,"Demasiadas cajas en una imagen.")
+                require(len(boxes)<=5000,"Too many boxes in one image.")
                 for box in boxes:
                     valid_box(box,mapping.values())
                 with Image.open(io.BytesIO(z.read(name)),formats=["JPEG","PNG","WEBP"]) as im:
                     require(im.width*im.height<=36_000_000 and im.getexif().get(274,1)==1 and
                             not getattr(im,"is_animated",False) and (not dimensions or dimensions==im.size),
-                            "Comprueba dimensiones, orientación EXIF o animación de "+name)
+                            "Check dimensions, EXIF orientation or animation for "+name)
                     im.load()
             added=duplicates=count=0
             for name,boxes,split,_ in rows:
@@ -220,4 +220,4 @@ def import_zip(ws,pid,data,kind):
         raise
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ZeroDivisionError,OverflowError,
             zipfile.BadZipFile,RuntimeError,Image.DecompressionBombError) as exc:
-        raise Invalid("No se pudo leer el dataset. Comprueba los archivos y las anotaciones del ZIP.") from exc
+        raise Invalid("Could not read dataset. Check the files and annotations in the ZIP.") from exc

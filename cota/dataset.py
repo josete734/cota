@@ -55,11 +55,11 @@ def prepare(snapshot, directory, workspace):
 def validate_training(snapshot):
     for split in ("train", "val"):
         require(any(i["split"] == split and i["boxes"] for i in snapshot["images"]),
-                "Aprueba al menos una imagen con cajas en entrenamiento y otra en validación.")
+                "Approve at least one image with boxes in each of the training and validation splits.")
 
 
 def archive(snapshot, directory, workspace, target, kind="all"):
-    require(kind in FORMATS, "Formato no admitido.")
+    require(kind in FORMATS, "Unsupported format.")
     prepare(snapshot, directory, workspace)
     exports(snapshot,directory,kind)
     with zipfile.ZipFile(target, "w") as archive_file:
@@ -100,7 +100,7 @@ def backup(workspace, pid, target):
 def _restore_source(value):
     if value is None:
         return None
-    require(isinstance(value, dict), "Procedencia inválida.")
+    require(isinstance(value, dict), "Invalid source information.")
     source = value.get("source", "")
     require(
         value.get("provider") in ("commons", "met", "synthetic")
@@ -115,7 +115,7 @@ def _restore_source(value):
             isinstance(value.get(key, ""), str)
             for key in ("title", "license", "author")
         ),
-        "Procedencia no admitida.",
+        "Unsupported source.",
     )
     return value
 
@@ -127,20 +127,20 @@ def restore(workspace, data):
             infos = archive.infolist()
             require(
                 len({item.filename for item in infos}) == len(infos),
-                "La copia contiene entradas repetidas.",
+                "Duplicate entries in backup.",
             )
             require(
                 len(infos) <= 5001 and sum(i.file_size for i in infos) <= 512 * 1024**2,
-                "La copia supera 5.000 imágenes o 512 MB descomprimidos.",
+                "Backup exceeds 5,000 images or 512 MiB extracted.",
             )
             require(
                 all(not item.flag_bits & 1 for item in infos),
-                "No se admiten copias cifradas.",
+                "Encrypted backups are unsupported.",
             )
             require(
                 "project.json" in archive.namelist()
                 and archive.getinfo("project.json").file_size <= 4_000_000,
-                "Falta project.json.",
+                "Missing project.json.",
             )
             document = json.loads(archive.read("project.json"))
             require(
@@ -151,7 +151,7 @@ def restore(workspace, data):
                 and isinstance(document.get("labels"), list)
                 and isinstance(document.get("images"), list)
                 and len(document["images"]) <= 5000,
-                "Elige una copia de proyecto de Cota.",
+                "Choose a Cota project backup.",
             )
             names = [rule.split("=")[0] for rule in catalog(document["labels"])]
             if document["description"]:
@@ -172,19 +172,19 @@ def restore(workspace, data):
                     and type(row.get("reviewed")) in (int, bool)
                     and row["reviewed"] in (0, 1)
                     and isinstance(row.get("boxes"), list),
-                    "Metadatos de imagen inválidos.",
+                    "Invalid image metadata.",
                 )
                 seen.add(row["id"])
                 require(
                     row["digest"] not in digests,
-                    "La copia contiene imágenes duplicadas.",
+                    "Duplicate images in backup.",
                 )
                 digests.add(row["digest"])
                 require(
                     not row["batch"]
                     or row["batch"] not in groups
                     or groups[row["batch"]] == row["split"],
-                    "Un grupo mezcla particiones en la copia.",
+                    "A group spans multiple splits in the backup.",
                 )
                 if row["batch"]:
                     groups[row["batch"]] = row["split"]
@@ -192,14 +192,14 @@ def restore(workspace, data):
                 require(
                     0 < len(blob) <= 32 * 1024**2
                     and hashlib.sha256(blob).hexdigest() == row["digest"],
-                    "Una imagen no coincide con la copia.",
+                    "An image does not match the backup.",
                 )
                 # Decode now so a damaged later image cannot leave a partially restored project.
                 with Image.open(io.BytesIO(blob), formats=["JPEG"]) as raw:
                     require(
                         raw.width * raw.height <= 36_000_000
                         and not getattr(raw, "is_animated", False),
-                        "Imagen demasiado grande o animada.",
+                        "Image is too large or animated.",
                     )
                     ImageOps.exif_transpose(raw).convert("RGB")
                 boxes = [
@@ -243,4 +243,4 @@ def restore(workspace, data):
         Image.DecompressionBombError,
         SyntaxError,
     ):
-        raise Invalid("No se pudo leer la copia del proyecto.") from None
+        raise Invalid("Could not read project backup.") from None

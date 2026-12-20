@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPackage, parseResult } from "../app/colab";
 import { initial, type Project } from "../app/domain";
 import { comparisonRows } from "../app/metrics";
+import { publicModelConfigs } from "../app/preferences";
 import { catalog, exportRows, type ImageRow, normalized, readDataset, summarize } from "../app/web-data";
 import { askModel, validateService } from "../app/web-services";
 import { unzip, zip } from "../app/zip";
@@ -54,7 +55,7 @@ describe("browser vision providers", () => {
       Response.json({ boxes: [{ label: "Ave", box_2d: [200, 100, 600, 400] }] }),
     );
     vi.stubGlobal("fetch", fetch);
-    await expect(askModel(config, p.labels, await photo(), signal)).rejects.toThrow("Confirma");
+    await expect(askModel(config, p.labels, await photo(), signal)).rejects.toThrow("Confirm");
     expect(() => validateService({ ...config, model: "../bad" }, true)).toThrow();
     expect(fetch).not.toHaveBeenCalled();
     expect(await askModel(config, p.labels, await photo(), signal, true)).toEqual(image.boxes);
@@ -72,7 +73,9 @@ describe("browser vision providers", () => {
       image: "anBlZy10ZXN0",
     });
     vi.stubGlobal("fetch", async () => new Response("private", { status: 401 }));
-    await expect(askModel(config, p.labels, await photo(), signal, true)).rejects.toThrow("sesión de Cota");
+    await expect(askModel(config, p.labels, await photo(), signal, true)).rejects.toThrow(
+      "session has expired",
+    );
   });
   it("uses NaN directly, omits cookies and separates the key from the prompt", async () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
@@ -105,13 +108,26 @@ describe("browser vision providers", () => {
       expect(() => validateService({ ...nan, ...bad })).toThrow();
     }
     vi.stubGlobal("fetch", async () => Response.json({ model: "fallback", choices: [] }));
-    await expect(askModel(nan, p.labels, await photo(), signal)).rejects.toThrow("otro modelo");
+    await expect(askModel(nan, p.labels, await photo(), signal)).rejects.toThrow("different model");
     vi.stubGlobal("fetch", async () => new Response(nan.key, { status: 401 }));
     await expect(askModel(nan, p.labels, await photo(), signal)).rejects.toThrow(
-      /^HTTP 401\. Comprueba tu clave, modelo y cuota\.$/,
+      /^HTTP 401\. Check your key, model and quota\.$/,
     );
   });
 });
+describe("model preferences", () => {
+  it("persists model choices without API keys or malformed entries", () => {
+    const result = publicModelConfigs([
+      { ...initial, kind: "nan", model: "glm5.3-flash", key: "private-secret" },
+      { ...initial, kind: "unknown", key: "also-private" },
+      null,
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ kind: "nan", model: "glm5.3-flash", key: "" });
+    expect(JSON.stringify(result)).not.toContain("private");
+  });
+});
+
 describe("browser studio", () => {
   it("tracks distribution, empty scenes, tiny and duplicate boxes without counting drafts", () => {
     const data = summarize(p, [

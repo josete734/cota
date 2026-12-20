@@ -34,17 +34,17 @@ def package(run, target):
         for folder, ext in (("images", "jpg"), ("labels", "txt")):
             for split in ("train", "val", "test"):
                 for path in (dataset/folder/split).glob(f"*.{ext}"):
-                    require(path.stem.isdecimal() and not path.is_symlink(), "Archivo de entrenamiento inválido.")
+                    require(path.stem.isdecimal() and not path.is_symlink(), "Invalid training file.")
                     archive.write(path, path.relative_to(run))
-                    require(archive.fp.tell() <= MAX_INPUT, "El envío directo supera 160 MiB. Usa el cuaderno.")
-    require(target.stat().st_size <= MAX_INPUT, "El envío directo supera 160 MiB. Usa el cuaderno.")
+                    require(archive.fp.tell() <= MAX_INPUT, "Direct upload exceeds 160 MiB. Use the notebook instead.")
+    require(target.stat().st_size <= MAX_INPUT, "Direct upload exceeds 160 MiB. Use the notebook instead.")
 
 
 def restore(run, source, cfg):
     files = ("fit/weights/best.pt", "fit/results.csv", "metrics.json", "validation.json", "progress")
     if cfg["evaluate"]:
         files += ("test.json",)
-    invalid = "Colab devolvió resultados incompletos. Revisa la sesión y la cuota."
+    invalid = "Incomplete Colab results. Check your session and quota."
     try:
         with zipfile.ZipFile(source) as archive:
             require(set(archive.namelist()) == set(files) and len(archive.infolist()) == len(files), invalid)
@@ -77,7 +77,7 @@ def command(cli, session, action, *args, event=None, timeout=300, progress=None)
                     if event is not None and event.is_set():
                         return False
                     if time.monotonic() >= deadline:
-                        raise Invalid("Colab ha superado el tiempo de espera. Revisa la sesión y la conexión.")
+                        raise Invalid("Colab timed out. Check your session and connection.")
                     if selector.select(.25):
                         chunk = os.read(proc.stdout.fileno(), 8192)
                         if not chunk:
@@ -105,7 +105,7 @@ class CleanupError(Invalid):
 
 def train(run, cfg, event, update):
     cli = executable()
-    require(cli, "No se encuentra la CLI de Google Colab. Usa el cuaderno o revisa tu instalación.")
+    require(cli, "Google Colab CLI not found. Use the notebook or check your installation.")
     session = f"cota-{uuid.uuid4().hex[:12]}"
     with tempfile.TemporaryDirectory(dir=run) as tmp:
         upload, result = Path(tmp)/"input.zip", Path(tmp)/"output.zip"
@@ -114,24 +114,24 @@ def train(run, cfg, event, update):
             return
         # Keep the CLI name on the job even when the service restarts and resets the status message.
         update(source=f'{cfg["model"]} · {cfg["size"]}px · {cfg["device"]} · {session}',
-               message="Creando sesión en Google Colab…")
+               message="Starting Google Colab session…")
         try:
             # Let allocation settle before processing a cancellation so 'stop' can find the session.
             require(command(cli, session, "new", *DEVICES[cfg["device"]], timeout=180),
-                    "Google no asignó el entorno. Comprueba el acceso con colab usage y revisa la cuota.")
+                    "Google could not allocate a runtime. Run colab usage to check access and quota.")
             if event.is_set():
                 return
-            update(message="Enviando el conjunto aprobado a Google…")
+            update(message="Uploading the approved dataset to Google…")
             # The CLI's file API is rooted at /, but exec sets the kernel cwd to /content.
             require(command(cli, session, "upload", upload, "content/input.zip", event=event),
-                    "Falló el envío a Colab. Comprueba el tamaño y la conexión.")
-            update(message="Entrenando en Google Colab…")
+                    "Upload to Colab failed. Check the file size and your connection.")
+            update(message="Training on Google Colab…")
             require(command(cli, session, "exec", "--timeout", "1200", "-f", HERE/"colab_runtime.py",
                             event=event, timeout=24*3600, progress=lambda n: update(done=min(n,cfg["epochs"]))),
-                    "Falló el entrenamiento en Colab. Revisa la cuota o prueba un lote menor.")
-            update(message="Recuperando pesos y métricas de Google Colab…")
+                    "Colab training failed. Check your quota or reduce the batch size.")
+            update(message="Downloading weights and metrics from Google Colab…")
             require(command(cli, session, "download", "content/output.zip", result, event=event),
-                    "Faltan resultados de Colab. Prueba un lote menor o revisa el entrenamiento en el cuaderno.")
+                    "Missing Colab results. Try a smaller batch or check training in the notebook.")
             restore(run, result, cfg)
         finally:
             try:
@@ -139,4 +139,4 @@ def train(run, cfg, event, update):
             except (OSError, subprocess.SubprocessError, Invalid):
                 stopped = False
             if not stopped:
-                raise CleanupError(f"Comprueba la sesión de Google. Para liberarla ejecuta colab stop -s {session}")
+                raise CleanupError(f"Check your Google session. To stop it, run colab stop -s {session}")

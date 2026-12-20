@@ -1,17 +1,17 @@
 import type { Box, Photo, Prediction, Project, Split } from "./domain";
 import { type Entry, unzip, zip } from "./zip";
 export type ImageRow = Photo & { project: number; boxes: Box[]; digest: string; proposals: Prediction[] };
-export function check(value: unknown, reason = "Datos no válidos."): asserts value {
+export function check(value: unknown, reason = "Invalid data."): asserts value {
   if (!value) throw new Error(reason);
 }
 export function catalog(labels: string[]) {
-  check(Array.isArray(labels) && labels.length && labels.length <= 500, "Indica entre 1 y 500 clases.");
+  check(Array.isArray(labels) && labels.length && labels.length <= 500, "Enter 1 to 500 classes.");
   const seen = new Set<string>();
   for (const label of labels) {
     check(typeof label === "string" && label.length <= 250);
     for (const name of label.split("=")) {
       const key = name.trim().toLowerCase();
-      check(key && key.length <= 80 && !seen.has(key), "Hay clases o alias vacíos o repetidos.");
+      check(key && key.length <= 80 && !seen.has(key), "Classes and aliases must be unique and nonempty.");
       seen.add(key);
     }
   }
@@ -33,7 +33,7 @@ export function normalized(box: Box, labels: string[]) {
       h >= 1e-6 &&
       x + w <= 1.00000001 &&
       y + h <= 1.00000001,
-    "Revisa la etiqueta o los límites de la caja.",
+    "Check the class and box boundaries.",
   );
   return { label, x, y, w, h, ...(box.ref ? { ref: box.ref } : {}) };
 }
@@ -124,7 +124,7 @@ export async function exportRows(
   photo: (id: number) => Promise<Blob>,
 ) {
   const images = rows.filter((i) => i.reviewed);
-  check(images.length, "Aprueba imágenes antes de exportar.");
+  check(images.length, "Approve images before exporting.");
   const entries: Entry[] = [],
     labels = p.labels.map((l) => l.split("=")[0]);
   const include = (type: string) => kind === "all" || kind === type;
@@ -204,12 +204,12 @@ export async function exportRows(
   return zip(entries);
 }
 export async function readDataset(blob: Blob, p: Project, kind: string) {
-  check(blob.size <= 160 * 1024 ** 2, "El ZIP supera los 160 MB.");
+  check(blob.size <= 160 * 1024 ** 2, "ZIP exceeds 160 MiB.");
   const files = await unzip(blob),
     labels = p.labels.map((r) => r.split("=")[0]);
   const alias = (s: string) => {
     const index = p.labels.findIndex((v) => v.toLowerCase().split("=").includes(s?.toLowerCase().trim()));
-    check(index >= 0, `Añade la clase «${s}» al proyecto.`);
+    check(index >= 0, `Add “${s}” to the project classes.`);
     return labels[index];
   };
   const items: { name: string; blob: Blob; split?: Split; boxes: Box[]; width?: number; height?: number }[] =
@@ -219,7 +219,7 @@ export async function readDataset(blob: Blob, p: Project, kind: string) {
     const classes = await files.get("classes.txt")?.text();
     const yaml = await files.get("data.yaml")?.text();
     const inline = yaml?.match(/^names:\s*(\[.*\])/m)?.[1];
-    check(!yaml || classes || inline, "Añade classes.txt o usa names como lista JSON en data.yaml.");
+    check(!yaml || classes || inline, "Add classes.txt or use a JSON list for names in data.yaml.");
     const list: string[] = classes ? classes.trim().split(/\r?\n/) : inline ? JSON.parse(inline) : labels;
     for (const [name, blob] of files) {
       if (!/^images\/.+\.(jpg|jpeg|png|webp)$/i.test(name)) continue;
@@ -271,7 +271,7 @@ export async function readDataset(blob: Blob, p: Project, kind: string) {
       for (const i of doc.images) {
         const filename = String(i.file_name);
         const b = files.get(filename) || files.get(`images/${filename}`);
-        check(b, "Falta una imagen de COCO.");
+        check(b, "COCO image missing.");
         items.push({
           name: filename.split("/").at(-1) || filename,
           blob: b,
@@ -283,6 +283,6 @@ export async function readDataset(blob: Blob, p: Project, kind: string) {
       }
     }
   }
-  check(items.length, "Faltan imágenes o el formato no corresponde al ZIP.");
+  check(items.length, "Missing images or incorrect ZIP format.");
   return items;
 }

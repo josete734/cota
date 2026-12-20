@@ -39,6 +39,7 @@ export type Project = {
   favorite: number;
   archived: number;
 };
+export type ProviderAccount = { configured: boolean; models: string[] };
 export type Session = {
   cloud: boolean;
   authenticated: boolean;
@@ -46,6 +47,7 @@ export type Session = {
   name: string;
   colabCli?: boolean;
   lan?: boolean;
+  accounts?: Partial<Record<Config["kind"], ProviderAccount>>;
 };
 export type Prediction = { job: number; source: string; boxes: Box[]; error: string };
 export type Detail = { image: Photo & { boxes: Box[] }; predictions: Prediction[] };
@@ -67,14 +69,14 @@ export const initial: Config = {
   url: "",
   key: "",
 };
-export const splits = { train: "Entrenamiento", val: "Validación", test: "Prueba" };
+export const splits = { train: "Training", val: "Validation", test: "Test" };
 export const states = {
-  done: "Completada",
-  queued: "En cola",
-  running: "En curso",
-  stopping: "Deteniendo",
-  stopped: "Interrumpida",
-  partial: "Parcial",
+  done: "Completed",
+  queued: "Queued",
+  running: "Running",
+  stopping: "Stopping",
+  stopped: "Stopped",
+  partial: "Partial",
   error: "Error",
 };
 export function pending(j: Job) {
@@ -125,7 +127,7 @@ export function planPartitions(images: Pick<Photo, "id" | "batch">[], ratios: Re
     ratios.val <= 0 ||
     ratios.train + ratios.val + ratios.test !== 100
   )
-    throw new Error("Usa porcentajes válidos que sumen 100, con entrenamiento y validación.");
+    throw new Error("Include training and validation. Percentages must add up to 100.");
   const groups = new Map<string, number[]>();
   for (const image of images) {
     const key = image.batch ? `batch:${image.batch}` : `image:${image.id}`;
@@ -170,14 +172,14 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
         },
   );
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "Falló la operación.");
+  if (!response.ok) throw new Error(value.error || "Operation failed.");
   return value;
 }
 
 export async function datasetFile(pid: number, kind: string) {
   if (browserOnly()) return (await import("./browser")).exportData(pid, kind);
   const result = await fetch(`/api/export?project=${pid}&format=${kind}`);
-  if (!result.ok) throw new Error((await result.json()).error || "No se pudo preparar el dataset.");
+  if (!result.ok) throw new Error((await result.json()).error || "Could not prepare the dataset.");
   return result.blob();
 }
 let offlineStore = false;

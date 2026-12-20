@@ -70,7 +70,7 @@ def finite(value):
 def read_run(ws, pid, job):
     with ws.db() as db:
         row=db.execute("SELECT * FROM jobs WHERE project=? AND id=? AND kind='train'",(pid,job)).fetchone()
-        require(row,"Entrenamiento desconocido.")
+        require(row,"Unknown training run.")
     root=ws.root/"runs"/str(job)
     csv_path=root/"fit/results.csv"
     series=[]
@@ -95,10 +95,10 @@ def model_package(ws, job, target):
     """Export model and training evidence without bundling images or local logs."""
     with ws.db() as db:
         row=db.execute("SELECT id FROM jobs WHERE id=? AND kind='train' AND status='done'", (job,)).fetchone()
-        require(row, "El entrenamiento aún no ha terminado.")
+        require(row, "Training is still in progress.")
     run=ws.root/"runs"/str(job)
     weights=run/"fit/weights/best.pt"
-    require(weights.is_file(), "No se encuentran los pesos.")
+    require(weights.is_file(), "Could not find weights.")
     with zipfile.ZipFile(target,"w") as archive:
         archive.write(weights,"best.pt")
         for filename in ("config.json","validation.json","test.json","metrics.json","fit/results.csv","dataset/data.yaml"):

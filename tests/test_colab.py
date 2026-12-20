@@ -47,10 +47,10 @@ class ColabTests(unittest.TestCase):
 
     def test_requires_consent_official_weights_and_cli(self):
         for consent in [False, 1, "true"]:
-            with self.assertRaisesRegex(Invalid, "Confirma"):
+            with self.assertRaisesRegex(Invalid, "Confirm"):
                 self.queue.train(self.pid, "yolo26n.pt", 1, 128, "colab-cpu", consent=consent)
         (self.root/"models/private.pt").touch()
-        with self.assertRaisesRegex(Invalid, "oficiales"):
+        with self.assertRaisesRegex(Invalid, "official"):
             self.queue.train(self.pid, "private.pt", 1, 128, "colab-cpu", consent=True)
         with patch("cota.colab.executable", return_value=None), self.assertRaisesRegex(Invalid,"CLI"):
             self.start()

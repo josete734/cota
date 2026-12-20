@@ -10,8 +10,8 @@ async function catalogRequest(args: Record<string, string | number>) {
   check(
     response.ok,
     response.status === 401
-      ? "La sesión ha caducado. Vuelve a entrar."
-      : "El catálogo no respondió. Revisa la licencia o repite la búsqueda.",
+      ? "Session expired. Sign in again."
+      : "Catalog unavailable. Check the license or search again.",
   );
   return response;
 }
@@ -20,12 +20,12 @@ export async function search(provider: string, term: string, page: number) {
 }
 export async function getSource(provider: string, id: number, revision: string) {
   const source = await (await catalogRequest({ provider, id })).json();
-  check(source.revision === revision, "La imagen ha cambiado. Repite la búsqueda.");
+  check(source.revision === revision, "Image has changed. Search again.");
   const blob = await (await catalogRequest({ provider, id, revision })).blob();
   if (provider === "commons") {
     const sum = await crypto.subtle.digest("SHA-1", await blob.arrayBuffer());
     const sha = Array.from(new Uint8Array(sum), (n) => n.toString(16).padStart(2, "0")).join("");
-    check(sha === revision, "No se pudo verificar el archivo.");
+    check(sha === revision, "Could not verify the file.");
   }
   return {
     name: `${provider}-${id}.jpg`,
@@ -36,18 +36,18 @@ export async function getSource(provider: string, id: number, revision: string) 
 export function validateService(c: Config, authorized = false) {
   check(
     ["gemini", "anthropic", "openai", "nan", "qdivzero"].includes(c.kind),
-    "Este proveedor necesita Cota local.",
+    "This provider requires the local service.",
   );
   const relay = c.kind === "qdivzero";
-  check(!relay || authorized === true, "Confirma el número de imágenes que se reenviarán a QDivZero.");
+  check(!relay || authorized === true, "Confirm the number of images to forward to QDivZero.");
   const identifier = relay ? /^[\w.:/-]{1,150}$/ : /^[\w.:-]{1,150}$/;
   check(
     /^[!-~]{1,1024}$/.test(c.key) && identifier.test(c.model) && !c.model.includes(".."),
-    "Revisa el modelo y la clave.",
+    "Check the model and key.",
   );
   if (c.kind === "nan") {
-    check(!c.key.startsWith("nan_pat_"), "NaN necesita una clave de inferencia, no un token de plataforma.");
-    check(c.model !== "glm5.3", "GLM 5.3 no admite imágenes en NaN. Elige GLM 5.3 Flash.");
+    check(!c.key.startsWith("nan_pat_"), "NaN requires an inference key. Platform tokens are unsupported.");
+    check(c.model !== "glm5.3", "GLM 5.3 does not support images on NaN. Choose GLM 5.3 Flash.");
   }
 }
 async function encode(blob: Blob) {
@@ -128,29 +128,26 @@ export async function askModel(
     redirect: "error",
     signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
   }).catch(() => {
-    throw new Error("No se pudo contactar con el proveedor desde el navegador.");
+    throw new Error("Could not reach the provider from this browser.");
   });
   if (c.kind === "qdivzero") {
-    check(response.status !== 401, "HTTP 401. Tu sesión de Cota ha caducado. Vuelve a entrar.");
+    check(response.status !== 401, "HTTP 401. Your session has expired. Sign in again.");
     check(
       response.status !== 413,
-      "HTTP 413. La imagen supera el límite de reenvío. Reduce su tamaño o usa Cota local.",
+      "HTTP 413. Image too large to forward. Resize the image or use the local service.",
     );
-    check(
-      response.status !== 502,
-      "HTTP 502. QDivZero no devolvió detecciones válidas. Comprueba el modelo de visión.",
-    );
+    check(response.status !== 502, "HTTP 502. QDivZero returned invalid detections. Check the vision model.");
   }
-  check(response.ok, `HTTP ${response.status}. Comprueba tu clave, modelo y cuota.`);
+  check(response.ok, `HTTP ${response.status}. Check your key, model and quota.`);
   const result = await response.json().catch(() => null);
   if (c.kind === "nan") {
     check(
       !result?.model || result.model === c.model,
-      "NaN respondió con otro modelo. Revisa el enrutamiento de tu cuenta.",
+      "NaN returned a different model. Check your routing settings.",
     );
     check(
       result?.choices?.[0]?.finish_reason !== "length",
-      "El proveedor truncó la respuesta. Prueba otro modelo o menos clases.",
+      "The provider truncated its response. Try a different model or fewer classes.",
     );
   }
   try {
@@ -175,6 +172,6 @@ export async function askModel(
       return normalized({ label, x: x / 1000, y: y / 1000, w: (x2 - x) / 1000, h: (y2 - y) / 1000 }, labels);
     });
   } catch {
-    throw new Error("La respuesta no coincide con las clases o el formato de cajas.");
+    throw new Error("The response does not match your classes or box format.");
   }
 }

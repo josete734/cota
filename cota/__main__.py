@@ -9,13 +9,13 @@ import threading
 import time
 import webbrowser
 from contextlib import ExitStack
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive, backup, restore
-from . import colab, lan, library, insights, sample
+from . import accounts, colab, lan, library, insights, sample
 from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def file(self, path, download=None):
-        require(path.is_file(), "Archivo no encontrado.")
+        require(path.is_file(), "File not found.")
         mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
         with path.open("rb") as file:
             self.reply(200,mime,os.fstat(file.fileno()).st_size,download)
@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             self.ws, self.queue = self.server.workspace, self.server.queue
             self.query = {k:v[0] for k,v in parse_qs(url.query).items()}
             if self.command == "POST":
-                require(self.headers.get("X-Cota")=="1", "Falta la cabecera de la aplicación.")
+                require(self.headers.get("X-Cota")=="1", "Missing application header.")
                 result = self.post(url.path)
                 self.send_json(result or {"ok":True})
             else:
@@ -77,9 +77,9 @@ class Handler(BaseHTTPRequestHandler):
         except Invalid as exc:
             self.send_json({"error":str(exc)},400)
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
-            self.send_json({"error":"Parámetros no válidos."},400)
+            self.send_json({"error":"Invalid parameters."},400)
         except Exception as exc:
-            self.send_json({"error":f"Error local ({type(exc).__name__})."},500)
+            self.send_json({"error":f"Local error ({type(exc).__name__})."},500)
 
     do_GET = do_POST = dispatch
 
@@ -88,9 +88,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session":
             remote = isinstance(self.server, lan.LanServer)
             self.send_json(dict(cloud=False, authenticated=True, account="local",
-                                name="Equipo de la red" if remote else "Equipo local",
+                                name="Network host" if remote else "Local computer",
                                 lan=remote or bool(getattr(self.server, "lan", None)),
-                                colabCli=bool(colab.executable())))
+                                colabCli=bool(colab.executable()), accounts=accounts.public()))
         elif path == "/api/projects":
             self.send_json(self.ws.projects())
         elif path == "/api/list":
@@ -117,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
                 target = Path(tmp)/"project.zip"
                 backup(self.ws, pid, target)
-                self.file(target, f"cota-proyecto-{pid}.zip")
+                self.file(target, f"cota-project-{pid}.zip")
         elif path == "/api/export":
             pid = int(q["project"])
             snapshot = self.ws.snapshot(pid)
@@ -139,18 +139,18 @@ class Handler(BaseHTTPRequestHandler):
             if target.is_relative_to(WEB) and target.is_file():
                 self.file(target)
             else:
-                self.send_json({"error":"No encontrado."},404)
+                self.send_json({"error":"Not found."},404)
 
     def post(self, path):
         length = int(self.headers["Content-Length"])
         if path == "/api/restore":
-            require(0<length<=160*1024**2, "La copia supera el máximo de 160 MB.")
+            require(0<length<=160*1024**2, "Backup exceeds 160 MiB.")
             return restore(self.ws, self.rfile.read(length))
         if path == "/api/import-zip":
-            require(0<length<=160*1024**2, "ZIP demasiado grande. Máximo de 160 MB.")
+            require(0<length<=160*1024**2, "ZIP exceeds 160 MiB.")
             return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])
         upload = path == "/api/upload"
-        require(0 < length <= (32*1024*1024 if upload else 2_000_000), "Tamaño no admitido (máx. 32 MB por imagen).")
+        require(0 < length <= (32*1024*1024 if upload else 2_000_000), "Unsupported size. Each image must be 32 MiB or smaller.")
         data = self.rfile.read(length)
         if upload:
             q = self.query
@@ -162,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"id":sample.generate(self.ws)}
         if path == "/api/demo":
             assets = Path(find_spec("ultralytics").origin).parent/"assets"
-            pid = self.ws.create("Recorrido urbano", ["Persona=person","Autobús=bus","Corbata=tie"])
+            pid = self.ws.create("City streets", ["Person","Bus","Tie"])
             for name in ("bus.jpg","zidane.jpg"):
                 self.ws.add_image(pid,name,(assets/name).read_bytes())
             self.queue.predict(pid, [dict(kind="yolo",model="yolo26n.pt")], "all")
@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             self.ws.project(pid)
             return library.search(payload["provider"],payload["term"],payload["page"])
         if path == "/api/library-import":
-            require(payload.get("confirmed") is True,"Revisa la fuente y confirma los derechos antes de importar.")
+            require(payload.get("confirmed") is True,"Review the source and confirm usage rights before importing.")
             return library.import_photo(self.ws,pid,payload["provider"],payload["id"],payload["revision"])
         if path == "/api/labels":
             return self.ws.extend(pid,payload["labels"])
@@ -188,13 +188,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/train":
             return {"job":self.queue.train(pid, payload["model"], payload["epochs"], payload["size"],
                                            payload["device"], payload.get("options"), consent=payload.get("consent"))}
-        raise Invalid("Operación desconocida.")
+        raise Invalid("Unknown operation.")
 
 
 def serve(root, port, open_browser=False, *, address=None, cert=None, key=None, name=None):
     # Bind before opening the database so a second start cannot interrupt active jobs.
     with ExitStack() as stack:
-        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1",port),Handler))
+        server = stack.enter_context(lan.StudioServer(("127.0.0.1",port),Handler))
         server.lan = None
         if address:
             server.lan = stack.enter_context(lan.LanServer(address,server.server_port,Handler,cert,key,name))
@@ -230,9 +230,9 @@ if __name__ == "__main__":
     parser.add_argument("--key", type=Path, help="Private key of the TLS certificate")
     args = parser.parse_args()
     if any((args.lan,args.lan_name,args.cert,args.key)) and not all((args.lan,args.cert,args.key)):
-        parser.error("Para el acceso de red se necesitan --lan, --cert y --key.")
+        parser.error("LAN access requires --lan, --cert and --key.")
     if not (WEB/"index.html").exists():
-        parser.error("Compila la interfaz con pnpm build.")
+        parser.error("Build the interface with pnpm build.")
     os.umask(0o077)
     signal.signal(signal.SIGTERM,signal.default_int_handler)
     serve(args.data,args.port,args.open,address=args.lan,cert=args.cert,key=args.key,name=args.lan_name)

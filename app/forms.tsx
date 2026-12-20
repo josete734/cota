@@ -10,6 +10,7 @@ import {
   type Listing,
   type Photo,
   type Project,
+  type ProviderAccount,
   planPartitions,
   type Split,
 } from "./domain";
@@ -34,7 +35,7 @@ export function Modal({ title, children, close }: { title: string; children: Rea
     >
       <header className="row">
         <h2>{title}</h2>
-        <button type="button" title="Cerrar" onClick={close}>
+        <button type="button" title="Close" onClick={close}>
           <X />
         </button>
       </header>
@@ -72,8 +73,8 @@ export function CommandMenu({
           role="combobox"
           aria-expanded="true"
           aria-controls="command-results"
-          aria-label="Buscar herramienta o comando"
-          placeholder="¿Qué quieres hacer?"
+          aria-label="Search tools or commands"
+          placeholder="What would you like to do?"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -92,7 +93,7 @@ export function CommandMenu({
         />
         <kbd>↑↓</kbd>
       </div>
-      <div className="commandResults" id="command-results" role="listbox" aria-label="Comandos disponibles">
+      <div className="commandResults" id="command-results" role="listbox" aria-label="Available commands">
         {visible.map((action, index) => (
           <button
             type="button"
@@ -114,37 +115,37 @@ export function CommandMenu({
         {!visible.length && (
           <div className="commandEmpty">
             <Search />
-            <p>No hay comandos para «{query}».</p>
-            <small>Prueba «importar», «entrenar», «dataset» o «configuración».</small>
+            <p>No commands match “{query}”.</p>
+            <small>Try “import”, “train”, “dataset” or “settings”.</small>
           </div>
         )}
       </div>
-      <small className="commandHint">Enter para ejecutar · Esc para cerrar · ⌘K para volver a abrir</small>
+      <small className="commandHint">Enter to run · Esc to close · ⌘K to reopen</small>
     </div>
   );
 }
 const shortcutGroups = [
   {
-    title: "En todo el estudio",
+    title: "Anywhere in Cota",
     rows: [
-      ["⌘ / Ctrl + K", "Buscar herramientas y comandos"],
-      ["?", "Abrir esta guía"],
-      ["Esc", "Cerrar el diálogo o deseleccionar una caja"],
+      ["⌘ / Ctrl + K", "Find tools and commands"],
+      ["?", "Open this guide"],
+      ["Esc", "Close the dialog or deselect a box"],
     ],
   },
   {
-    title: "En el editor",
+    title: "In the editor",
     rows: [
-      ["← / →", "Imagen anterior o siguiente"],
-      ["← / → con caja seleccionada", "Mover 1 px · con Mayús, 10 px"],
-      ["B", "Dibujar una caja"],
-      ["1–9", "Elegir la clase de la caja o del próximo dibujo"],
-      ["⌘ / Ctrl + D", "Duplicar la caja seleccionada"],
-      ["Supr / Retroceso", "Eliminar la caja seleccionada"],
-      ["H", "Mostrar u ocultar propuestas"],
-      ["Enter", "Aprobar y seguir"],
-      ["⌘ / Ctrl + S", "Guardar borrador"],
-      ["⌘ / Ctrl + Z", "Deshacer · con Mayús, rehacer"],
+      ["← / →", "Previous or next image"],
+      ["← / → with a box selected", "Move 1 px · Hold Shift for 10 px"],
+      ["B", "Draw a box"],
+      ["1–9", "Set the class for the selected box or the next one"],
+      ["⌘ / Ctrl + D", "Duplicate the selected box"],
+      ["Delete / Backspace", "Delete the selected box"],
+      ["H", "Show or hide suggestions"],
+      ["Enter", "Approve and next"],
+      ["⌘ / Ctrl + S", "Save draft"],
+      ["⌘ / Ctrl + Z", "Undo · Hold Shift to redo"],
     ],
   },
 ];
@@ -153,7 +154,7 @@ export function ShortcutGuide() {
     <div className="shortcutGuide">
       <div className="shortcutIntro">
         <Keyboard />
-        <p>Trabaja sin soltar el teclado. En Windows o Linux usa Ctrl en lugar de ⌘.</p>
+        <p>Use Ctrl instead of ⌘ on Windows and Linux.</p>
       </div>
       {shortcutGroups.map((group) => (
         <section key={group.title}>
@@ -195,38 +196,30 @@ export function ProjectForm({ project, finish, report }: Feedback & { project?: 
     >
       {!project && (
         <label>
-          Nombre del proyecto
+          Project name
           <input
             required
             maxLength={80}
-            placeholder="Fauna del bosque"
+            placeholder="Forest wildlife"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
         </label>
       )}
       <label>
-        Clases
+        Classes
         <textarea
           rows={5}
           value={labels}
           required
           onChange={(e) => setLabels(e.target.value)}
-          placeholder={"Persona=person\nCoche=car\nPerro=dog"}
+          placeholder={"Pedestrian=person\nVehicle=car\nDog"}
         />
       </label>
-      <p>
-        Una por línea. Para YOLO preentrenado, añade el nombre inglés después de =. Por ejemplo, «Coche=car».
-        Puedes incluir más alias con otro =.
-      </p>
-      {project && (
-        <p>
-          Conserva el nombre y el orden de las clases existentes. Puedes editar alias y añadir clases al
-          final.
-        </p>
-      )}
+      <p>One class per line. Use = to add model aliases, for example Vehicle=car=truck.</p>
+      {project && <p>Keep existing names and their order. You can edit aliases and append new classes.</p>}
       <button className="primary" type="submit">
-        {project ? "Guardar clases" : "Crear proyecto"}
+        {project ? "Save classes" : "Create project"}
         <ArrowRight />
       </button>
     </form>
@@ -256,7 +249,7 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
     }
     if (duplicates || errors) {
       setResult(
-        `${files.length - duplicates - errors} nuevas · ${duplicates} duplicadas · ${errors} fallidas. ${last}`,
+        `${files.length - duplicates - errors} added · ${duplicates} duplicates · ${errors} failed. ${last}`,
       );
       report("");
     } else finish();
@@ -266,10 +259,10 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
       <label className="drop">
         <Upload size={24} />
         {files.length === 1
-          ? "1 imagen seleccionada"
+          ? "1 image selected"
           : files.length
-            ? `${files.length} imágenes seleccionadas`
-            : "Selecciona imágenes"}
+            ? `${files.length} images selected`
+            : "Choose images"}
         <input
           type="file"
           multiple
@@ -277,27 +270,24 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
           disabled={progress !== undefined}
           onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
         />
-        <small>JPG, PNG o WebP · 32 MB y 36 Mpx por imagen</small>
+        <small>JPG, PNG or WebP · 32 MiB and 36 MP per image</small>
       </label>
       <label>
-        Grupo de origen (opcional)
+        Source group (optional)
         <input
           maxLength={80}
           disabled={progress !== undefined}
           value={batch}
           onChange={(e) => setBatch(e.target.value)}
-          placeholder="Vuelo 03, cámara sur…"
+          placeholder="Flight 03, south camera…"
         />
       </label>
-      <p>
-        Las imágenes del mismo grupo siempre comparten partición. Deja el campo vacío para repartir las
-        imágenes por separado.
-      </p>
+      <p>Images in the same group stay in one split. Leave blank to split each image independently.</p>
       {result ? (
         <>
           <p>{result}</p>
           <button type="button" className="primary" onClick={() => finish()}>
-            Terminar
+            Done
           </button>
         </>
       ) : (
@@ -307,7 +297,7 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
           disabled={!files.length || progress !== undefined}
           onClick={upload}
         >
-          {progress !== undefined ? `Importando ${progress} de ${files.length}` : "Importar imágenes"}
+          {progress !== undefined ? `Importing ${progress} of ${files.length}` : "Import images"}
         </button>
       )}
     </div>
@@ -315,23 +305,23 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
 }
 
 const kinds = {
-  yolo: "YOLO local",
+  yolo: "Local YOLO",
   qdivzero: "QDivZero",
   nan: "NaN",
   openai: "OpenAI",
   gemini: "Google Gemini",
   anthropic: "Anthropic",
-  compatible: "Compatible con OpenAI",
-  detector: "Detector HTTP",
+  compatible: "OpenAI compatible",
+  detector: "HTTP detector",
 };
 const visionModels = {
   qdivzero: [
     ["unlimited:qwen/qwen-3.8-27b", "Qwen 3.8 27B · Unlimited"],
     ["unlimited:qwen/qwen3.6-35b", "Qwen 3.6 35B · Unlimited"],
     ["unlimited:z.ai/glm-5.3-flash", "GLM 5.3 Flash · Pro"],
-    ["subscription:moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro · créditos"],
-    ["subscription:openai/gpt-6.1-sol", "GPT-6.1 Sol · créditos"],
-    ["subscription:openai/gpt-6.2-sol", "GPT-6.2 Sol · créditos"],
+    ["subscription:moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro · credits"],
+    ["subscription:openai/gpt-6.1-sol", "GPT-6.1 Sol · credits"],
+    ["subscription:openai/gpt-6.2-sol", "GPT-6.2 Sol · credits"],
   ],
   nan: [
     ["qwen3.8-flash", "Qwen 3.8 Flash"],
@@ -351,7 +341,7 @@ const examples = {
   anthropic: "claude-sonnet-4-5",
   gemini: "gemini-2.5-flash",
   compatible: "gemma3",
-  detector: "mi-detector",
+  detector: "my-detector",
 };
 function VisionModel({ config, change }: { config: Config; change: (id: string) => void }) {
   const { kind, model } = config;
@@ -361,14 +351,14 @@ function VisionModel({ config, change }: { config: Config; change: (id: string) 
     <>
       {choices && (
         <label>
-          Modelo de visión
+          Vision model
           <select value={selected ? model : ""} onChange={(e) => change(e.target.value)}>
             {choices.map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
             ))}
-            <option value="">Otro identificador…</option>
+            <option value="">Custom model ID…</option>
           </select>
         </label>
       )}
@@ -376,7 +366,7 @@ function VisionModel({ config, change }: { config: Config; change: (id: string) 
         <small>{model}</small>
       ) : (
         <label>
-          {choices ? "Identificador del modelo" : "Modelo de visión"}
+          {choices ? "Model ID" : "Vision model"}
           <input
             required
             maxLength={150}
@@ -390,14 +380,14 @@ function VisionModel({ config, change }: { config: Config; change: (id: string) 
       {choices && (
         <small>
           {kind === "nan"
-            ? "Usa la clave de inferencia de NaN (sk-)."
-            : "El prefijo del modelo determina el plan y el consumo de créditos."}{" "}
+            ? "Use a NaN inference key (sk-)."
+            : "The model prefix determines the plan and credit usage."}{" "}
           <a
             target="_blank"
             rel="noreferrer"
             href={kind === "nan" ? "https://nan.builders/docs/api" : "https://qdiv0.com/en/docs/unlimited"}
           >
-            Ver documentación
+            View documentation
           </a>
         </small>
       )}
@@ -411,6 +401,7 @@ export function Models({
   listing,
   start,
   hasPhoto,
+  accounts = {},
 }: {
   cloud: boolean;
   configs: Config[];
@@ -418,6 +409,7 @@ export function Models({
   listing: Listing;
   start: (scope: string, relayCount: number) => Promise<void>;
   hasPhoto: boolean;
+  accounts?: Partial<Record<Config["kind"], ProviderAccount>>;
 }) {
   const [scope, setScope] = useState(hasPhoto ? "current" : "pending");
   const [busy, setBusy] = useState(false);
@@ -438,6 +430,18 @@ export function Models({
   function update(id: string, patch: Partial<Config>) {
     changeConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }
+  function managed(config: Config) {
+    const account = accounts[config.kind];
+    return !!account?.configured && account.models.includes(config.model);
+  }
+  function addAccount(kind: Config["kind"]) {
+    const account = accounts[kind];
+    if (!account?.configured) return;
+    changeConfigs([
+      ...configs,
+      { ...initial, id: crypto.randomUUID(), kind, model: account.models[0], key: "" },
+    ]);
+  }
   return (
     <form
       onSubmit={async (e) => {
@@ -452,20 +456,20 @@ export function Models({
         }
       }}
     >
-      <p>Activa uno o varios modelos. Cada uno genera su propia capa de propuestas.</p>
+      <p>Enable one or more models. Each gets its own layer of suggestions.</p>
       {configs.map((c) => (
         <fieldset key={c.id}>
           <div className="row">
             <input
               type="checkbox"
-              aria-label={`Activar ${kinds[c.kind]}`}
+              aria-label={`Enable ${kinds[c.kind]}`}
               checked={c.enabled}
               onChange={(e) => update(c.id, { enabled: e.target.checked })}
             />
             {c.kind === "yolo" ? <Cpu /> : <Cloud />}
             <select
               value={c.kind}
-              aria-label="Tipo de conexión"
+              aria-label="Connection type"
               onChange={(e) => {
                 const kind = e.target.value as Config["kind"];
                 update(c.id, {
@@ -487,7 +491,7 @@ export function Models({
             {configs.length > 1 && (
               <button
                 type="button"
-                title="Quitar conexión"
+                title="Remove connection"
                 onClick={() => changeConfigs(configs.filter((x) => x.id !== c.id))}
               >
                 <Trash2 />
@@ -498,7 +502,7 @@ export function Models({
             (c.kind === "yolo" ? (
               <>
                 <label>
-                  Pesos
+                  Weights
                   <select value={c.model} onChange={(e) => update(c.id, { model: e.target.value })}>
                     {listing.models.map((m) => (
                       <option key={m}>{m}</option>
@@ -506,7 +510,7 @@ export function Models({
                   </select>
                 </label>
                 <label>
-                  Confianza mínima · {Math.round(c.confidence * 100)} %
+                  Minimum confidence · {Math.round(c.confidence * 100)}%
                   <input
                     type="range"
                     min="0.01"
@@ -517,8 +521,7 @@ export function Models({
                   />
                 </label>
                 <small>
-                  Los pesos oficiales se descargan si faltan. Añade tus propios archivos .pt de confianza en
-                  data/models.
+                  Cota downloads missing official weights. Put your own trusted .pt files in data/models.
                 </small>
               </>
             ) : (
@@ -526,48 +529,67 @@ export function Models({
                 <VisionModel config={c} change={(model) => update(c.id, { model })} />
                 {["compatible", "detector"].includes(c.kind) && (
                   <label>
-                    URL completa del servicio
+                    Full service URL
                     <input
                       type="url"
                       required
                       value={c.url}
-                      placeholder="https://ejemplo.com/detect"
+                      placeholder="https://example.com/detect"
                       onChange={(e) => update(c.id, { url: e.target.value, key: "" })}
                     />
                   </label>
                 )}
                 <label>
-                  Clave API
+                  {managed(c) ? "Custom key (optional)" : "API key"}
                   <input
                     type="password"
                     autoComplete="off"
-                    required={!["compatible", "detector"].includes(c.kind)}
+                    required={!managed(c) && !["compatible", "detector"].includes(c.kind)}
                     value={c.key}
                     onChange={(e) => update(c.id, { key: e.target.value })}
-                    placeholder="Solo en memoria"
+                    placeholder={managed(c) ? "Leave blank to use the host account" : "In memory only"}
                   />
                 </label>
+                {managed(c) && (
+                  <small className="accountReady">
+                    <Check /> Account configured on this host. The saved key stays on the server.
+                  </small>
+                )}
               </>
             ))}
         </fieldset>
       ))}
       {configs.length < 6 && (
-        <button
-          type="button"
-          className="outline"
-          onClick={() =>
-            changeConfigs([
-              ...configs,
-              { ...initial, id: crypto.randomUUID(), kind: "openai", model: examples.openai },
-            ])
-          }
-        >
-          <Plus />
-          Añadir modelo
-        </button>
+        <div className="accountButtons">
+          {Object.entries(accounts)
+            .filter(([, account]) => account.configured)
+            .map(([kind]) => (
+              <button
+                type="button"
+                className="outline accountButton"
+                key={kind}
+                onClick={() => addAccount(kind as Config["kind"])}
+              >
+                <Plus /> {kinds[kind as Config["kind"]]}
+              </button>
+            ))}
+          <button
+            type="button"
+            className="outline"
+            onClick={() =>
+              changeConfigs([
+                ...configs,
+                { ...initial, id: crypto.randomUUID(), kind: "openai", model: examples.openai },
+              ])
+            }
+          >
+            <Plus />
+            Add model
+          </button>
+        </div>
       )}
       <label>
-        Procesar
+        Process
         <select
           value={scope}
           onChange={(e) => {
@@ -575,23 +597,23 @@ export function Models({
             setScope(e.target.value);
           }}
         >
-          {hasPhoto && <option value="current">Imagen actual</option>}
-          <option value="pending">Todas las pendientes</option>
-          <option value="all">Todo el proyecto</option>
+          {hasPhoto && <option value="current">Current image</option>}
+          <option value="pending">All pending images</option>
+          <option value="all">Entire project</option>
         </select>
       </label>
       {relays > 0 ? (
         <section className="relayNotice">
           <strong>
             <Cloud />
-            QDivZero vía Cloudflare
+            QDivZero via Cloudflare
           </strong>
           <p>
-            El Worker de Cota reenviará a QDivZero una copia de cada imagen, las clases y tu clave API. El
-            Worker no guarda estos datos. El proveedor puede cobrar por cada petición.
+            The relay forwards a copy of each image, the classes and your API key to QDivZero. The provider
+            may charge for each request.
           </p>
           {external.length > relays && (
-            <p>Los demás proveedores recibirán las imágenes y clases directamente desde el navegador.</p>
+            <p>Other providers receive images and classes directly from this browser.</p>
           )}
           <label className="consent">
             <input
@@ -601,17 +623,17 @@ export function Models({
               checked={count > 0 && authorizedCount === count}
               onChange={(e) => authorize(e.target.checked ? count : 0)}
             />
-            Autorizo este envío de {count} {count === 1 ? "imagen" : "imágenes"} · {count * relays}{" "}
-            {count * relays === 1 ? "petición" : "peticiones"} a QDivZero
+            I authorize sending {count} {count === 1 ? "image" : "images"} · {count * relays}{" "}
+            {count * relays === 1 ? "request" : "requests"} to QDivZero
           </label>
-          <small>En Cota local puedes conectar directamente con QDivZero.</small>
+          <small>The local service connects directly to QDivZero.</small>
         </section>
       ) : (
         external.length > 0 && (
           <p className="warning">
-            Se enviarán copias de las imágenes y clases a los servicios elegidos.{" "}
-            {cloud ? "La conexión se hace desde el navegador. Usa una clave propia y restringida." : ""} Puede
-            haber costes. Las claves se olvidan al recargar la página.
+            Selected services receive copies of your images and class names.{" "}
+            {cloud ? "This browser connects directly. Use a restricted key." : ""} Charges may apply.
+            Reloading clears manual keys.
           </p>
         )
       )}
@@ -621,7 +643,7 @@ export function Models({
         type="submit"
       >
         <Scan />
-        Autoetiquetar · {count} × {enabled.length}
+        Auto-label · {count} × {enabled.length}
       </button>
     </form>
   );
@@ -660,20 +682,20 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
           }
           finish(pid);
         } catch (e) {
-          report(`${completed} imágenes actualizadas antes del error. ${(e as Error).message}`);
+          report(`${completed} images updated before the error. ${(e as Error).message}`);
         } finally {
           setBusy(false);
         }
       }}
     >
       <p>
-        Reparte las <strong>{approved.length} imágenes aprobadas</strong> de forma determinista. Las imágenes
-        del mismo grupo permanecen juntas. No cambia cajas, clases ni estado de revisión.
+        Split the <strong>{approved.length} approved images</strong> using a repeatable rule. Groups stay
+        together. Boxes, classes and review status stay the same.
       </p>
       <div className="partitionInputs">
         {(["train", "val", "test"] as const).map((split) => (
           <label key={split}>
-            {split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"} · %
+            {split === "train" ? "Training" : split === "val" ? "Validation" : "Test"} · %
             <input
               type="number"
               min={split === "test" ? 0 : 1}
@@ -685,40 +707,30 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
           </label>
         ))}
       </div>
-      {!valid && (
-        <p className="warning">
-          Los porcentajes deben sumar 100. Entrenamiento y validación son obligatorios.
-        </p>
-      )}
+      {!valid && <p className="warning">Include training and validation. Percentages must add up to 100.</p>}
       {plan && (
         <div className="partitionPreview">
           <div className="row">
-            <strong>Vista previa</strong>
+            <strong>Preview</strong>
             <div className="grow" />
             <small>
-              {plan.groups} grupos · {changed} cambios
+              {plan.groups} groups · {changed} changes
             </small>
           </div>
           {(["train", "val", "test"] as const).map((split) => (
             <div className="row" key={split}>
-              <span>{split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"}</span>
+              <span>{split === "train" ? "Training" : split === "val" ? "Validation" : "Test"}</span>
               <div className="grow" />
               <strong>{plan.counts[split]}</strong>
-              <small>{Math.round((plan.counts[split] / approved.length) * 100)} %</small>
+              <small>{Math.round((plan.counts[split] / approved.length) * 100)}%</small>
             </div>
           ))}
         </div>
       )}
-      <small>
-        Las imágenes pendientes conservan su partición actual. Revisa la vista previa antes de aplicar.
-      </small>
+      <small>Pending images keep their split unless their group moves. Check the preview first.</small>
       <button className="primary" disabled={!plan || !changed || busy} type="submit">
         <Check />
-        {busy
-          ? "Aplicando reparto…"
-          : changed
-            ? `Aplicar reparto a ${changed} imágenes`
-            : "La distribución ya coincide"}
+        {busy ? "Applying split…" : changed ? `Update ${changed} images` : "Splits already match"}
       </button>
     </form>
   );
@@ -727,8 +739,8 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
 export const trainingPresets = [
   {
     id: "quick",
-    name: "Prueba rápida",
-    description: "Comprueba el circuito en pocos minutos",
+    name: "Quick test",
+    description: "Check the workflow in a few minutes",
     epochs: 5,
     size: 320,
     batch: 8,
@@ -736,8 +748,8 @@ export const trainingPresets = [
   },
   {
     id: "balanced",
-    name: "Equilibrado",
-    description: "Buen punto de partida para un dataset revisado",
+    name: "Balanced",
+    description: "Start with a reviewed dataset",
     epochs: 50,
     size: 640,
     batch: 16,
@@ -745,8 +757,8 @@ export const trainingPresets = [
   },
   {
     id: "detail",
-    name: "Objetos pequeños",
-    description: "Más resolución y tiempo de aprendizaje",
+    name: "Small objects",
+    description: "Use a higher resolution and train longer",
     epochs: 150,
     size: 960,
     batch: 8,
@@ -788,10 +800,10 @@ export function Training({
       <div className="form">
         <ColabSteps name={prepared} />
         <button type="button" className="outline" onClick={() => packageName("")}>
-          Cambiar parámetros
+          Change settings
         </button>
         <button type="button" className="primary" onClick={() => finish()}>
-          Ir a Actividad
+          View activity
         </button>
       </div>
     );
@@ -831,7 +843,7 @@ export function Training({
       }}
     >
       <fieldset className="presetField">
-        <legend>Configuración guiada</legend>
+        <legend>Training presets</legend>
         <div className="presetGrid">
           {trainingPresets.map((preset) => (
             <button
@@ -847,7 +859,7 @@ export function Training({
               <strong>{preset.name}</strong>
               <small>{preset.description}</small>
               <span>
-                {preset.epochs} épocas · {preset.size} px · lote {preset.batch}
+                {preset.epochs} epochs · {preset.size} px · batch {preset.batch}
               </span>
             </button>
           ))}
@@ -865,7 +877,7 @@ export function Training({
             }}
           >
             <Cpu />
-            Este equipo
+            This computer
           </button>
         )}
         <button
@@ -883,7 +895,7 @@ export function Training({
       </div>
       {colab && !cloud && colabCli && (
         <label>
-          Método de conexión
+          Connection method
           <select
             value={delivery}
             onChange={(e) => {
@@ -891,42 +903,41 @@ export function Training({
               setConsent(false);
             }}
           >
-            <option value="notebook">Cuaderno de Google · ZIP manual</option>
-            <option value="colab-cpu">Desde Cota · CPU de Colab</option>
-            <option value="colab-t4">Desde Cota · GPU NVIDIA T4</option>
+            <option value="notebook">Google notebook · manual ZIP</option>
+            <option value="colab-cpu">From Cota · Colab CPU</option>
+            <option value="colab-t4">From Cota · NVIDIA T4 GPU</option>
           </select>
         </label>
       )}
       {direct ? (
         <div className="steps">
-          <strong>CLI de Colab detectada · CPU y GPU T4 verificadas</strong>
+          <strong>Colab CLI detected · CPU and T4 supported</strong>
           <p>
-            Comprueba el acceso de Google con <code>colab usage</code> en Terminal. Deja Cota local en marcha.
-            Los pesos y las métricas volverán a Actividad.
+            Check Google access with <code>colab usage</code> in your terminal. Keep Cota running to receive
+            weights and metrics in Activity.
           </p>
           <small>
-            Solo pesos iniciales oficiales. Máximo 160 MiB. La disponibilidad y el consumo dependen de tu
-            cuenta.
+            Official starting weights only. Limit 160 MiB. Availability and charges depend on your account.
           </small>
         </div>
       ) : (
         <p>
           {colab
-            ? "Descarga las imágenes aprobadas, las cajas y los ajustes en un ZIP. Tú decides cuándo subirlo al cuaderno de Google. La GPU depende de la disponibilidad."
-            : "Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente entrenamiento."}
+            ? "Download approved images, boxes and settings as a ZIP. Upload it to the notebook when ready. GPU availability varies."
+            : "Cota saves a snapshot of approved images. Later edits apply to your next run."}
         </p>
       )}
       {colab && (cloud || !colabCli) && (
         <small>
-          Para lanzar el entrenamiento sin salir del estudio, abre Cota local con la{" "}
+          To start training from Cota, install the{" "}
           <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
-            CLI oficial de Colab
+            official Colab CLI
           </a>{" "}
           instalada.
         </small>
       )}
       <label>
-        Modelo inicial
+        Starting model
         <select value={model} onChange={(e) => setModel(e.target.value)}>
           {(colab ? ["yolo26n.pt", "yolo11n.pt"] : listing.models).map((m) => (
             <option key={m}>{m}</option>
@@ -935,7 +946,7 @@ export function Training({
       </label>
       <div className="two">
         <label>
-          Épocas
+          Epochs
           <input
             required
             type="number"
@@ -946,7 +957,7 @@ export function Training({
           />
         </label>
         <label>
-          Resolución
+          Image size
           <select value={size} onChange={(e) => setSize(+e.target.value)}>
             {[128, 320, 640, 960, 1280].map((n) => (
               <option key={n} value={n}>
@@ -958,7 +969,7 @@ export function Training({
       </div>
       {!colab && (
         <label>
-          Dispositivo
+          Device
           <select value={device} onChange={(e) => setDevice(e.target.value)}>
             <option value="cpu">CPU</option>
             <option value="mps">Apple Silicon · MPS</option>
@@ -967,15 +978,15 @@ export function Training({
         </label>
       )}
       <details className="advanced">
-        <summary>Ajustes avanzados</summary>
+        <summary>Advanced settings</summary>
         <div className="two">
           {(
             [
-              ["batch", "Tamaño de lote", 1, 128, 1],
-              ["patience", "Paciencia", 0, 1000, 1],
-              ["seed", "Semilla", 0, 2147483647, 1],
-              ["mosaic", "Mosaico", 0, 1, 0.05],
-              ["flip", "Volteo horizontal", 0, 1, 0.05],
+              ["batch", "Batch size", 1, 128, 1],
+              ["patience", "Patience", 0, 1000, 1],
+              ["seed", "Seed", 0, 2147483647, 1],
+              ["mosaic", "Mosaic", 0, 1, 0.05],
+              ["flip", "Horizontal flip", 0, 1, 0.05],
             ] as const
           ).map(([key, title, min, max, step]) => (
             <label key={key}>
@@ -993,7 +1004,7 @@ export function Training({
           ))}
         </div>
         <small>
-          Paciencia 0 desactiva la parada temprana. Mosaico y volteo son probabilidades entre 0 y 1.
+          Set patience to 0 to disable early stopping. Mosaic and flip are probabilities from 0 to 1.
         </small>
       </details>
       <label className="consent">
@@ -1003,12 +1014,12 @@ export function Training({
           disabled={!valid.some((i) => i.split === "test")}
           onChange={(e) => setOptions({ ...options, evaluate: e.target.checked })}
         />
-        Evaluar los mejores pesos en prueba
+        Evaluate the best weights on the test split
       </label>
       <small>
         {valid.some((i) => i.split === "test")
-          ? "Reserva esta evaluación para el modelo final. Ajustar con sus resultados sesga la estimación."
-          : "Aprueba imágenes con objetos en prueba para activar la evaluación final."}
+          ? "Save the test split for your final model. Tuning on test results biases the estimate."
+          : "Approve at least one test image with objects to enable final evaluation."}
       </small>
       <div className="trainingData">
         {(["train", "val", "test"] as const).map((split) => {
@@ -1016,35 +1027,35 @@ export function Training({
           const boxes = count.reduce((n, image) => n + image.count, 0);
           return (
             <div key={split}>
-              <small>{split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"}</small>
+              <small>{split === "train" ? "Training" : split === "val" ? "Validation" : "Test"}</small>
               <strong>{count.length}</strong>
-              <span>{boxes} cajas</span>
+              <span>{boxes} boxes</span>
             </div>
           );
         })}
       </div>
       {!ready && (
         <p className="warning">
-          Hace falta una imagen aprobada con cajas en entrenamiento y otra en validación. Puedes elegir la
-          partición en el editor.
+          Approve at least one image with boxes in each of the training and validation splits. You can change
+          splits in the editor.
         </p>
       )}
       {direct && (
         <label className="consent warning">
-          <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          Autorizo enviar las imágenes aprobadas, las etiquetas y los ajustes a Google y usar{" "}
-          {delivery === "colab-t4" ? "una GPU T4" : "CPU"} de mi cuenta. Puede consumir unidades de cómputo.
+          <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />I
+          agree to send approved images, labels and settings to Google and use{" "}
+          {delivery === "colab-t4" ? "a T4 GPU" : "CPU"} on my account. This may use compute units.
         </label>
       )}
       <button className="primary" type="submit" disabled={!ready || busy || (direct && !consent)}>
         <Check />
         {busy
-          ? "Preparando…"
+          ? "Preparing…"
           : direct
-            ? "Entrenar en Google Colab"
+            ? "Train on Google Colab"
             : colab
-              ? "Preparar ZIP para Colab"
-              : "Iniciar entrenamiento"}
+              ? "Prepare Colab ZIP"
+              : "Start training"}
       </button>
     </form>
   );

@@ -159,10 +159,10 @@ class WorkspaceTests(unittest.TestCase):
                     return remote(cfg, path, LABELS)
                 self.assertEqual(answer(model=model), [BOX])
                 if kind == "nan":
-                    with self.assertRaisesRegex(Invalid, "otro modelo"):
+                    with self.assertRaisesRegex(Invalid, "different model"):
                         answer(model="fallback")
                 choice["finish_reason"] = "length"
-                with self.assertRaisesRegex(Invalid, "truncó"):
+                with self.assertRaisesRegex(Invalid, "truncated"):
                     answer()
             for bad in ["", "x\r\nX-Fake: test"]:
                 with self.assertRaises(Invalid):

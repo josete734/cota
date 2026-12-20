@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/josete734/cota/security/advisories/new
+    about: Use a private report for vulnerabilities and sensitive findings.
+  - name: Installation and troubleshooting
+    url: https://github.com/josete734/cota/blob/main/docs/SETUP.md
+    about: Check setup, data locations, upgrades and LAN access.

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
-from . import colab
+from . import accounts, colab
 from .dataset import prepare, validate_training
 from .providers import normalize, predictor
 from .store import Invalid, require
@@ -40,16 +40,16 @@ class Queue:
     def stop(self, job):
         with self.lock:
             event = self.events.get(job)
-            require(event, "La tarea ya terminó.")
+            require(event, "Job already finished.")
             event.set()
             self.update(job, status="stopping")
 
     def weights(self, filename):
         target = self.ws.root/"models"/filename
         with self.download:
-            require(not target.is_symlink(), "No se admiten enlaces a pesos externos.")
+            require(not target.is_symlink(), "Links to external weights are unsupported.")
             if not target.is_file():
-                require(filename in ("yolo26n.pt","yolo11n.pt"), "Pesos no encontrados.")
+                require(filename in ("yolo26n.pt","yolo11n.pt"), "Weights not found.")
                 url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/" + filename
                 temp = target.with_suffix(".download")
                 try:
@@ -57,12 +57,12 @@ class Queue:
                         shutil.copyfileobj(response, file)
                     temp.replace(target)
                 except OSError:
-                    raise Invalid(f"No se pudo descargar {filename}. Copia los pesos en data/models.") from None
+                    raise Invalid(f"Could not download {filename}. Copy the weights into data/models.") from None
         return target
 
     def submit(self, pid, kind, source, total, work, *args):
         with self.lock:
-            require(len(self.events) < 32, "Cola llena. Espera a que termine una tarea.")
+            require(len(self.events) < 32, "Queue full. Wait for a job to finish.")
             with self.ws.db() as db:
                 job = db.execute("INSERT INTO jobs(project,kind,source,total) VALUES(?,?,?,?)",
                                  (pid,kind,source,total)).lastrowid
@@ -84,24 +84,24 @@ class Queue:
         except Invalid as exc:
             state, message = "error", str(exc)
         except Exception as exc:
-            state, message = "error", f"Fallo del motor ({type(exc).__name__}). Comprueba la instalación."
+            state, message = "error", f"Engine error ({type(exc).__name__}). Check your installation."
         finally:
             with self.lock:
                 if event.is_set() and not cleanup_failed:
-                    state, message = "stopped", "Cancelada"
+                    state, message = "stopped", "Canceled"
                 self.update(job, status=state, message=message)
                 del self.events[job]
 
     def predict(self, pid, configs, scope, image_id=None):
-        require(isinstance(configs,list) and 1 <= len(configs) <= 6, "Elige de 1 a 6 modelos.")
-        configs = [normalize(cfg, self.ws.models()) for cfg in configs]
+        require(isinstance(configs,list) and 1 <= len(configs) <= 6, "Choose 1 to 6 models.")
+        configs = [normalize(accounts.credentials(cfg), self.ws.models()) for cfg in configs]
         labels = self.ws.project(pid)["labels"]
-        require(scope in ("current", "pending", "all"), "Selección inválida.")
+        require(scope in ("current", "pending", "all"), "Invalid selection.")
         with self.ws.db() as db:
             items = db.execute("SELECT id,digest,reviewed FROM images WHERE project=? ORDER BY id", (pid,))
             selected = [(r["id"], r["digest"]) for r in items if scope=="all"
                         or (scope=="current" and image_id==r["id"]) or (scope=="pending" and not r["reviewed"])]
-        require(selected, "No hay imágenes para esta selección.")
+        require(selected, "No matching images.")
         return [self.submit(pid,"predict",f'{cfg["kind"]} · {cfg["model"]}',len(selected),
                             self.detect,cfg,labels,selected) for cfg in configs]
 
@@ -118,7 +118,7 @@ class Queue:
                 boxes = detect(self.ws.path(digest))
             except Exception as exc:
                 failures += 1
-                last = error = str(exc) if isinstance(exc,Invalid) else "No se pudo procesar la imagen."
+                last = error = str(exc) if isinstance(exc,Invalid) else "Could not process image."
             if event.is_set():
                 break
             with self.ws.db() as db:
@@ -131,25 +131,25 @@ class Queue:
     def train(self, pid, model, epochs, size, device, options=None, *, consent=False):
         snapshot = self.ws.snapshot(pid)
         validate_training(snapshot)
-        require(model in self.ws.models(), "Pesos no válidos.")
+        require(model in self.ws.models(), "Invalid weights.")
         require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280)
-                and device in ("cpu","mps","0",*colab.DEVICES), "Parámetros de entrenamiento inválidos.")
+                and device in ("cpu","mps","0",*colab.DEVICES), "Invalid training parameters.")
         if device in colab.DEVICES:
-            require(consent is True, "Confirma el envío del conjunto y el uso de cómputo en Google Colab.")
-            require(model in ("yolo26n.pt","yolo11n.pt"), "Colab requiere pesos oficiales.")
-            require(colab.executable(), "No se encuentra la CLI de Google Colab. Usa el cuaderno.")
+            require(consent is True, "Confirm the dataset transfer and use of Google Colab compute.")
+            require(model in ("yolo26n.pt","yolo11n.pt"), "Colab requires official weights.")
+            require(colab.executable(), "Google Colab CLI not found. Use the notebook.")
         params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False)
         if options is not None:
-            require(isinstance(options,dict) and set(options)<=set(params),"Opción no admitida.")
+            require(isinstance(options,dict) and set(options)<=set(params),"Unsupported option.")
             params.update(options)
         for key,lo,hi in (("batch",1,128),("seed",0,2147483647),("patience",0,1000)):
-            require(type(params[key]) is int and lo<=params[key]<=hi, f"Parámetro inválido: {key}")
+            require(type(params[key]) is int and lo<=params[key]<=hi, f"Invalid parameter {key}")
         for key in ("mosaic","flip"):
-            require(type(params[key]) in (int,float) and 0<=params[key]<=1,"Aumento inválido.")
-        require(type(params["evaluate"]) is bool,"Evaluación no válida.")
+            require(type(params[key]) in (int,float) and 0<=params[key]<=1,"Invalid augmentation.")
+        require(type(params["evaluate"]) is bool,"Invalid evaluation setting.")
         if params["evaluate"]:
             require(any(i["split"]=="test" and i["boxes"] for i in snapshot["images"]),
-                    "La prueba reservada necesita al menos una imagen positiva.")
+                    "The test split needs at least one positive image.")
         data = [(i["digest"],i["split"],[{k:v for k,v in b.items() if k!="ref"} for b in i["boxes"]])
                 for i in snapshot["images"]]
         labels = [r.split("=")[0] for r in snapshot["labels"]]
@@ -165,13 +165,13 @@ class Queue:
             (run/"config.json").write_text(json.dumps(cfg,indent=2))
             colab.train(run, cfg, event, lambda **fields: self.update(job, **fields))
             if event.is_set():
-                return "stopped", "Cancelada"
+                return "stopped", "Canceled"
         elif self.fit_local(job, event, run, cfg):
-            return "stopped", "Cancelada"
+            return "stopped", "Canceled"
         best = run/"fit/weights/best.pt"
         name = f"cota-{job}.pt"
         target = self.ws.root/"models"/name
-        require(not target.exists(), "Ya hay unos pesos con ese nombre. Se conserva best.pt en runs.")
+        require(not target.exists(), "Weights with that name already exist. Find best.pt in the run directory.")
         temp = target.with_suffix(".tmp")
         shutil.copyfile(best, temp)
         os.replace(temp,target)
@@ -209,5 +209,5 @@ class Queue:
                     process.kill()
                 process.wait()
         require(not process.returncode and (run/"fit/weights/best.pt").exists(),
-                f"Consulta runs/{job}/train.log. Comprueba el dispositivo y la memoria.")
+                f"See runs/{job}/train.log. Check the device and available memory.")
         return False

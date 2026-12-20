@@ -14,6 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from PIL import Image, ImageOps
 
+from . import USER_AGENT
 from .providers import NoRedirect
 from .store import Invalid, clean, require
 
@@ -23,7 +24,6 @@ WIKI = "https://commons.wikimedia.org/w/api.php?"
 OPENVERSE = "https://api.openverse.org/v1/images/?"
 HOSTS = {"api.openverse.org", "commons.wikimedia.org", "upload.wikimedia.org",
          "thumb.wikimedia.org", "collectionapi.metmuseum.org", "images.metmuseum.org"}
-AGENT = "CotaStudio/0.2 (https://github.com/josete734/cota)"
 LIMIT = 32 * 1024 * 1024
 slots = threading.BoundedSemaphore(3)
 
@@ -34,26 +34,26 @@ def allowed(url, hosts):
 
 
 def fetch(url, limit=4_000_000):
-    require(allowed(url, HOSTS), "Dominio fuera de la biblioteca.")
-    req = Request(url, headers={"User-Agent": AGENT, "Accept-Encoding": "identity"})
+    require(allowed(url, HOSTS), "Host outside the library.")
+    req = Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
     try:
         with slots, build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=14) as response:
             data = response.read(limit + 1)
-            require(len(data) <= limit, "El archivo supera el límite de descarga.")
+            require(len(data) <= limit, "File exceeds download limit.")
             return data
     except HTTPError as exc:
         if exc.code == 429:
-            raise Invalid("Límite del catálogo alcanzado. Vuelve más tarde.") from None
-        raise Invalid(f"El catálogo respondió con HTTP {exc.code}.") from None
+            raise Invalid("Catalog rate limit reached. Try again later.") from None
+        raise Invalid(f"Catalog returned HTTP {exc.code}.") from None
     except (URLError, OSError):
-        raise Invalid("No se pudo contactar con el catálogo.") from None
+        raise Invalid("Could not reach the catalog.") from None
 
 
 def metadata(url):
     try:
         return json.loads(fetch(url))
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise Invalid("El catálogo devolvió una respuesta ilegible.") from None
+        raise Invalid("Could not read the catalog response.") from None
 
 
 def plain(value):
@@ -68,7 +68,7 @@ def commons(ids):
                  iiprop="url|extmetadata|size|mime|sha1", iiurlwidth=330,
                  iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|License|Restrictions|Credit")
     response = metadata(WIKI + urlencode(query))
-    require("query" in response, "Wikimedia Commons no pudo verificar la consulta.")
+    require("query" in response, "Wikimedia Commons could not verify the search.")
     rows = []
     for page in response["query"]["pages"]:
         info = (page.get("imageinfo") or [{}])[0]
@@ -122,7 +122,7 @@ def search_page(provider, term, page, interval):
             if number.isdigit():
                 ids.append(int(number))
         return dict(items=commons(ids), more=result.get("page_count",0)>page)
-    require(provider=="met", "Catálogo desconocido.")
+    require(provider=="met", "Unknown catalog.")
     result = metadata(MET.replace("/v1/", "/v1.1/") + "search?" + urlencode(
         dict(q=term, hasImages="true", isPublicDomain="true", limit=8, offset=(page-1)*8)))
     ids = result.get("objectIDs") or []
@@ -138,7 +138,7 @@ cache_lock = threading.Lock()
 
 
 def search(provider, term, page):
-    require(type(page) is int and 1 <= page <= 20, "Página inválida.")
+    require(type(page) is int and 1 <= page <= 20, "Invalid page.")
     result = search_page(provider, clean(term), page, int(time.time()//600))
     with cache_lock:
         for item in result["items"]:
@@ -149,9 +149,9 @@ def search(provider, term, page):
 
 
 def resolve(provider, oid):
-    require(provider in ("commons","met") and type(oid) is int and 0 < oid < 10**12, "Ficha inválida.")
+    require(provider in ("commons","met") and type(oid) is int and 0 < oid < 10**12, "Invalid record.")
     rows = commons([oid]) if provider=="commons" else museum(oid)
-    require(rows, "La fuente ya no confirma la licencia de esta imagen.")
+    require(rows, "The source no longer confirms the license for this image.")
     return rows[0]
 
 
@@ -160,10 +160,10 @@ def preview(provider, oid, interval):
     # Only use a thumbnail from a validated search or re-resolve by integer ID.
     with cache_lock:
         created, url = thumbnails.get((provider,oid),(0,""))
-    require(url and time.monotonic()-created<1200, "Repite la búsqueda.")
+    require(url and time.monotonic()-created<1200, "Search again.")
     data = fetch(url, 8_000_000)
     with Image.open(io.BytesIO(data),formats=["JPEG","PNG","WEBP"]) as im:
-        require(im.width * im.height <= 36_000_000, "Imagen demasiado grande.")
+        require(im.width * im.height <= 36_000_000, "Image too large.")
         im.thumbnail((400,320))
         out = io.BytesIO()
         ImageOps.exif_transpose(im).convert("RGB").save(out,"JPEG",quality=84)
@@ -173,11 +173,11 @@ def preview(provider, oid, interval):
 def import_photo(ws, pid, provider, oid, revision):
     ws.project(pid)
     item = resolve(provider, oid)
-    require(item["revision"]==revision, "La imagen ha cambiado. Repite la búsqueda.")
+    require(item["revision"]==revision, "The image has changed. Search again.")
     data = fetch(item["url"], LIMIT)
     if provider == "commons":
         require(hashlib.sha1(data,usedforsecurity=False).hexdigest()==revision,
-                "El archivo no coincide con la versión de Commons. Actualiza la búsqueda.")
+                "File does not match the Commons revision. Search again.")
     item.pop("thumbnail")
     item.update(retrieved=datetime.now(timezone.utc).isoformat(), originalSha256=hashlib.sha256(data).hexdigest())
     return ws.add_image(pid, f"{provider}-{oid}.jpg", data, provenance=item)

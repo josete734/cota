@@ -21,17 +21,17 @@ def require(condition, message):
 
 def clean(value, size=80):
     require(isinstance(value, str) and 0 < len(value.strip()) <= size
-            and all(c.isprintable() for c in value), "Texto vacío, demasiado largo o inválido.")
+            and all(c.isprintable() for c in value), "Empty, invalid or excessively long text.")
     return value.strip()
 
 
 def catalog(raw):
-    require(isinstance(raw, list) and 1 <= len(raw) <= 500, "Indica entre 1 y 500 clases.")
+    require(isinstance(raw, list) and 1 <= len(raw) <= 500, "Enter 1 to 500 classes.")
     labels, keys = [], set()
     for entry in raw:
         values = [clean(part) for part in clean(entry, 250).split("=")]
         for value in values:
-            require(value.casefold() not in keys, f"Clase o alias repetido: {value}")
+            require(value.casefold() not in keys, f"Duplicate class or alias {value}")
             keys.add(value.casefold())
         labels.append("=".join(values))
     return labels
@@ -42,11 +42,11 @@ def aliases(labels):
 
 
 def valid_box(box, labels):
-    require(isinstance(box, dict) and box.get("label") in labels, "Clase no válida.")
+    require(isinstance(box, dict) and box.get("label") in labels, "Invalid class.")
     x, y, w, h = coords = [box.get(k) for k in ("x", "y", "w", "h")]
     require(all(type(v) in (float, int) and 0 <= v <= 1 and math.isfinite(v) for v in coords)
             and min(w, h) >= 1e-6 and x+w <= 1.00000001 and y+h <= 1.00000001,
-            "Caja inválida o fuera de la imagen.")
+            "Box is invalid or outside the image.")
     return dict(label=box["label"], x=x, y=y, w=w, h=h)
 
 
@@ -96,7 +96,7 @@ class Workspace:
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
-            db.execute("""UPDATE jobs SET status='stopped', message='Servicio reiniciado'
+            db.execute("""UPDATE jobs SET status='stopped', message='Service restarted'
                           WHERE status IN ('queued','running','stopping')""")
 
     @contextmanager
@@ -121,10 +121,10 @@ class Workspace:
 
     def configure(self, pid, changes):
         require(isinstance(changes,dict) and changes and
-                set(changes) <= {"name","description","favorite","archived"},"Ajustes inválidos.")
+                set(changes) <= {"name","description","favorite","archived"},"Invalid settings.")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            require(db.execute("SELECT 1 FROM projects WHERE id=?",(pid,)).fetchone(),"Proyecto inexistente.")
+            require(db.execute("SELECT 1 FROM projects WHERE id=?",(pid,)).fetchone(),"Project not found.")
             db.execute("INSERT OR IGNORE INTO project_settings(project) VALUES (?)",(pid,))
             if "name" in changes:
                 db.execute("UPDATE projects SET name=? WHERE id=?",(clean(changes["name"]),pid))
@@ -134,13 +134,13 @@ class Workspace:
                            ("" if description == "" else clean(description,180),pid))
             for field in ("favorite","archived"):
                 if field in changes:
-                    require(type(changes[field]) is bool, "Ajuste inválido.")
+                    require(type(changes[field]) is bool, "Invalid setting.")
                     db.execute(f"UPDATE project_settings SET {field}=? WHERE project=?",(changes[field],pid))
 
     def project(self, pid):
         with self.db() as db:
             row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
-            require(row, "Proyecto inexistente.")
+            require(row, "Project not found.")
             return serialize(row, "labels")
 
     def create(self, name, labels):
@@ -154,7 +154,7 @@ class Workspace:
             current = self.project(pid)["labels"]
             new = catalog(labels)
             require([v.split("=")[0] for v in new[:len(current)]] ==
-                    [v.split("=")[0] for v in current], "Conserva las clases y el orden originales.")
+                    [v.split("=")[0] for v in current], "Keep existing classes in their original order.")
             db.execute("UPDATE projects SET labels=? WHERE id=?", (json.dumps(new), pid))
 
     def listing(self, pid):
@@ -188,11 +188,11 @@ class Workspace:
         try:
             with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as raw:
                 require(raw.width * raw.height <= 36_000_000 and not getattr(raw, "is_animated", False),
-                        "Se admiten imágenes fijas de hasta 36 Mpx.")
+                        "Choose still images up to 36 megapixels.")
                 image = ImageOps.exif_transpose(raw).convert("RGB")
                 image.info.clear()
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as exc:
-            raise Invalid("No se pudo leer la imagen JPEG, PNG o WebP.") from exc
+            raise Invalid("Could not read JPEG, PNG or WebP image.") from exc
         buf = io.BytesIO()
         image.save(buf, format="JPEG", quality=96, subsampling=0)
         digest = hashlib.sha256(buf.getvalue()).hexdigest()
@@ -216,12 +216,12 @@ class Workspace:
             if provenance:
                 db.execute("INSERT INTO provenance VALUES(?,?)",(iid,json.dumps(provenance)))
             if partition is not None:
-                require(partition in ("train","val","test"), "Partición no válida.")
-                require(not group or group[0]==partition, "Grupo dividido entre particiones.")
+                require(partition in ("train","val","test"), "Invalid split.")
+                require(not group or group[0]==partition, "A group spans multiple splits.")
                 db.execute("UPDATE images SET split=? WHERE id=?", (partition,iid))
             if boxes:
                 labels = [v.split("=")[0] for v in self.project(pid)["labels"]]
-                require(len(boxes)<=5000, "Demasiadas cajas.")
+                require(len(boxes)<=5000, "Too many boxes.")
                 checked = [valid_box(b,labels) for b in boxes]
                 db.execute("UPDATE images SET boxes=? WHERE id=?", (json.dumps(checked),iid))
             return dict(id=iid, duplicate=False)
@@ -229,7 +229,7 @@ class Workspace:
     def image(self, iid):
         with self.db() as db:
             row = db.execute("SELECT * FROM images WHERE id=?", (iid,)).fetchone()
-            require(row, "Imagen inexistente.")
+            require(row, "Image not found.")
             return serialize(row, "boxes")
 
     def detail(self, iid):
@@ -245,22 +245,22 @@ class Workspace:
         item = self.detail(iid)
         photo = item["image"]
         labels = [v.split("=")[0] for v in self.project(photo["project"])["labels"]]
-        require(type(reviewed) is bool and split in ("train", "val", "test"), "Revisión inválida.")
-        require(isinstance(boxes, list) and len(boxes) <= 5000, "Demasiadas cajas.")
+        require(type(reviewed) is bool and split in ("train", "val", "test"), "Invalid review.")
+        require(isinstance(boxes, list) and len(boxes) <= 5000, "Too many boxes.")
         sources = {f'{p["job"]}.{i}' for p in item["predictions"] for i in range(len(p["boxes"]))}
         result, seen = [], set()
         for b in boxes:
             box = valid_box(b, labels)
             ref = b.get("ref")
             if ref:
-                require(ref in sources and ref not in seen, "Propuesta inválida o repetida.")
+                require(ref in sources and ref not in seen, "Invalid or duplicate suggestion.")
                 box["ref"] = ref
                 seen.add(ref)
             result.append(box)
         with self.db() as db:
             changed = db.execute("""UPDATE images SET boxes=?,reviewed=?,split=?,version=version+1
                                     WHERE id=? AND version=?""", (json.dumps(result),reviewed,split,iid,version))
-            require(changed.rowcount, "La imagen cambió en otra pestaña. Vuelve a abrirla.")
+            require(changed.rowcount, "The image has changed. Reopen it before saving.")
             if photo["batch"] and split != photo["split"]:
                 db.execute("""UPDATE images SET split=?, version=version+1
                               WHERE project=? AND batch=? AND id<>?""",
@@ -270,7 +270,7 @@ class Workspace:
         with self.db() as db:
             db.execute("BEGIN")
             row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
-            require(row, "Proyecto inexistente.")
+            require(row, "Project not found.")
             project = serialize(row,"labels")
             project["images"] = [serialize(r,"boxes") for r in db.execute(
                 "SELECT * FROM images WHERE project=? AND (reviewed=1 OR ?) ORDER BY id", (pid, include_pending))]
@@ -280,5 +280,5 @@ class Workspace:
                 item["provenance"] = origins.get(item["id"])
             project["sources"] = {r["id"]: r["source"] for r in db.execute(
                 "SELECT id,source FROM jobs WHERE project=? AND kind='predict'", (pid,))}
-        require(include_pending or project["images"], "Primero aprueba al menos una imagen.")
+        require(include_pending or project["images"], "Approve at least one image first.")
         return project

@@ -23,7 +23,7 @@ def interface(value):
     addr = ipaddress.IPv4Interface(value)
     if not (any(addr.network.subnet_of(net) for net in PRIVATE)
             and addr.ip not in (addr.network.network_address, addr.network.broadcast_address)):
-        raise ValueError("Usa una dirección privada de esta máquina con la máscara de su red.")
+        raise ValueError("Use a private address on this computer and its network prefix.")
     return addr
 
 
@@ -73,12 +73,17 @@ class Pairing:
                 self.sessions.pop(token, None)
 
 
-class LanServer(ThreadingHTTPServer):
+class StudioServer(ThreadingHTTPServer):
+    # A gallery can open more connections than the default five while loading thumbnails.
+    request_queue_size = 64
+
+
+class LanServer(StudioServer):
     def __init__(self, address, port, handler, cert, key, name=None):
         if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.local", name, re.I):
-            raise ValueError("El nombre de red debe terminar en .local.")
+            raise ValueError("The network name must end in .local.")
         if key.stat().st_mode & 0o077:
-            raise ValueError("La clave TLS debe ser privada (chmod 600).")
+            raise ValueError("Restrict the TLS key to its owner (chmod 600).")
         self.network = address.network
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -113,7 +118,7 @@ class LanServer(ThreadingHTTPServer):
 
 
 def page(handler, title, content, status=200):
-    body = f"""<!doctype html><html lang="es"><meta charset="utf-8">
+    body = f"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Cota</title>
 <style>
@@ -132,7 +137,7 @@ form{{margin:16px 0}}button,input,output{{display:block;width:100%;border-radius
 font:inherit;text-align:center}}input,output{{border:1px solid #b5c8cd;font:600 24px monospace;
 letter-spacing:.16em;margin:6px 0 12px}}button{{background:#06736f;color:white;border:0;cursor:pointer;font-weight:600}}
 .secondary{{color:#25384d;background:#edf2f6}}summary{{cursor:pointer}}output{{background:#e2f5f2;border:none;color:#086862}}
-</style><main><header><i></i>Cota<span>Red local</span></header><h1>{title}</h1>{content}</main></html>""".encode()
+</style><main><header><i></i>Cota<span>Local network</span></header><h1>{title}</h1>{content}</main></html>""".encode()
     handler.reply(status, "text/html; charset=utf-8", len(body))
     handler.wfile.write(body)
 
@@ -150,32 +155,32 @@ def admin(handler, lan, action):
     notice = ""
     if action == "/lan/issue":
         code = lan.pairing.issue()
-        notice = f'<output>{code}</output><p>Un solo uso. Caduca en 5 minutos o tras 5 intentos.</p>'
+        notice = f'<output>{code}</output><p>Single use. Expires in 5 minutes or after 5 attempts.</p>'
     elif action == "/lan/revoke":
         lan.pairing.revoke()
-        notice = "<p>Se han cerrado todas las sesiones de red y retirado el código.</p>"
+        notice = "<p>All network sessions ended and the code was revoked.</p>"
     links = "<br>".join(f'<a href="https://{html.escape(host)}/">https://{html.escape(host)}</a>'
                         for host in lan.hosts)
-    page(handler, "Conectar otro dispositivo", f"""
-<p>Abre esta dirección en otro dispositivo de tu red.</p>{links}
-<details><summary>Comprobar el certificado local</summary>
-<p>Si tu navegador avisa, comprueba que la huella SHA-256 coincide con esta antes de introducir el código.</p>
+    page(handler, "Pair another device", f"""
+<p>Open this address on another device on your network.</p>{links}
+<details><summary>Verify the local certificate</summary>
+<p>If your browser warns you, compare its SHA-256 fingerprint with this one before entering the code.</p>
 <code>{lan.fingerprint}</code></details>
-<p>Vincula solo equipos de confianza. Tendrán acceso a todos los proyectos y podrán usar el cómputo de este equipo y de Colab.</p>
-{notice}<form method="post" action="/lan/issue"><button>Generar código</button></form>
-<p>Sesiones activas en red · {lan.pairing.count()} · Duración de 12 horas</p>
-<form method="post" action="/lan/revoke"><button class="secondary">Revocar todos los accesos</button></form>
-<a href="/">Volver al estudio</a>""")
+<p>Pair trusted devices only. They can access all projects and use local resources, configured providers and Colab compute.</p>
+{notice}<form method="post" action="/lan/issue"><button>Generate code</button></form>
+<p>Active network sessions · {lan.pairing.count()} · 12-hour sessions</p>
+<form method="post" action="/lan/revoke"><button class="secondary">Revoke all access</button></form>
+<a href="/">Back to Cota</a>""")
 
 
 def login(handler, failed=False):
-    message = "<p role='alert'>Código incorrecto, agotado o caducado. Genera otro en el equipo de origen.</p>" if failed else ""
-    page(handler, "Vincular este dispositivo", f"""
-<p>En el equipo que ejecuta Cota, abre <b>Configuración → Red local</b> y genera un código.</p>{message}
-<form method="post" action="/lan/join"><label>Código de un solo uso
+    message = "<p role='alert'>Invalid or expired code. Generate a new one on the host.</p>" if failed else ""
+    page(handler, "Pair this device", f"""
+<p>On the computer running Cota, open <b>Settings → Local network</b> and generate a code.</p>{message}
+<form method="post" action="/lan/join"><label>One-time code
 <input name="code" type="text" inputmode="numeric" pattern="[0-9]{{8}}" maxlength="8" autocomplete="one-time-code" autofocus required></label>
-<button>Entrar en Cota</button></form>
-<p>La sesión dura 12 horas. Trabajarás con los proyectos compartidos en el equipo de origen.</p>""",
+<button>Open Cota</button></form>
+<p>Sessions last 12 hours. You will work on projects stored on the host.</p>""",
          403 if failed else 200)
 
 
@@ -188,15 +193,15 @@ def authorize(handler, path):
     origin = handler.headers.get("Origin", "").lower()
     port = server.server_port
     if network:
-        require(host in server.hosts, "Host inválido.")
-        require(origin == f"https://{host}" or (not post and not origin), "Origen inválido.")
+        require(host in server.hosts, "Invalid host.")
+        require(origin == f"https://{host}" or (not post and not origin), "Invalid origin.")
         pairing = server.pairing
         cookies = handler.headers.get("Cookie", "").split(";")
         token = next((v.strip().partition("=")[2] for v in cookies if v.strip().startswith(COOKIE+"=")), "")
         if post and path == "/lan/join":
             size = int(handler.headers.get("Content-Length", 0))
             require(0 < size <= 64 and handler.headers.get_content_type() == "application/x-www-form-urlencoded",
-                    "Formulario no válido.")
+                    "Invalid form.")
             form = parse_qs(handler.rfile.read(size).decode("ascii"))
             session = pairing.redeem(form.get("code", [""])[0])
             if session:
@@ -208,25 +213,25 @@ def authorize(handler, path):
             if not post and path in ("/", "/lan"):
                 login(handler)
             else:
-                handler.send_json({"error":"Vuelve a vincular el dispositivo."},401)
+                handler.send_json({"error":"Pair the device again."},401)
             return False
         if path == "/lan" and not post:
-            page(handler, "Dispositivo vinculado", """<p>Guardas los proyectos en el equipo de origen.</p>
-<form method="post" action="/lan/leave"><button>Desconectar este dispositivo</button></form><a href="/">Volver al estudio</a>""")
+            page(handler, "Device paired", """<p>Projects are stored on the host.</p>
+<form method="post" action="/lan/leave"><button>Disconnect this device</button></form><a href="/">Back to Cota</a>""")
             return False
         if post and path == "/lan/leave":
             pairing.revoke(token)
             redirect(handler, "")
             return False
     else:
-        require(host in (f"127.0.0.1:{port}",f"localhost:{port}"), "Host inválido.")
-        require(not origin or origin == f"http://{host}", "Origen inválido.")
+        require(host in (f"127.0.0.1:{port}",f"localhost:{port}"), "Invalid host.")
+        require(not origin or origin == f"http://{host}", "Invalid origin.")
         local_lan = getattr(server,"lan",None)
         if local_lan and ((not post and path == "/lan") or (post and path in ("/lan/issue", "/lan/revoke"))):
-            require(not post or origin == f"http://{host}", "Origen inválido.")
+            require(not post or origin == f"http://{host}", "Invalid origin.")
             admin(handler, local_lan, path)
             return False
     if path == "/lan" or path.startswith("/lan/"):
-        handler.send_json({"error":"Acceso no disponible."},403)
+        handler.send_json({"error":"Access unavailable."},403)
         return False
     return True

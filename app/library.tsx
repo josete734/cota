@@ -66,7 +66,7 @@ export function Library({ pid, finish, report }: Props) {
       duplicates = 0,
       reason = "";
     for (const [index, s] of selected.entries()) {
-      setProgress(`Comprobando ${index + 1} de ${selected.length}…`);
+      setProgress(`Checking ${index + 1} of ${selected.length}…`);
       try {
         const result = await api<{ duplicate: boolean }>("library-import", {
           project: pid,
@@ -85,15 +85,15 @@ export function Library({ pid, finish, report }: Props) {
     setBusy(false);
     confirm(false);
     setSelected(failed);
-    setProgress(`${count} nuevas · ${duplicates} repetidas · ${failed.length} fallidas`);
+    setProgress(`${count} added · ${duplicates} duplicates · ${failed.length} failed`);
     if (reason) report(reason);
     else if (!duplicates) finish();
   }
   return (
     <div className="library">
       <p>
-        Busca imágenes sin clave. La consulta se envía al catálogo elegido. Cota comprueba la licencia en la
-        fuente antes de guardar cada foto.
+        Search without an API key. The selected catalog receives your query. Cota checks the source license
+        before importing each image.
       </p>
       <form
         onSubmit={(e) => {
@@ -103,7 +103,7 @@ export function Library({ pid, finish, report }: Props) {
         className="librarySearch"
       >
         <select
-          aria-label="Catálogo"
+          aria-label="Catalog"
           value={provider}
           disabled={busy}
           onChange={(e) => {
@@ -117,7 +117,7 @@ export function Library({ pid, finish, report }: Props) {
         <input
           required
           disabled={busy}
-          aria-label="Buscar en la biblioteca"
+          aria-label="Search the library"
           placeholder={provider === "met" ? "Sunflowers, vase…" : "Red fox, oak tree, bicycle…"}
           maxLength={80}
           value={term}
@@ -127,49 +127,48 @@ export function Library({ pid, finish, report }: Props) {
           }}
         />
         <button type="submit" className="primary" disabled={busy || !term.trim()}>
-          {busy ? <LoaderCircle className="animate-spin" /> : <Search />}Buscar
+          {busy ? <LoaderCircle className="animate-spin" /> : <Search />}Search
         </button>
       </form>
       {!found && !busy && (
         <div className="catalogIntro">
           <ShieldCheck />
-          <h3>Solo obras identificadas como CC0</h3>
+          <h3>Only works marked CC0</h3>
           <p>
             {provider === "met"
-              ? "Obras de dominio público con imágenes de acceso abierto de The Metropolitan Museum of Art."
-              : "Openverse localiza las fotos. Wikimedia Commons confirma la versión, el autor disponible y la licencia."}
+              ? "Public domain works with open access images from The Metropolitan Museum of Art."
+              : "Openverse finds images. Wikimedia Commons provides the file revision, author when available and license."}
           </p>
           <p>
-            Busca también en inglés. Abre la ficha de cada obra para revisar posibles restricciones sobre
-            personas, marcas o contenido de terceros.
+            Open each source record to check for restrictions on people, trademarks or third-party content.
           </p>
         </div>
       )}
       {found && (
         <>
           <div className="row">
-            <strong>{found.items.length} resultados compatibles</strong>
+            <strong>{found.items.length} verified results</strong>
             <div className="grow" />
             <button
               type="button"
               disabled={busy || page === 1}
               onClick={() => search(page - 1)}
-              title="Página anterior"
+              title="Previous page"
             >
               <ArrowLeft />
             </button>
-            <small>Página {page}</small>
+            <small>Page {page}</small>
             <button
               type="button"
               disabled={busy || !found.more || page >= 20}
               onClick={() => search(page + 1)}
-              title="Página siguiente"
+              title="Next page"
             >
               <ArrowRight />
             </button>
           </div>
           {!found.items.length && (
-            <p>No hay resultados verificados en esta página. Prueba otro término o avanza a la siguiente.</p>
+            <p>No verified results on this page. Try another term or continue to the next page.</p>
           )}
           <div className="catalogGrid">
             {found.items.map((s) => {
@@ -199,11 +198,11 @@ export function Library({ pid, finish, report }: Props) {
                     <strong className="truncate" title={s.title}>
                       {s.title}
                     </strong>
-                    <small className="truncate">{s.author || "Autor sin indicar"}</small>
+                    <small className="truncate">{s.author || "Unknown artist"}</small>
                   </button>
                   <div className="row">
                     <a href={s.source} target="_blank" rel="noreferrer">
-                      Ver ficha <ExternalLink />
+                      View source <ExternalLink />
                     </a>
                     <a href={s.licenseUrl} target="_blank" rel="noreferrer">
                       CC0 1.0
@@ -221,7 +220,7 @@ export function Library({ pid, finish, report }: Props) {
                 checked={confirmed}
                 onChange={(e) => confirm(e.target.checked)}
               />
-              He revisado las fichas y los derechos aplicables a mi uso.
+              I reviewed the sources and the rights relevant to my intended use.
             </label>
             <button
               type="button"
@@ -230,7 +229,7 @@ export function Library({ pid, finish, report }: Props) {
               onClick={add}
             >
               <ArrowDownToLine />
-              Importar {selected.length}
+              Import {selected.length}
             </button>
           </div>
           {progress && <p role="status">{progress}</p>}
@@ -255,7 +254,7 @@ export function ZipForm({ pid, finish, report }: Props) {
         file,
       );
       setResult(
-        `${row.added} imágenes nuevas · ${row.boxes} cajas · ${row.duplicates} duplicadas. Revisa los borradores antes de entrenar.`,
+        `${row.added} images added · ${row.boxes} boxes · ${row.duplicates} duplicates. Review drafts before training.`,
       );
     } catch (e) {
       report((e as Error).message);
@@ -265,11 +264,9 @@ export function ZipForm({ pid, finish, report }: Props) {
   }
   return (
     <div className="form">
-      <p>
-        Las anotaciones se importan como borradores. Las imágenes repetidas conservan sus cajas y decisiones.
-      </p>
+      <p>Annotations start as drafts. Duplicate images retain their existing boxes and review status.</p>
       <label>
-        Formato
+        Format
         <select disabled={busy || !!result} value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="yolo">YOLO Detect</option>
           <option value="coco">COCO Detection</option>
@@ -277,30 +274,30 @@ export function ZipForm({ pid, finish, report }: Props) {
       </label>
       <p>
         {kind === "yolo"
-          ? "Incluye images/, labels/ y data.yaml o classes.txt. Sin lista de clases se aplica el orden del proyecto."
-          : "Incluye los JSON de detección y las imágenes a las que apuntan. Los nombres deben coincidir con las clases o sus alias."}
+          ? "Include images/, labels/ and data.yaml or classes.txt. Without a class list, Cota uses the project order."
+          : "Include detection JSON files and their images. Category names must match classes or aliases."}
       </p>
       <label className="drop">
         <FileArchive />
-        {file?.name ?? "Seleccionar archivo ZIP"}
+        {file?.name ?? "Choose ZIP file"}
         <input
           type="file"
           accept=".zip"
           disabled={busy || !!result}
           onChange={(e) => setFile(e.target.files?.[0])}
         />
-        <small>160 MB comprimidos · 512 MB descomprimidos</small>
+        <small>160 MiB compressed · 512 MiB extracted</small>
       </label>
       {result ? (
         <>
           <p>{result}</p>
           <button type="button" className="primary" onClick={finish}>
-            Revisar imágenes
+            Review images
           </button>
         </>
       ) : (
         <button type="button" className="primary" disabled={!file || busy} onClick={upload}>
-          {busy ? "Importando…" : "Importar dataset"}
+          {busy ? "Importing…" : "Import dataset"}
         </button>
       )}
     </div>

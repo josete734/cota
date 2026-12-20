@@ -1,50 +1,49 @@
-# Cota 0.6.0 · Selfhosted
+# Changelog
 
-- Cota es ahora 100 % selfhosted: se eliminan la edición alojada, el Worker de Cloudflare, el acceso con Cometa y los enlaces a `entrena.cometapp.org`.
-- La interfaz, la API, los proyectos y los modelos funcionan sin cuenta ni servicios gestionados, en loopback o en una red privada HTTPS con vinculación por código.
-- Google Colab queda como opción externa de cómputo, nunca como requisito de la aplicación.
-- Documentación, instalación y pruebas actualizadas para el único modo de distribución selfhosted.
+## [0.7.0](https://github.com/josete734/cota/compare/v0.6.0...v0.7.0) · English studio and agent tools
 
-## 0.5.0
+- The studio, local network pairing screens, API messages, notebook and guides now use English. Existing annotations, project names and labels keep their original text.
+- A searchable sidebar and workspace progress panel make it easier to find projects and see what still needs review.
+- Configure provider accounts on the host with a per-account model allowlist. The browser remembers selections without storing API keys.
+- Connect T3 Code, OpenCode or another MCP client over stdio. Seven inspection tools work in read-only mode. Six more tools require confirmation, including exports. Reviews check the image version to protect concurrent edits.
+- The release ZIP includes the static frontend, Python service, source, tests and documentation. Verify it against `SHA256SUMS`.
 
-- Centro de trabajo con paleta de comandos (`⌘/Ctrl+K`), guía de atajos (`?`) y menús unificados para importar, revisar, repartir, entrenar y configurar.
-- Cola de imágenes con búsqueda por nombre o grupo, filtros de estado, propuestas y partición, contador y limpieza rápida.
-- Editor con filtros de confianza y acuerdo entre modelos, ordenación, acciones por lote, duplicado y centrado de cajas, cambio rápido de clase y movimiento preciso con flechas.
-- Dataset con clases ordenables y buscables, acceso directo a las imágenes por clase, porcentajes de particiones, aviso de clases escasas y reparto guiado 70/20/10 editable con vista previa.
-- Actividad filtrable y comparación de dos entrenamientos con métricas de validación y prueba, diferencias y configuración.
-- Presets de entrenamiento para prueba rápida, configuración equilibrada y objetos pequeños, junto al resumen de imágenes y cajas por partición. GPU T4 de Colab verificada.
-- Copias completas `cota-web-1` bidireccionales entre Cota local y web: fotos, clases, grupos, cajas, borradores, particiones y procedencia. Restauración validada antes de crear el proyecto.
-- Ampliadas las pruebas de geometría, reparto, comparación, métricas por clase y copias de seguridad. Actualizadas las capturas de la aplicación.
+## [0.6.0](https://github.com/josete734/cota/releases/tag/v0.6.0) · Self-hosting
 
-## 0.4.1
+- The Python service hosts both the interface and the API. Projects, images, jobs and models use local storage.
+- Removed the hosted distribution and its sign-in requirement. Private network access remains optional.
+- Kept Google Colab available as an external training option.
 
-- Corregida la ruta de subida y descarga de la CLI de Google Colab. Comprobados el entrenamiento de YOLO en CPU, la recuperación de pesos y métricas y el cierre de una sesión real.
-- Acceso opcional por HTTPS desde la misma subred privada. Vincula cada dispositivo con un código de un solo uso y revoca las sesiones desde el equipo de origen.
-- Verificado el autoetiquetado simultáneo con NaN y QDivZero sobre una imagen sintética.
+## 0.5.0 · Review and dataset tools
 
-## 0.4.0
+Included in the 0.6.0 distribution.
 
-- Autoetiquetado con NaN y QDivZero en la web y en local. Trece opciones de visión, identificadores editables y comparación por capas.
-- Entrenamiento experimental en Google Colab desde Cota local con la CLI oficial, CPU o T4, confirmación por tarea y vuelta de pesos y métricas a Actividad.
-- El cuaderno de Colab sigue disponible en ambos modos. QDivZero en la web solicita permiso por lote para reenviar la imagen, las clases y la clave mediante Cloudflare. La edición local y los demás proveedores web conectan directamente.
+- Added command search, keyboard help, image filters and precise box controls.
+- Added confidence and agreement filters, batch review and duplicate suppression.
+- Added class search, scarcity checks and a split preview that keeps groups together.
+- Introduced training presets and side-by-side validation and test comparisons.
+- Added portable project backups with checks for image content, classes, geometry, duplicates and split consistency.
 
-## 0.3.0
+## [0.4.1](https://github.com/josete734/cota/releases/tag/v0.4.1) · Private networks
 
-- Cota Web en Cloudflare con inicio de sesión compartido con Cometa y almacenamiento en el navegador por cuenta. Copias de proyectos en ZIP.
-- Nuevo estudio con ilustración de costa, panel de proyectos, favoritos, archivo, búsqueda, lista y preferencias de aspecto y entrenamiento.
-- Google Colab desde ambos modos, con un cuaderno público, un paquete de entrenamiento y vuelta de métricas por clase a Actividad.
-- La edición local sigue funcionando sin cuenta con Python y YOLO. Los proyectos existentes conservan sus identificadores y sus imágenes.
+- Added optional HTTPS pairing with expiring codes and revocable sessions.
+- Fixed direct Colab upload and download paths. Verified CPU training, results retrieval and session shutdown.
 
-## 0.2.0
+## [0.4.0](https://github.com/josete734/cota/releases/tag/v0.4.0) · More model choices
 
-- Biblioteca de imágenes CC0 con Openverse, Wikimedia Commons y The Met. Guarda las fuentes y revalida la ficha al importar.
-- Panel de calidad con cobertura por clase, particiones, tamaños, posición y revisión de posibles errores.
-- Importación de ZIP YOLO y COCO como borradores. Exportación a YOLO, COCO, Pascal VOC y CSV.
-- Entrenamiento de detección con semilla, lote, paciencia, aumentos, curvas por época y evaluación opcional de prueba.
-- Descarga del modelo junto a sus parámetros y métricas. Ejemplo local de 60 imágenes generadas con anotaciones.
+- Added NaN and QDivZero vision presets, custom IDs and prediction layers.
+- Introduced experimental direct Google Colab training alongside the notebook workflow.
 
-Consulta la [guía para entrenar](docs/ENTRENAR.md) y las [fuentes admitidas](docs/FUENTES.md).
+## [0.3.0](https://github.com/josete734/cota/releases/tag/v0.3.0) · Project management
 
-## 0.1.0
+- Added favorites, archival, project search, appearance settings and training defaults.
+- Introduced notebook training, result imports and a browser-storage edition later retired in 0.6.0.
 
-Primera versión local del editor, la cola de trabajo, los conectores de visión y el entrenamiento YOLO.
+## [0.2.0](https://github.com/josete734/cota/releases/tag/v0.2.0) · Datasets and evaluation
+
+- Added a source-checked image library, a generated sample and dataset quality checks.
+- Added YOLO and COCO import, four export formats, training curves and optional test evaluation.
+
+## 0.1.0 · First local release
+
+Introduced the box editor, background queue, vision connectors and local YOLO training.

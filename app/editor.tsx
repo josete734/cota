@@ -81,7 +81,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
     )
     .sort((a, b) =>
       proposalSort === "class"
-        ? a.label.localeCompare(b.label, "es")
+        ? a.label.localeCompare(b.label, "en")
         : proposalSort === "agreement"
           ? votes(b, b.origin, latest) - votes(a, a.origin, latest) || (b.score ?? -1) - (a.score ?? -1)
           : (b.score ?? -1) - (a.score ?? -1),
@@ -135,14 +135,14 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
     if (
       approve &&
       !boxes.length &&
-      !window.confirm("¿Confirmar que la imagen no tiene objetos de tus clases? Se incluirá como negativa.")
+      !window.confirm("No objects from your classes in this image? Approve it as a negative example?")
     )
       return;
     if (
       approve &&
       boxes.length &&
       candidates.length &&
-      !window.confirm("Quedan propuestas sin aceptar. ¿Aprobar solo las cajas que has elegido?")
+      !window.confirm("Some suggestions are still open. Approve only the boxes you selected?")
     )
       return;
     setSaving(true);
@@ -158,7 +158,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   }
   function point(e: PointerEvent): Point {
     const area = canvas.current?.getBoundingClientRect();
-    if (!area) throw new Error("Editor no disponible.");
+    if (!area) throw new Error("Editor unavailable.");
     return { x: clamp((e.clientX - area.left) / area.width), y: clamp((e.clientY - area.top) / area.height) };
   }
   function start(e: PointerEvent<HTMLDivElement>) {
@@ -287,7 +287,15 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
           color: stroke,
         }}
       >
-        <span className="boxlabel" style={{ background: stroke, top: b.y < 0.06 ? "0" : undefined }}>
+        <span
+          className="boxlabel"
+          style={{
+            background: stroke,
+            ...(proposal && boxes.length
+              ? { top: "auto", bottom: b.y + b.h > 0.94 ? 0 : "-21px", borderRadius: "0 0 3px 3px" }
+              : { top: b.y < 0.06 ? 0 : undefined }),
+          }}
+        >
           {b.label}
           {proposal && b.score !== undefined && <span className="wide"> {Math.round(b.score * 100)}%</span>}
         </span>
@@ -304,18 +312,13 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             {photo.width} × {photo.height}
           </small>
           <div className="grow" />
-          <button type="button" title="Anterior (←)" onClick={() => next(-1)} disabled={!position}>
+          <button type="button" title="Previous (←)" onClick={() => next(-1)} disabled={!position}>
             <ChevronLeft />
           </button>
           <small>
             {position + 1} / {total}
           </small>
-          <button
-            type="button"
-            title="Siguiente (→)"
-            disabled={position === total - 1}
-            onClick={() => next(1)}
-          >
+          <button type="button" title="Next (→)" disabled={position === total - 1} onClick={() => next(1)}>
             <ChevronRight />
           </button>
         </div>
@@ -350,7 +353,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             type="button"
             className={!drawing ? "chosen" : ""}
             onClick={() => draw(false)}
-            title="Seleccionar y mover (Esc)"
+            title="Select and move (Esc)"
           >
             <MousePointer2 />
           </button>
@@ -361,12 +364,12 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
               draw(true);
               select(-1);
             }}
-            title="Dibujar caja (B)"
+            title="Draw box (B)"
           >
             <SquareDashed />
           </button>
           <select
-            aria-label="Clase para dibujar"
+            aria-label="Class for new boxes"
             value={label}
             onChange={(e) => {
               setLabel(e.target.value);
@@ -379,34 +382,29 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             ))}
           </select>
           <span />
-          <button type="button" disabled={!history.length} title="Deshacer" onClick={undo}>
+          <button type="button" disabled={!history.length} title="Undo" onClick={undo}>
             <Undo2 />
           </button>
-          <button type="button" disabled={!future.length} title="Rehacer" onClick={redo}>
+          <button type="button" disabled={!future.length} title="Redo" onClick={redo}>
             <Redo2 />
           </button>
           <button
             type="button"
-            title="Mostrar u ocultar propuestas (H)"
+            title="Show or hide suggestions (H)"
             className={shown ? "chosen" : ""}
             onClick={() => show(!shown)}
           >
             {shown ? <Eye /> : <EyeOff />}
           </button>
           <div className="grow" />
-          <button
-            type="button"
-            title="Acercar menos"
-            disabled={zoom <= 1}
-            onClick={() => setZoom(zoom - 0.5)}
-          >
+          <button type="button" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - 0.5)}>
             <Minus />
           </button>
           <small>{zoom * 100}%</small>
-          <button type="button" title="Acercar" disabled={zoom >= 5} onClick={() => setZoom(zoom + 0.5)}>
+          <button type="button" title="Zoom in" disabled={zoom >= 5} onClick={() => setZoom(zoom + 0.5)}>
             <Plus />
           </button>
-          <button type="button" title="Ajustar" onClick={() => setZoom(1)}>
+          <button type="button" title="Fit" onClick={() => setZoom(1)}>
             <Maximize />
           </button>
         </div>
@@ -424,27 +422,27 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
           )}
           <div className="section">
             <div className="row">
-              <h3>Propuestas</h3>
+              <h3>Suggestions</h3>
               <span className="number">
                 {proposals.length}
                 {proposals.length !== candidates.length ? `/${candidates.length}` : ""}
               </span>
               <div className="grow" />
-              <button type="button" title="Autoetiquetar" onClick={run}>
+              <button type="button" title="Auto-label" onClick={run}>
                 <Scan />
               </button>
             </div>
             {!source ? (
-              <p>Ejecuta un modelo o dibuja una caja con la tecla B.</p>
+              <p>Run a model or press B to draw a box.</p>
             ) : (
               <>
                 <select
                   className="w-full"
-                  aria-label="Resultados del modelo"
+                  aria-label="Model predictions"
                   value={compare ? -1 : source.job}
                   onChange={(e) => setJob(Number(e.target.value))}
                 >
-                  {latest.length > 1 && <option value={-1}>Comparar últimos resultados</option>}
+                  {latest.length > 1 && <option value={-1}>Compare latest results</option>}
                   {predictions.map((p) => (
                     <option key={p.job} value={p.job}>
                       #{p.job} · {p.source} ({p.boxes.length})
@@ -458,31 +456,31 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                 ) : source.error ? (
                   <p className="error">{source.error}</p>
                 ) : !source.boxes.length ? (
-                  <p>Sin detecciones. Comprueba la imagen antes de aprobarla.</p>
+                  <p>No detections. Check the image before approving it.</p>
                 ) : null}
                 {!!candidates.length && (
                   <div className="proposalFilters">
                     <div className="row">
                       <ListFilter />
                       <select
-                        aria-label="Confianza mínima de las propuestas"
+                        aria-label="Minimum confidence"
                         value={minScore}
                         onChange={(e) => setMinScore(Number(e.target.value))}
                       >
-                        <option value={0}>Toda confianza</option>
-                        <option value={0.25}>Confianza ≥ 25 %</option>
-                        <option value={0.5}>Confianza ≥ 50 %</option>
-                        <option value={0.75}>Confianza ≥ 75 %</option>
-                        <option value={0.9}>Confianza ≥ 90 %</option>
+                        <option value={0}>Any score</option>
+                        <option value={0.25}>Score ≥ 25%</option>
+                        <option value={0.5}>Score ≥ 50%</option>
+                        <option value={0.75}>Score ≥ 75%</option>
+                        <option value={0.9}>Score ≥ 90%</option>
                       </select>
                       <select
-                        aria-label="Ordenar propuestas"
+                        aria-label="Sort suggestions"
                         value={proposalSort}
                         onChange={(e) => setProposalSort(e.target.value)}
                       >
-                        <option value="confidence">Por confianza</option>
-                        <option value="agreement">Por acuerdo</option>
-                        <option value="class">Por clase</option>
+                        <option value="confidence">By confidence</option>
+                        <option value="agreement">By agreement</option>
+                        <option value="class">By class</option>
                       </select>
                     </div>
                     {compare && (
@@ -492,10 +490,10 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                         aria-pressed={agreementOnly}
                         onClick={() => setAgreementOnly(!agreementOnly)}
                       >
-                        Solo acuerdo entre 2+ modelos
+                        Only show agreement across 2+ models
                       </button>
                     )}
-                    {minScore > 0 && <small>Las propuestas sin puntuación quedan fuera del filtro.</small>}
+                    {minScore > 0 && <small>The filter excludes suggestions with no score.</small>}
                   </div>
                 )}
                 {proposals.map((b) => {
@@ -512,7 +510,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                       {compare && <small>#{b.origin.job}</small>}
                       <strong className="truncate">{b.label}</strong>
                       {agreement > 1 && (
-                        <small title="Modelos con la misma clase y al menos un 50 % de solapamiento">
+                        <small title="Models predicting the same class with at least 50% overlap">
                           ×{agreement}
                         </small>
                       )}
@@ -520,14 +518,14 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                       {b.score !== undefined && <small>{Math.round(b.score * 100)}%</small>}
                       <button
                         type="button"
-                        title="Aceptar propuesta"
+                        title="Accept suggestion"
                         onClick={() => edit([...boxes, pick(b)], boxes.length)}
                       >
                         <Check />
                       </button>
                       <button
                         type="button"
-                        title="Descartar propuesta de esta vista"
+                        title="Dismiss from this view"
                         onClick={() => ignore([...ignored, b.ref])}
                       >
                         <X />
@@ -542,23 +540,23 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                       className="outline"
                       onClick={() => edit(merge(boxes, proposals.map(pick)))}
                     >
-                      <Check /> Aceptar {proposals.length} sin duplicados
+                      <Check /> Accept {proposals.length} without duplicates
                     </button>
                     <button
                       type="button"
                       className="outline"
                       onClick={() => ignore([...ignored, ...proposals.map((b) => b.ref)])}
                     >
-                      <X /> Descartar visibles
+                      <X /> Dismiss visible
                     </button>
                   </div>
                 )}
                 {!proposals.length && !!candidates.length && (
-                  <p>Ninguna propuesta cumple los filtros. Baja la confianza o desactiva el acuerdo.</p>
+                  <p>No suggestions match. Lower the confidence threshold or turn off agreement.</p>
                 )}
                 {!!ignored.length && (
                   <button type="button" className="link" onClick={() => ignore([])}>
-                    Recuperar descartadas
+                    Restore dismissed
                   </button>
                 )}
               </>
@@ -566,17 +564,17 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
           </div>
           <div className="section">
             <div className="row">
-              <h3>Mis cajas</h3>
+              <h3>My boxes</h3>
               <span className="number">{boxes.length}</span>
             </div>
             {!boxes.length && (
-              <p>Las cajas confirmadas aparecerán aquí. Puedes moverlas y ajustar las esquinas.</p>
+              <p>Your boxes will appear here. Drag to move them or use the corners to resize.</p>
             )}
             {boxes.map((b, i) => (
               <div className={`row annotation ${i === selected ? "selected" : ""}`} key={b.ref ?? i}>
                 <button
                   type="button"
-                  title="Seleccionar caja"
+                  title="Select box"
                   onClick={() => {
                     select(i);
                     draw(false);
@@ -586,7 +584,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                   {i + 1}
                 </button>
                 <select
-                  aria-label={`Clase de la caja ${i + 1}`}
+                  aria-label={`Class for box ${i + 1}`}
                   value={b.label}
                   onFocus={() => select(i)}
                   onChange={(e) =>
@@ -602,7 +600,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                 </select>
                 <button
                   type="button"
-                  title="Quitar caja"
+                  title="Remove box"
                   onClick={() => edit(boxes.filter((_, j) => i !== j))}
                 >
                   <Trash2 />
@@ -612,13 +610,13 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             {selectedBox && (
               <div className="boxProperties">
                 <div className="row">
-                  <strong>Caja {selected + 1}</strong>
+                  <strong>Box {selected + 1}</strong>
                   <small>{selectedBox.label}</small>
                 </div>
                 <div className="boxGeometry">
                   {(["x", "y", "w", "h"] as const).map((key) => (
                     <span key={key}>
-                      <small>{key === "w" ? "Ancho" : key === "h" ? "Alto" : key.toUpperCase()}</small>
+                      <small>{key === "w" ? "Width" : key === "h" ? "Height" : key.toUpperCase()}</small>
                       <strong>
                         {Math.round(
                           selectedBox[key] * (key === "x" || key === "w" ? photo.width : photo.height),
@@ -628,12 +626,12 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                     </span>
                   ))}
                 </div>
-                <small>Mueve con las flechas · Mayús para pasos de 10 px</small>
+                <small>Arrow keys to move · Shift for 10 px steps</small>
                 <div className="row">
                   <button
                     type="button"
                     className="outline"
-                    title="Centrar en la imagen"
+                    title="Center in image"
                     onClick={() =>
                       edit(
                         boxes.map((box, index) =>
@@ -643,10 +641,15 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                       )
                     }
                   >
-                    <Crosshair /> Centrar
+                    <Crosshair /> Center
                   </button>
-                  <button type="button" className="outline" title="Duplicar (⌘D)" onClick={duplicateSelected}>
-                    <Copy /> Duplicar
+                  <button
+                    type="button"
+                    className="outline"
+                    title="Duplicate (⌘D)"
+                    onClick={duplicateSelected}
+                  >
+                    <Copy /> Duplicate
                   </button>
                 </div>
               </div>
@@ -655,8 +658,8 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
         </div>
         <div className="review">
           <div className="row">
-            <small>{altered ? "Sin guardar" : photo.reviewed ? "Aprobada" : "Partición"}</small>
-            <select value={split} aria-label="Partición" onChange={(e) => setSplit(e.target.value as Split)}>
+            <small>{altered ? "Unsaved" : photo.reviewed ? "Approved" : "Split"}</small>
+            <select value={split} aria-label="Split" onChange={(e) => setSplit(e.target.value as Split)}>
               {Object.entries(splits).map(([v, n]) => (
                 <option key={v} value={v}>
                   {n}
@@ -664,10 +667,10 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
               ))}
             </select>
           </div>
-          {photo.batch && <small>Se aplica a todo el grupo «{photo.batch}».</small>}
+          {photo.batch && <small>Applies to the entire group “{photo.batch}”.</small>}
           <button type="button" disabled={saving} className="primary w-full" onClick={() => save(true)}>
             <Check />
-            {boxes.length ? "Aprobar y seguir" : "Confirmar sin objetos"}
+            {boxes.length ? "Approve and next" : "Confirm no objects"}
             <kbd>↵</kbd>
           </button>
           <button
@@ -676,7 +679,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             disabled={saving || (!altered && !photo.reviewed)}
             onClick={() => save(false)}
           >
-            {photo.reviewed ? "Volver a borrador" : "Guardar borrador"}
+            {photo.reviewed ? "Reopen draft" : "Save draft"}
           </button>
         </div>
       </aside>

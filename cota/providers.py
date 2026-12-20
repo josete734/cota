@@ -9,6 +9,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from PIL import Image
 
+from . import USER_AGENT
 from .store import Invalid, aliases, clean, require, valid_box
 
 SERVICES = {
@@ -29,14 +30,14 @@ def normalize(config, models):
     kind = config["kind"]
     model = clean(config["model"], 150)
     if kind == "yolo":
-        require(model in models, "Elige un peso local de confianza.")
+        require(model in models, "Choose trusted local weights.")
         confidence = config.get("confidence", .25)
-        require(type(confidence) in (float, int) and 0.01 <= confidence <= .99, "Umbral inválido.")
+        require(type(confidence) in (float, int) and 0.01 <= confidence <= .99, "Invalid confidence threshold.")
         return dict(kind=kind, model=model, confidence=confidence)
-    require(kind in (*SERVICES, "compatible", "detector"), "Servicio desconocido.")
-    require(re.fullmatch(r"[a-zA-Z0-9._:/-]+", model) and ".." not in model, "Modelo inválido.")
+    require(kind in (*SERVICES, "compatible", "detector"), "Unknown service.")
+    require(re.fullmatch(r"[a-zA-Z0-9._:/-]+", model) and ".." not in model, "Invalid model.")
     if kind == "gemini":
-        require(re.fullmatch(r"[a-zA-Z0-9._-]+", model), "Usa el identificador de Gemini sin prefijo.")
+        require(re.fullmatch(r"[a-zA-Z0-9._-]+", model), "Use the Gemini model ID without a prefix.")
     if kind in SERVICES:
         url = SERVICES[kind].format(model=model)
     else:
@@ -44,14 +45,14 @@ def normalize(config, models):
         parsed = urlsplit(url)
         require(parsed.hostname and parsed.username is None and not parsed.query and not parsed.fragment
                 and (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in
-                     {"localhost", "127.0.0.1", "::1"})), "Usa HTTPS o un servidor local, sin credenciales en la URL.")
+                     {"localhost", "127.0.0.1", "::1"})), "Use HTTPS or a local server. Omit credentials from the URL.")
     key = config.get("key", "")
     if key or kind in SERVICES:
         key = clean(key, 1024)
-        require(key.isascii(), "Clave no válida.")
+        require(key.isascii(), "Invalid key.")
     if kind == "nan":
-        require(not key.startswith("nan_pat_"), "NaN necesita una clave de inferencia, no un token de plataforma.")
-        require(model != "glm5.3", "GLM 5.3 no admite imágenes en NaN. Elige GLM 5.3 Flash.")
+        require(not key.startswith("nan_pat_"), "NaN requires an inference key. Platform tokens are unsupported.")
+        require(model != "glm5.3", "GLM 5.3 does not support images on NaN. Choose GLM 5.3 Flash.")
     return dict(kind=kind, model=model, url=url, key=key)
 
 
@@ -64,7 +65,7 @@ def request_spec(cfg, jpeg, labels):
                 'Use tight boxes, integer coordinates relative to the image from 0 to 1000, top-left origin.')
     headers = {"Content-Type": "application/json"}
     if kind in ("qdivzero", "nan"):
-        headers["User-Agent"] = "CotaStudio/0.4 (+https://github.com/josete734/cota)"
+        headers["User-Agent"] = USER_AGENT
     if kind == "gemini":
         headers["x-goog-api-key"] = key
         body = {"contents":[{"parts":[{"inline_data":{"mime_type":"image/jpeg","data":data}},
@@ -99,20 +100,20 @@ def parse_predictions(kind, payload, labels):
         text = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", text.strip())
         items = json.loads(text)
     mapping = aliases(labels)
-    require(isinstance(items, list) and len(items) <= 5000, "Respuesta de detección inválida.")
+    require(isinstance(items, list) and len(items) <= 5000, "Invalid detection response.")
     boxes = []
     for item in items:
         label = mapping.get(item["label"].strip().casefold())
-        require(label, "El modelo devolvió una clase desconocida. Revisa los alias.")
+        require(label, "Unknown class returned by the model. Check aliases.")
         if kind == "detector":
             box = valid_box({**item, "label":label}, mapping.values())
             score = item.get("score")
             if score is not None:
-                require(type(score) in (int,float) and 0 <= score <= 1, "Confianza inválida.")
+                require(type(score) in (int,float) and 0 <= score <= 1, "Invalid confidence.")
                 box["score"] = score
         else:
             y, x, y2, x2 = item["box_2d"]
-            require(all(type(v) in (float, int) for v in (x,y,x2,y2)), "Coordenadas inválidas.")
+            require(all(type(v) in (float, int) for v in (x,y,x2,y2)), "Invalid coordinates.")
             box = valid_box(dict(label=label, x=x/1000, y=y/1000, w=(x2-x)/1000, h=(y2-y)/1000),
                             mapping.values())
         boxes.append(box)
@@ -130,19 +131,19 @@ def remote(cfg, path, labels):
             payload = json.loads(response.read(4_000_000))
         if cfg["kind"] == "nan":
             require(payload.get("model", cfg["model"]) == cfg["model"],
-                    "NaN respondió con otro modelo. Revisa el enrutamiento de tu cuenta.")
+                    "NaN returned a different model. Check your routing settings.")
         if cfg["kind"] in ("qdivzero", "nan"):
             require(payload["choices"][0].get("finish_reason") != "length",
-                    "El proveedor truncó la respuesta. Prueba otro modelo o menos clases.")
+                    "The provider truncated its response. Try a different model or fewer classes.")
         return parse_predictions(cfg["kind"], payload, labels)
     except Invalid:
         raise
     except HTTPError as exc:
-        raise Invalid(f"HTTP {exc.code}. Revisa la clave, el modelo y la cuota.") from None
+        raise Invalid(f"HTTP {exc.code}. Check the key, model and quota.") from None
     except (URLError, TimeoutError, OSError):
-        raise Invalid("No se pudo conectar al proveedor.") from None
+        raise Invalid("Could not connect to the provider.") from None
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, StopIteration, OverflowError):
-        raise Invalid("Respuesta inválida. Revisa el formato, las clases y las coordenadas.") from None
+        raise Invalid("Invalid response. Check the format, classes and coordinates.") from None
 
 
 def predictor(workspace, cfg, labels):
@@ -153,7 +154,7 @@ def predictor(workspace, cfg, labels):
     model = YOLO(str(workspace.root/"models"/cfg["model"]))
     mapping = aliases(labels)
     require(any(name.casefold() in mapping for name in model.names.values()),
-            "Ninguna clase coincide con YOLO. Añade alias, por ejemplo persona=person.")
+            "No classes match YOLO. Add aliases such as Pedestrian=person.")
     def detect(path):
         result = model.predict(str(path), conf=cfg["confidence"], verbose=False, save=False)[0]
         boxes = []

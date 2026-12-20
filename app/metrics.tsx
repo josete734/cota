@@ -2,7 +2,7 @@ import { ChartNoAxesCombined, Download, GitCompareArrows } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type Job, pending } from "./domain";
 
-const fields = { map: "mAP50–95", map50: "mAP50", precision: "Precisión", recall: "Sensibilidad" };
+const fields = { map: "mAP50–95", map50: "mAP50", precision: "Precision", recall: "Recall" };
 type Key = keyof typeof fields;
 type Scores = Record<Key, number | null>;
 type Result = Scores & { classes: (Scores & { name: string })[]; error?: string };
@@ -35,14 +35,14 @@ function ScoreTable({ values, title }: { values: Result; title: string }) {
         <table>
           <thead>
             <tr>
-              <th>Clase</th>
+              <th>Class</th>
               {keys.map((k) => (
                 <th key={k}>{fields[k]}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {[{ ...values, name: "Global" }, ...values.classes].map((row, i) => (
+            {[{ ...values, name: "Overall" }, ...values.classes].map((row, i) => (
               <tr key={i === 0 ? "summary" : `class-${row.name}`}>
                 <th>{row.name}</th>
                 {keys.map((k) => (
@@ -62,7 +62,7 @@ export function comparisonRows(left: Run, right: Run) {
     keys.map((metric) => ({
       split,
       metric,
-      label: `${split === "validation" ? "Validación" : "Prueba"} · ${fields[metric]}`,
+      label: `${split === "validation" ? "Validation" : "Test"} · ${fields[metric]}`,
       left: left[split]?.[metric] ?? null,
       right: right[split]?.[metric] ?? null,
     })),
@@ -97,27 +97,19 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
   }, [pid, left, right]);
   if (candidates.length < 2) return null;
   return (
-    <section className="runComparison" aria-label="Comparar entrenamientos">
+    <section className="runComparison" aria-label="Compare runs">
       <div className="row wrap">
         <GitCompareArrows />
-        <h2>Comparar entrenamientos</h2>
+        <h2>Compare runs</h2>
         <div className="grow" />
-        <select
-          aria-label="Primer entrenamiento"
-          value={left ?? ""}
-          onChange={(e) => setLeft(+e.target.value)}
-        >
+        <select aria-label="First training run" value={left ?? ""} onChange={(e) => setLeft(+e.target.value)}>
           {candidates.map((job) => (
             <option value={job.id} key={job.id}>
               #{job.id} · {job.source}
             </option>
           ))}
         </select>
-        <select
-          aria-label="Segundo entrenamiento"
-          value={right ?? ""}
-          onChange={(e) => setRight(+e.target.value)}
-        >
+        <select aria-label="Second run" value={right ?? ""} onChange={(e) => setRight(+e.target.value)}>
           {candidates.map((job) => (
             <option value={job.id} key={job.id}>
               #{job.id} · {job.source}
@@ -125,17 +117,17 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
           ))}
         </select>
       </div>
-      {left === right && <p>Elige dos ejecuciones distintas para comparar sus resultados.</p>}
+      {left === right && <p>Choose two different runs to compare.</p>}
       {error && <p className="error">{error}</p>}
       {runs.left?.config && runs.right?.config && left !== right && (
         <>
           <div className="compareConfig">
             <span>
-              #{left} · {runs.left.config.device} · {runs.left.config.images} fotos · lote{" "}
+              #{left} · {runs.left.config.device} · {runs.left.config.images} images · batch{" "}
               {runs.left.config.batch}
             </span>
             <span>
-              #{right} · {runs.right.config.device} · {runs.right.config.images} fotos · lote{" "}
+              #{right} · {runs.right.config.device} · {runs.right.config.images} images · batch{" "}
               {runs.right.config.batch}
             </span>
           </div>
@@ -143,10 +135,10 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
             <table className="compareTable">
               <thead>
                 <tr>
-                  <th>Métrica</th>
+                  <th>Metric</th>
                   <th>#{left}</th>
                   <th>#{right}</th>
-                  <th>Diferencia</th>
+                  <th>Difference</th>
                 </tr>
               </thead>
               <tbody>
@@ -166,10 +158,7 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
               </tbody>
             </table>
           </div>
-          <small>
-            La diferencia es el segundo entrenamiento menos el primero. Compara solo métricas calculadas sobre
-            la misma partición.
-          </small>
+          <small>Difference is the second run minus the first. Compare results on the same split.</small>
         </>
       )}
     </section>
@@ -195,9 +184,7 @@ export function Metrics({ pid, job }: { pid: number; job: Job }) {
   }, [url]);
   if (error) return <p className="error">{error}</p>;
   if (!run?.config)
-    return (
-      <p>{pending(job) ? "Preparando el entrenamiento…" : "Sin métricas detalladas para esta ejecución."}</p>
-    );
+    return <p>{pending(job) ? "Preparing training…" : "No detailed metrics for this run."}</p>;
   return <RunDetails run={run} job={job} />;
 }
 export function RunDetails({ run, job }: { run: Run; job?: Job }) {
@@ -214,15 +201,15 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
     <div className="metrics">
       <div className="row wrap">
         <ChartNoAxesCombined />
-        <strong>Versión {c.version}</strong>
+        <strong>Version {c.version}</strong>
         <small>
-          {c.images} fotos · {c.boxes} cajas
+          {c.images} images · {c.boxes} boxes
         </small>
         <div className="grow" />
         {job?.status === "done" && (
           <a href={`/api/model?job=${job.id}`}>
             <Download />
-            Modelo y métricas
+            Model and metrics
           </a>
         )}
         {job && series.length > 0 && (
@@ -232,20 +219,20 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
         )}
       </div>
       <small>
-        Lote {c.batch} · Semilla {c.seed} · Paciencia {c.patience} · Mosaico {c.mosaic} · Volteo {c.flip}
+        Batch {c.batch} · Seed {c.seed} · Patience {c.patience} · Mosaic {c.mosaic} · Flip {c.flip}
       </small>
       {series.length > 0 && (
         <div className="curve">
           <div className="row wrap">
             <select
-              aria-label="Métrica por época"
+              aria-label="Metric by epoch"
               value={field}
               onChange={(e) => select(e.target.value as typeof field)}
             >
               {Object.entries({
                 ...fields,
-                loss: "Pérdida de cajas · entrenamiento",
-                valLoss: "Pérdida de cajas · validación",
+                loss: "Box loss · training",
+                valLoss: "Box loss · validation",
               }).map(([k, name]) => (
                 <option key={k} value={k}>
                   {name}
@@ -253,7 +240,7 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
               ))}
             </select>
             <div className="grow" />
-            <small>Época {series[active].epoch}</small>
+            <small>Epoch {series[active].epoch}</small>
             <strong>{format(series[active][field])}</strong>
           </div>
           <div className="plot">
@@ -262,7 +249,7 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
               <small>{(max / 2).toFixed(2)}</small>
               <small>0</small>
             </div>
-            <svg viewBox="0 0 600 132" preserveAspectRatio="none" role="img" aria-label="Evolución por época">
+            <svg viewBox="0 0 600 132" preserveAspectRatio="none" role="img" aria-label="Training history">
               {[0, 0.25, 0.5, 0.75, 1].map((n) => (
                 <path key={n} d={`M0 ${124 - 118 * n}H600`} stroke="#dce4dc" strokeDasharray="3 4" />
               ))}
@@ -282,13 +269,13 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
             min={0}
             max={series.length - 1}
             value={active}
-            aria-label="Explorar épocas"
+            aria-label="Explore epochs"
             onChange={(e) => focus(+e.target.value)}
           />
         </div>
       )}
-      {run.validation && <ScoreTable title="Validación · mejores pesos" values={run.validation} />}
-      {run.test && <ScoreTable title="Prueba reservada · mejores pesos" values={run.test} />}
+      {run.validation && <ScoreTable title="Validation · best weights" values={run.validation} />}
+      {run.test && <ScoreTable title="Held-out test · best weights" values={run.test} />}
     </div>
   );
 }

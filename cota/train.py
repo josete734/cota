@@ -42,7 +42,7 @@ def main():
             record(run/"test.json",results,cfg["labels"])
         except Exception as exc:
             print("Holdout evaluation failed:", type(exc).__name__, str(exc),flush=True)
-            (run/"test.json").write_text(json.dumps({"error":"Falló la evaluación. Consulta train.log."}))
+            (run/"test.json").write_text(json.dumps({"error":"Evaluation failed. See train.log."}))
 
 
 if __name__ == "__main__":

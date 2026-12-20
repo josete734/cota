@@ -5,13 +5,13 @@ import random
 
 from PIL import Image, ImageDraw
 
-LABELS = ["Círculo", "Triángulo", "Cuadrado", "Estrella"]
+LABELS = ["Circle", "Triangle", "Square", "Star"]
 COLORS = ["#f36031","#206c57","#305f8e","#ebb441","#a66390","#233939"]
 
 
 def generate(ws):
     rng = random.Random(72)
-    pid = ws.create("Formas · Sintético", LABELS)
+    pid = ws.create("Shapes · Synthetic", LABELS)
     width,height=600,400
     for i in range(60):
         bg = rng.choice(["#f6eddc","#ecf1ed","#e0e9f4","#f6e5db"])

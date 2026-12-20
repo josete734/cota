@@ -3,12 +3,12 @@ import "./style.css";
 import "./studio.css";
 
 export const metadata: Metadata = {
-  title: "Cota · Estudio de visión",
-  description: "Revisa detecciones y entrena modelos con tus imágenes.",
+  title: "Cota · Computer vision studio",
+  description: "Review detections and train object detectors with your own images.",
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es">
+    <html lang="en">
       <body>{children}</body>
     </html>
   );
