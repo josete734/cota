@@ -153,7 +153,7 @@ export default {
     if (!h.has("Content-Security-Policy"))
       h.set(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.nan.builders; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     if (!new URL(req.url).pathname.startsWith("/_next/static/")) h.set("Cache-Control", "private, no-store");
     return out;

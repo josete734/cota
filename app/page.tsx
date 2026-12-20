@@ -634,6 +634,7 @@ export default function Page() {
               pid={pid}
               prefs={prefs}
               cloud={session.cloud}
+              colabCli={session.colabCli}
               listing={listing}
               finish={() => {
                 finish();

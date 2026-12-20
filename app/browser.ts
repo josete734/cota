@@ -1,6 +1,6 @@
 import type { Box, Config, Job, Photo, Project, Split } from "./domain";
 import { catalog, check, exportRows, type ImageRow, normalized, readDataset, summarize } from "./web-data";
-import { askModel, getSource, search } from "./web-services";
+import { askModel, getSource, search, validateService } from "./web-services";
 import { type Entry, hash, unzip, zip } from "./zip";
 
 type RecordSet = {
@@ -398,6 +398,7 @@ async function predict(args: Payload, data: RecordSet) {
       (args.scope === "current" ? i.id === args.id : args.scope === "all" || !i.reviewed),
   );
   check(selected.length && args.configs.length && args.configs.length <= 6, "Sin imágenes o modelos.");
+  args.configs.forEach(validateService);
   const ids = await update((d) =>
     args.configs.map((c) => {
       const id = d.next++;

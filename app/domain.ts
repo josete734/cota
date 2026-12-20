@@ -39,13 +39,19 @@ export type Project = {
   favorite: number;
   archived: number;
 };
-export type Session = { cloud: boolean; authenticated: boolean; account: string; name: string };
+export type Session = {
+  cloud: boolean;
+  authenticated: boolean;
+  account: string;
+  name: string;
+  colabCli?: boolean;
+};
 export type Prediction = { job: number; source: string; boxes: Box[]; error: string };
 export type Detail = { image: Photo & { boxes: Box[] }; predictions: Prediction[] };
 export type Config = {
   id: string;
   enabled: boolean;
-  kind: "yolo" | "openai" | "anthropic" | "gemini" | "compatible" | "detector";
+  kind: "yolo" | "openai" | "anthropic" | "gemini" | "qdivzero" | "nan" | "compatible" | "detector";
   model: string;
   confidence: number;
   url: string;

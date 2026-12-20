@@ -16,7 +16,7 @@ from PIL import Image
 from cota.__main__ import Handler
 from cota.dataset import archive, validate_training
 from cota.jobs import Queue
-from cota.providers import normalize, parse_predictions, request_spec
+from cota.providers import normalize, parse_predictions, remote, request_spec
 from cota.store import Invalid, Workspace, catalog, valid_box
 
 
@@ -136,6 +136,40 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(parse_predictions(kind,body,LABELS),[BOX])
         with self.assertRaises(Invalid):
             parse_predictions("detector",dict(boxes=[dict(BOX,w=5)]),LABELS)
+
+    def test_vision_gateways(self):
+        image = self.add()
+        with self.w.db() as db:
+            path = self.w.path(db.execute("SELECT digest FROM images WHERE id=?", (image,)).fetchone()[0])
+        for kind, host, model in [("nan", "api.nan.builders", "qwen3.8-flash"),
+                                  ("qdivzero", "api.qdiv0.com", "unlimited:qwen/qwen-3.8-27b")]:
+            cfg = normalize(dict(kind=kind, model=model, key="sk-example", url="https://invalid.test"), [])
+            req = request_spec(cfg, b"jpeg", LABELS)
+            self.assertEqual(req.full_url, f"https://{host}/v1/chat/completions")
+            self.assertEqual(req.headers["Authorization"], "Bearer sk-example")
+            self.assertTrue(req.headers["User-agent"].startswith("CotaStudio/"))
+            self.assertNotIn(b"sk-example", req.data)
+            payload = json.loads(req.data)
+            self.assertEqual(payload["model"], model)
+            self.assertEqual(payload["messages"][0]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,anBlZw==")
+            with patch("cota.providers.build_opener") as opener:
+                choice = dict(message=dict(content='[{"label":"person","box_2d":[200,100,700,500]}]'))
+                def answer(**fields):
+                    opener.return_value.open.return_value = io.BytesIO(json.dumps(dict(choices=[choice], **fields)).encode())
+                    return remote(cfg, path, LABELS)
+                self.assertEqual(answer(model=model), [BOX])
+                if kind == "nan":
+                    with self.assertRaisesRegex(Invalid, "otro modelo"):
+                        answer(model="fallback")
+                choice["finish_reason"] = "length"
+                with self.assertRaisesRegex(Invalid, "truncó"):
+                    answer()
+            for bad in ["", "x\r\nX-Fake: test"]:
+                with self.assertRaises(Invalid):
+                    normalize(dict(kind=kind,model=model,key=bad),[])
+        for model, key in [("glm5.3","sk-example"),("qwen3.8-flash","nan_pat_example")]:
+            with self.assertRaises(Invalid):
+                normalize(dict(kind="nan",model=model,key=key),[])
 
     def test_parallel_http_models_and_isolated_review(self):
         iid = self.add()

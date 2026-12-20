@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive
-from . import library, insights, sample
+from . import colab, library, insights, sample
 from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
@@ -83,7 +83,8 @@ class Handler(BaseHTTPRequestHandler):
     def get(self, path):
         q = self.query
         if path == "/api/session":
-            self.send_json(dict(cloud=False, authenticated=True, account="local", name="Equipo local"))
+            self.send_json(dict(cloud=False, authenticated=True, account="local", name="Equipo local",
+                                colabCli=bool(colab.executable())))
         elif path == "/api/projects":
             self.send_json(self.ws.projects())
         elif path == "/api/list":
@@ -169,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/predict":
             return {"jobs": self.queue.predict(pid,payload["configs"],payload["scope"],payload.get("id"))}
         if path == "/api/train":
-            return {"job":self.queue.train(pid,payload["model"],payload["epochs"],payload["size"],payload["device"],payload.get("options"))}
+            return {"job":self.queue.train(pid, payload["model"], payload["epochs"], payload["size"],
+                                           payload["device"], payload.get("options"), consent=payload.get("consent"))}
         raise Invalid("Operación desconocida.")
 
 

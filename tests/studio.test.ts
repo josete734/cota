@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPackage, parseResult } from "../app/colab";
-import type { Project } from "../app/domain";
+import { initial, type Project } from "../app/domain";
 import { catalog, exportRows, type ImageRow, normalized, readDataset, summarize } from "../app/web-data";
+import { askModel, validateService } from "../app/web-services";
 import { unzip, zip } from "../app/zip";
 
 const p: Project = {
@@ -34,6 +35,56 @@ const image: ImageRow = {
 };
 const rows: ImageRow[] = [image, { ...image, id: 3, batch: "", split: "val" }];
 const photo = () => Promise.resolve(new Blob(["jpeg-test"]));
+describe("browser vision providers", () => {
+  const nan = {
+    ...initial,
+    kind: "nan" as const,
+    model: "qwen3.8-flash",
+    key: "sk-example",
+    url: "https://invalid.test",
+  };
+  const signal = new AbortController().signal;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  it("uses NaN directly, omits cookies and separates the key from the prompt", async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({
+        model: nan.model,
+        choices: [{ message: { content: '[{"label":"bird","box_2d":[200,100,600,400]}]' } }],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    expect(await askModel(nan, p.labels, await photo(), signal)).toEqual(image.boxes);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.nan.builders/v1/chat/completions");
+    expect(init).toMatchObject({
+      credentials: "omit",
+      redirect: "error",
+      headers: { Authorization: "Bearer sk-example" },
+    });
+    expect(String(init.body)).not.toContain(nan.key);
+    expect(JSON.parse(String(init.body)).messages[0].content[1].image_url.url).toBe(
+      "data:image/jpeg;base64,anBlZy10ZXN0",
+    );
+  });
+  it("blocks platform tokens, unsupported models and misattributed results", async () => {
+    for (const bad of [
+      { key: "nan_pat_example" },
+      { model: "glm5.3" },
+      { model: "../bad" },
+      { kind: "detector" as const },
+    ]) {
+      expect(() => validateService({ ...nan, ...bad })).toThrow();
+    }
+    vi.stubGlobal("fetch", async () => Response.json({ model: "fallback", choices: [] }));
+    await expect(askModel(nan, p.labels, await photo(), signal)).rejects.toThrow("otro modelo");
+    vi.stubGlobal("fetch", async () => new Response(nan.key, { status: 401 }));
+    await expect(askModel(nan, p.labels, await photo(), signal)).rejects.toThrow(
+      /^HTTP 401\. Comprueba tu clave, modelo y cuota\.$/,
+    );
+  });
+});
 describe("browser studio", () => {
   it("tracks distribution, empty scenes, tiny and duplicate boxes without counting drafts", () => {
     const data = summarize(p, [

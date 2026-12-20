@@ -13,6 +13,8 @@ from .store import Invalid, aliases, clean, require, valid_box
 
 SERVICES = {
     "openai": "https://api.openai.com/v1/chat/completions",
+    "qdivzero": "https://api.qdiv0.com/v1/chat/completions",
+    "nan": "https://api.nan.builders/v1/chat/completions",
     "anthropic": "https://api.anthropic.com/v1/messages",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
 }
@@ -47,6 +49,9 @@ def normalize(config, models):
     if key or kind in SERVICES:
         key = clean(key, 1024)
         require(key.isascii(), "Clave no válida.")
+    if kind == "nan":
+        require(not key.startswith("nan_pat_"), "NaN necesita una clave de inferencia, no un token de plataforma.")
+        require(model != "glm5.3", "GLM 5.3 no admite imágenes en NaN. Elige GLM 5.3 Flash.")
     return dict(kind=kind, model=model, url=url, key=key)
 
 
@@ -58,6 +63,8 @@ def request_spec(cfg, jpeg, labels):
                 'Each item must be {"label":"exact class name","box_2d":[ymin,xmin,ymax,xmax]}. '
                 'Use tight boxes, integer coordinates relative to the image from 0 to 1000, top-left origin.')
     headers = {"Content-Type": "application/json"}
+    if kind in ("qdivzero", "nan"):
+        headers["User-Agent"] = "CotaStudio/0.4 (+https://github.com/josete734/cota)"
     if kind == "gemini":
         headers["x-goog-api-key"] = key
         body = {"contents":[{"parts":[{"inline_data":{"mime_type":"image/jpeg","data":data}},
@@ -121,7 +128,15 @@ def remote(cfg, path, labels):
     try:
         with build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=60) as response:
             payload = json.loads(response.read(4_000_000))
+        if cfg["kind"] == "nan":
+            require(payload.get("model", cfg["model"]) == cfg["model"],
+                    "NaN respondió con otro modelo. Revisa el enrutamiento de tu cuenta.")
+        if cfg["kind"] in ("qdivzero", "nan"):
+            require(payload["choices"][0].get("finish_reason") != "length",
+                    "El proveedor truncó la respuesta. Prueba otro modelo o menos clases.")
         return parse_predictions(cfg["kind"], payload, labels)
+    except Invalid:
+        raise
     except HTTPError as exc:
         raise Invalid(f"HTTP {exc.code}. Revisa la clave, el modelo y la cuota.") from None
     except (URLError, TimeoutError, OSError):

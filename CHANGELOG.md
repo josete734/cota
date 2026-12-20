@@ -1,4 +1,10 @@
-# Cota 0.3.0
+# Cota 0.4.0
+
+- Autoetiquetado con NaN en la web y en local, y con QDivZero en local. Trece opciones de visión, identificadores editables y comparación por capas.
+- Entrenamiento experimental en Google Colab desde Cota local con la CLI oficial, CPU o T4, confirmación por tarea y vuelta de pesos y métricas a Actividad.
+- El cuaderno de Colab sigue disponible en ambos modos. Las conexiones de IA se hacen directamente con cada proveedor.
+
+## 0.3.0
 
 - Cota Web en Cloudflare con inicio de sesión compartido con Cometa y almacenamiento en el navegador por cuenta. Copias de proyectos en ZIP.
 - Nuevo estudio con ilustración de costa, panel de proyectos, favoritos, archivo, búsqueda, lista y preferencias de aspecto y entrenamiento.

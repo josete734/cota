@@ -178,20 +178,94 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
 
 const kinds = {
   yolo: "YOLO local",
+  qdivzero: "QDivZero",
+  nan: "NaN",
   openai: "OpenAI",
   gemini: "Google Gemini",
   anthropic: "Anthropic",
   compatible: "Compatible con OpenAI",
   detector: "Detector HTTP",
 };
+const visionModels = {
+  qdivzero: [
+    ["unlimited:qwen/qwen-3.8-27b", "Qwen 3.8 27B · Unlimited"],
+    ["unlimited:qwen/qwen3.6-35b", "Qwen 3.6 35B · Unlimited"],
+    ["unlimited:z.ai/glm-5.3-flash", "GLM 5.3 Flash · Pro"],
+    ["subscription:moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro · créditos"],
+    ["subscription:openai/gpt-6.1-sol", "GPT-6.1 Sol · créditos"],
+    ["subscription:openai/gpt-6.2-sol", "GPT-6.2 Sol · créditos"],
+  ],
+  nan: [
+    ["qwen3.8-flash", "Qwen 3.8 Flash"],
+    ["glm5.3-flash", "GLM 5.3 Flash"],
+    ["qwen4-35b-a3b", "Qwen 4 35B A3B"],
+    ["deepseek-v4-flash", "DeepSeek V4 Flash"],
+    ["mimo-v2.6-flash", "MiMo V2.6 Flash"],
+    ["qwen3.6", "Qwen 3.6"],
+    ["gemma4", "Gemma 4"],
+  ],
+};
 const examples = {
   yolo: "yolo26n.pt",
+  qdivzero: visionModels.qdivzero[0][0],
+  nan: visionModels.nan[0][0],
   openai: "gpt-4.1-mini",
   anthropic: "claude-sonnet-4-5",
   gemini: "gemini-2.5-flash",
   compatible: "gemma3",
   detector: "mi-detector",
 };
+function VisionModel({ config, change }: { config: Config; change: (id: string) => void }) {
+  const { kind, model } = config;
+  const choices = kind === "qdivzero" || kind === "nan" ? visionModels[kind] : undefined;
+  const selected = choices?.find(([id]) => id === model);
+  return (
+    <>
+      {choices && (
+        <label>
+          Modelo de visión
+          <select value={selected ? model : ""} onChange={(e) => change(e.target.value)}>
+            {choices.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+            <option value="">Otro identificador…</option>
+          </select>
+        </label>
+      )}
+      {selected ? (
+        <small>{model}</small>
+      ) : (
+        <label>
+          {choices ? "Identificador del modelo" : "Modelo de visión"}
+          <input
+            required
+            maxLength={150}
+            value={model}
+            autoCapitalize="none"
+            spellCheck={false}
+            onChange={(e) => change(e.target.value)}
+          />
+        </label>
+      )}
+      {choices && (
+        <small>
+          {kind === "nan"
+            ? "Usa la clave de inferencia de NaN (sk-)."
+            : "El prefijo del modelo determina el plan y el consumo de créditos."}{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={kind === "nan" ? "https://nan.builders/docs/api" : "https://qdiv0.com/en/docs/unlimited"}
+          >
+            Ver documentación
+          </a>
+        </small>
+      )}
+    </>
+  );
+}
 export function Models({
   cloud,
   configs,
@@ -233,6 +307,11 @@ export function Models({
       }}
     >
       <p>Activa uno o varios modelos. Cada uno genera su propia capa de propuestas.</p>
+      {cloud && (
+        <small>
+          QDivZero está disponible en Cota local. Su API bloquea las peticiones directas del navegador.
+        </small>
+      )}
       {configs.map((c) => (
         <fieldset key={c.id}>
           <div className="row">
@@ -257,7 +336,7 @@ export function Models({
               }}
             >
               {Object.entries(kinds)
-                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic"].includes(k))
+                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic", "nan"].includes(k))
                 .map(([v, n]) => (
                   <option key={v} value={v}>
                     {n}
@@ -303,10 +382,7 @@ export function Models({
               </>
             ) : (
               <>
-                <label>
-                  Modelo de visión
-                  <input required value={c.model} onChange={(e) => update(c.id, { model: e.target.value })} />
-                </label>
+                <VisionModel config={c} change={(model) => update(c.id, { model })} />
                 {["compatible", "detector"].includes(c.kind) && (
                   <label>
                     URL completa del servicio
@@ -379,7 +455,8 @@ export function Training({
   report,
   prefs,
   cloud,
-}: Feedback & { pid: number; listing: Listing; prefs: Preferences; cloud: boolean }) {
+  colabCli,
+}: Feedback & { pid: number; listing: Listing; prefs: Preferences; cloud: boolean; colabCli?: boolean }) {
   const [model, setModel] = useState("yolo26n.pt"),
     [epochs, setEpochs] = useState(prefs.epochs),
     [size, setSize] = useState(prefs.size),
@@ -395,6 +472,9 @@ export function Training({
   });
   const [prepared, packageName] = useState("");
   const colab = device === "colab";
+  const [delivery, setDelivery] = useState("notebook");
+  const [consent, setConsent] = useState(false);
+  const direct = colab && !cloud && colabCli && delivery !== "notebook";
   const valid = listing.images.filter((i) => i.reviewed && i.count);
   const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
   if (prepared)
@@ -415,7 +495,7 @@ export function Training({
         e.preventDefault();
         setBusy(true);
         try {
-          if (colab) {
+          if (colab && !direct) {
             const result = await buildPackage(await datasetFile(pid, "yolo"), {
               model,
               epochs,
@@ -427,7 +507,15 @@ export function Training({
             packageName(filename);
             return;
           }
-          await api("train", { project: pid, model, epochs, size, device, options });
+          await api("train", {
+            project: pid,
+            model,
+            epochs,
+            size,
+            device: direct ? delivery : device,
+            options,
+            consent: direct && consent,
+          });
           finish();
         } catch (e) {
           report((e as Error).message);
@@ -442,7 +530,10 @@ export function Training({
             type="button"
             className="outline"
             aria-pressed={!colab}
-            onClick={() => setDevice(prefs.device === "colab" ? "cpu" : prefs.device)}
+            onClick={() => {
+              setConsent(false);
+              setDevice(prefs.device === "colab" ? "cpu" : prefs.device);
+            }}
           >
             <Cpu />
             Este equipo
@@ -461,11 +552,50 @@ export function Training({
           Google Colab
         </button>
       </div>
-      <p>
-        {colab
-          ? "Descarga las imágenes aprobadas, las cajas y los ajustes en un ZIP. Tú decides cuándo subirlo al cuaderno de Google. La GPU depende de la disponibilidad."
-          : "Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente entrenamiento."}
-      </p>
+      {colab && !cloud && colabCli && (
+        <label>
+          Método de conexión
+          <select
+            value={delivery}
+            onChange={(e) => {
+              setDelivery(e.target.value);
+              setConsent(false);
+            }}
+          >
+            <option value="notebook">Cuaderno de Google · ZIP manual</option>
+            <option value="colab-cpu">Desde Cota · CPU de Colab</option>
+            <option value="colab-t4">Desde Cota · GPU NVIDIA T4</option>
+          </select>
+        </label>
+      )}
+      {direct ? (
+        <div className="steps">
+          <strong>CLI de Colab detectada · experimental</strong>
+          <p>
+            Comprueba el acceso de Google con <code>colab usage</code> en Terminal. Deja Cota local en marcha.
+            Los pesos y las métricas volverán a Actividad.
+          </p>
+          <small>
+            Solo pesos iniciales oficiales. Máximo 160 MiB. La disponibilidad y el consumo dependen de tu
+            cuenta.
+          </small>
+        </div>
+      ) : (
+        <p>
+          {colab
+            ? "Descarga las imágenes aprobadas, las cajas y los ajustes en un ZIP. Tú decides cuándo subirlo al cuaderno de Google. La GPU depende de la disponibilidad."
+            : "Se guardará una copia de la versión aprobada. Las revisiones posteriores se aplicarán al siguiente entrenamiento."}
+        </p>
+      )}
+      {colab && (cloud || !colabCli) && (
+        <small>
+          Para lanzar el entrenamiento sin salir del estudio, abre Cota local con la{" "}
+          <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
+            CLI oficial de Colab
+          </a>{" "}
+          instalada.
+        </small>
+      )}
       <label>
         Modelo inicial
         <select value={model} onChange={(e) => setModel(e.target.value)}>
@@ -557,9 +687,22 @@ export function Training({
           partición en el editor.
         </p>
       )}
-      <button className="primary" type="submit" disabled={!ready || busy}>
+      {direct && (
+        <label className="consent warning">
+          <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+          Autorizo enviar las imágenes aprobadas, las etiquetas y los ajustes a Google y usar{" "}
+          {delivery === "colab-t4" ? "una GPU T4" : "CPU"} de mi cuenta. Puede consumir unidades de cómputo.
+        </label>
+      )}
+      <button className="primary" type="submit" disabled={!ready || busy || (direct && !consent)}>
         <Check />
-        {busy ? "Preparando…" : colab ? "Preparar ZIP para Colab" : "Iniciar entrenamiento"}
+        {busy
+          ? "Preparando…"
+          : direct
+            ? "Entrenar en Google Colab"
+            : colab
+              ? "Preparar ZIP para Colab"
+              : "Iniciar entrenamiento"}
       </button>
     </form>
   );

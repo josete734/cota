@@ -19,8 +19,8 @@ Cota organiza tus proyectos de detección de objetos. Puedes revisar las propues
 | --- | --- | --- |
 | Acceso | Cuenta Cometa con GitHub o Google | Sin cuenta |
 | Datos | En el navegador por cuenta y equipo | En una carpeta local con SQLite |
-| Autoetiquetado | OpenAI, Gemini y Claude desde la pestaña | Además YOLO y servicios propios en segundo plano |
-| Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA o Colab |
+| Autoetiquetado | NaN, OpenAI, Gemini y Claude desde la pestaña | También QDivZero, YOLO y servicios propios en segundo plano |
+| Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA, cuaderno o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local) |
 | Copia | Editar proyecto → Descargar copia | Copia del directorio de datos con la app detenida |
 
 En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde Configuración.
@@ -37,7 +37,7 @@ En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar 
 | --- | --- |
 | Entrenar sin preparar archivos | Genera 60 imágenes sintéticas con cuatro clases, anotaciones y tres particiones en un clic. |
 | Trabajar con fotografías | Importa lotes, abre datasets anotados o consulta dos catálogos con filtro CC0 y verificación en origen. |
-| Comparar modelos | Selecciona YOLO, OpenAI, Gemini, Claude o un detector propio. Inspecciona coincidencias, errores y omisiones. |
+| Comparar modelos | Selecciona YOLO, QDivZero, NaN, OpenAI, Gemini, Claude o un detector propio. Inspecciona coincidencias, errores y omisiones. |
 | Revisar la calidad | Consulta cobertura, tamaño, posición, negativas y cajas repetidas. Abre las imágenes señaladas para corregirlas. |
 | Evaluar el detector | Examina las curvas por época, métricas por clase y el resultado sobre una partición de prueba opcional. |
 | Llevarme el trabajo | Descarga anotaciones, pesos, parámetros, métricas y fuentes de las imágenes. |
@@ -116,6 +116,8 @@ Ajusta pesos, tamaño de lote, resolución, dispositivo, épocas, paciencia, sem
 **Autoetiquetar → Añadir modelo** permite preparar hasta seis conexiones por envío. Hay cuatro tareas de predicción simultáneas y un entrenamiento a la vez. Puedes procesar la imagen actual, las pendientes o todo el proyecto. El servidor aplica un límite de espera de 60 segundos en las operaciones de red. Una petición ya enviada puede terminar y conllevar un coste aunque canceles la tarea.
 
 - **YOLO local** permite elegir pesos y confianza mínima.
+- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** en Cota local ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. La clave es de la cuenta de QDivZero. Revisa el plan antes de elegir un identificador `subscription:`, que puede consumir créditos. En la web, la API rechazó la comprobación de origen del navegador (HTTP 403). La web mantiene la conexión directa al proveedor.
+- **[NaN](https://nan.builders/docs/api)** en web y local ofrece siete modelos de visión, empezando por `qwen3.8-flash`. Introduce una clave de inferencia. Cota rechaza los tokens de plataforma y señala si NaN informa de una sustitución de modelo. Para ambos proveedores, **Otro identificador** permite escribir un modelo de imagen compatible con tu cuenta.
 - **OpenAI, Anthropic y Gemini** requieren clave y un identificador de modelo de visión accesible en tu cuenta. Los nombres iniciales son ejemplos editables. Prueba primero una imagen y comprueba la localización.
 - **Compatible con OpenAI** acepta la URL completa de Chat Completions, por ejemplo `http://127.0.0.1:11434/v1/chat/completions` para un modelo de Ollama que entienda imágenes.
 - **Detector HTTP** permite conectar otra arquitectura sin modificar la interfaz. Cota envía un POST JSON con `model`, `labels` e `image` en JPEG base64 sin prefijo. Si indicas una clave, se usa un encabezado Bearer. El detector debe responder con el siguiente esquema.

@@ -26,6 +26,7 @@ def main():
         temp = run/"progress.tmp"
         temp.write_text(str(min(trainer.epoch+1, cfg["epochs"])))
         temp.replace(run/"progress")
+        print(f"\nCOTA_EPOCH={trainer.epoch+1}", flush=True)
     model.add_callback("on_train_epoch_end", progress)
     common = dict(data=str(run/"dataset/data.yaml"), project=str(run), imgsz=cfg["size"],
                   device=cfg["device"], batch=cfg["batch"], workers=0, plots=False, exist_ok=True)

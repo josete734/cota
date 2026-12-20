@@ -19,6 +19,11 @@ const env = {
   },
 };
 const request = (url, options = {}) => worker.fetch(new Request(url, options), env);
+test("The browser can call NaN directly without a generic inference proxy", async () => {
+  const csp = (await request(`${studio}/api/session`)).headers.get("content-security-policy");
+  assert.match(csp, /connect-src [^;]*https:\/\/api\.nan\.builders;/);
+  assert.equal((await request(`${studio}/api/predict`, { method: "POST" })).status, 403);
+});
 test("The bridge is scoped to the Cota prefix and requires a Cometa account", async () => {
   assert.equal((await request(`${app}/api/session`)).status, 403);
   assert.equal((await request(`${studio}/api/catalog`)).status, 401);

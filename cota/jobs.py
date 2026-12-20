@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
+from . import colab
 from .dataset import prepare, validate_training
 from .providers import normalize, predictor
 from .store import Invalid, require
@@ -73,17 +74,20 @@ class Queue:
     def execute(self, job, event, work, args):
         state = "done"
         message = ""
+        cleanup_failed = False
         try:
             if not event.is_set():
                 self.update(job, status="running")
                 state, message = work(job, event, *args)
+        except colab.CleanupError as exc:
+            state, message, cleanup_failed = "error", str(exc), True
         except Invalid as exc:
             state, message = "error", str(exc)
         except Exception as exc:
             state, message = "error", f"Fallo del motor ({type(exc).__name__}). Comprueba la instalación."
         finally:
             with self.lock:
-                if event.is_set():
+                if event.is_set() and not cleanup_failed:
                     state, message = "stopped", "Cancelada"
                 self.update(job, status=state, message=message)
                 del self.events[job]
@@ -124,12 +128,16 @@ class Queue:
                 return "error", error
         return ("error" if failures==len(selected) else "partial" if failures else "done"), last
 
-    def train(self, pid, model, epochs, size, device, options=None):
+    def train(self, pid, model, epochs, size, device, options=None, *, consent=False):
         snapshot = self.ws.snapshot(pid)
         validate_training(snapshot)
         require(model in self.ws.models(), "Pesos no válidos.")
         require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280)
-                and device in ("cpu","mps","0"), "Parámetros de entrenamiento inválidos.")
+                and device in ("cpu","mps","0",*colab.DEVICES), "Parámetros de entrenamiento inválidos.")
+        if device in colab.DEVICES:
+            require(consent is True, "Confirma el envío del conjunto y el uso de cómputo en Google Colab.")
+            require(model in ("yolo26n.pt","yolo11n.pt"), "Colab requiere pesos oficiales.")
+            require(colab.executable(), "No se encuentra la CLI de Google Colab. Usa el cuaderno.")
         params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False)
         if options is not None:
             require(isinstance(options,dict) and set(options)<=set(params),"Opción no admitida.")
@@ -151,9 +159,29 @@ class Queue:
         return self.submit(pid,"train",f"{model} · {size}px · {device}",epochs,self.fit,snapshot,cfg)
 
     def fit(self, job, event, snapshot, cfg):
-        weights = self.weights(cfg["model"])
         run = self.ws.root/"runs"/str(job)
         prepare(snapshot,run/"dataset",self.ws)
+        if cfg["device"] in colab.DEVICES:
+            (run/"config.json").write_text(json.dumps(cfg,indent=2))
+            colab.train(run, cfg, event, lambda **fields: self.update(job, **fields))
+            if event.is_set():
+                return "stopped", "Cancelada"
+        elif self.fit_local(job, event, run, cfg):
+            return "stopped", "Cancelada"
+        best = run/"fit/weights/best.pt"
+        name = f"cota-{job}.pt"
+        target = self.ws.root/"models"/name
+        require(not target.exists(), "Ya hay unos pesos con ese nombre. Se conserva best.pt en runs.")
+        temp = target.with_suffix(".tmp")
+        shutil.copyfile(best, temp)
+        os.replace(temp,target)
+        self.update(job, done=int((run/"progress").read_text()) if (run/"progress").exists() else cfg["epochs"])
+        stats = json.loads((run/"metrics.json").read_text())
+        metrics = " · ".join(f"{key.split('/')[-1]} {value:.3f}" for key,value in stats.items())
+        return "done", f"{name} · {metrics}"
+
+    def fit_local(self, job, event, run, cfg):
+        weights = self.weights(cfg["model"])
         with weights.open("rb") as file:
             cfg["weightsSha256"]=hashlib.file_digest(file,"sha256").hexdigest()
         (run/"config.json").write_text(json.dumps(cfg,indent=2))
@@ -170,7 +198,7 @@ class Queue:
                             process.wait(8)
                         except subprocess.TimeoutExpired:
                             process.kill()
-                        return "stopped", "Cancelada"
+                        return True
                     if (run/"progress").exists():
                         epoch = int((run/"progress").read_text())
                         if epoch != previous:
@@ -180,16 +208,6 @@ class Queue:
                 if process.poll() is None:
                     process.kill()
                 process.wait()
-        best = run/"fit/weights/best.pt"
-        if process.returncode or not best.exists():
-            return "error", f"Consulta runs/{job}/train.log. Comprueba el dispositivo y la memoria."
-        name = f"cota-{job}.pt"
-        target = self.ws.root/"models"/name
-        require(not target.exists(), "Ya hay unos pesos con ese nombre. Se conserva best.pt en runs.")
-        temp = target.with_suffix(".tmp")
-        shutil.copyfile(best, temp)
-        os.replace(temp,target)
-        self.update(job, done=int((run/"progress").read_text()) if (run/"progress").exists() else cfg["epochs"])
-        stats = json.loads((run/"metrics.json").read_text())
-        metrics = " · ".join(f"{key.split('/')[-1]} {value:.3f}" for key,value in stats.items())
-        return "done", f"{name} · {metrics}"
+        require(not process.returncode and (run/"fit/weights/best.pt").exists(),
+                f"Consulta runs/{job}/train.log. Comprueba el dispositivo y la memoria.")
+        return False
