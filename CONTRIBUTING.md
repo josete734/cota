@@ -1,6 +1,6 @@
 # Contributing to Cota
 
-Start with the [source installation](README.md#build-from-source). Use one branch per change. Describe the user-visible problem, how to reproduce it and what you checked.
+Start with the [source installation](README.md#build-from-source) and the [community code of conduct](CODE_OF_CONDUCT.md). Use one branch per change. Describe the user-visible problem, how to reproduce it and what you checked.
 
 ## Development loop
 
