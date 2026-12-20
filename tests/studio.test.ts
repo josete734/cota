@@ -47,6 +47,32 @@ describe("browser vision providers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+  it("only sends QDivZero to the session-bound relay after explicit approval", async () => {
+    const config = { ...nan, kind: "qdivzero" as const, model: "unlimited:qwen/qwen-3.8-27b" };
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ boxes: [{ label: "Ave", box_2d: [200, 100, 600, 400] }] }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await expect(askModel(config, p.labels, await photo(), signal)).rejects.toThrow("Confirma");
+    expect(() => validateService({ ...config, model: "../bad" }, true)).toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await askModel(config, p.labels, await photo(), signal, true)).toEqual(image.boxes);
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe("/api/qdivzero");
+    expect(init).toMatchObject({
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      headers: { Authorization: "Bearer sk-example", "X-Cota-Relay": "qdivzero" },
+    });
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: config.model,
+      labels: ["Ave", "Gato"],
+      image: "anBlZy10ZXN0",
+    });
+    vi.stubGlobal("fetch", async () => new Response("private", { status: 401 }));
+    await expect(askModel(config, p.labels, await photo(), signal, true)).rejects.toThrow("sesión de Cota");
+  });
   it("uses NaN directly, omits cookies and separates the key from the prompt", async () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
       Response.json({

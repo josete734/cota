@@ -20,7 +20,13 @@ El navegador puede liberar espacio y los perfiles privados descartan datos al ce
 
 ## Etiquetar
 
-Puedes dibujar cajas, revisar propuestas y consultar los catálogos de la [biblioteca](FUENTES.md). Las búsquedas y descargas públicas pasan por Cloudflare para validar la procedencia. Las fotos personales se procesan en el navegador. Si eliges un modelo externo, la pestaña envía una copia de hasta 1.800 px y las clases directamente al proveedor elegido. Usa claves propias restringidas, controla el coste y prueba una imagen antes del lote. La compatibilidad desde el navegador depende de las políticas de cada API. Usa la versión local para conectar tus propios endpoints, ejecutar YOLO sin subir imágenes o dejar la cola en marcha al cerrar la pestaña.
+Puedes dibujar cajas, revisar propuestas y consultar los catálogos de la [biblioteca](FUENTES.md). Las búsquedas y descargas públicas pasan por Cloudflare para validar la procedencia. Las fotos del proyecto se guardan en el navegador. **Autoetiquetar** prepara una copia JPEG de hasta 1.800 px por imagen y envía los nombres de las clases. Prueba una imagen antes de lanzar un lote de pago.
+
+- **NaN, OpenAI, Gemini y Anthropic** reciben las solicitudes directamente desde la pestaña. NaN requiere una clave de inferencia.
+- **QDivZero** requiere reenvío en la web porque su API rechaza la conexión directa del navegador. Antes de iniciar cada lote revisa el recuento y marca la autorización. Cambiar el modelo, la selección o la clave desactiva el permiso. Si no autorizas el reenvío, desactiva QDivZero para usar los demás modelos o usa Cota local.
+- El Worker de Cota en Cloudflare comprueba tu sesión y reenvía a QDivZero la copia, las clases, el modelo y tu clave. El Worker no almacena ni registra esos datos. Acepta hasta 8 MiB por petición, incluido el JPEG en base64. Devuelve únicamente las detecciones validadas. El tratamiento posterior en QDivZero depende de las condiciones del proveedor.
+
+Las claves se mantienen en memoria y se olvidan al recargar la página. Usa la versión local para conectar tus propios endpoints, ejecutar YOLO sin subir imágenes o dejar la cola en marcha al cerrar la pestaña.
 
 ## Entrenar con Colab
 

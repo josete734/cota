@@ -15,7 +15,7 @@ const valid = (url, hosts) => {
 async function get(url) {
   const r = await fetch(url, {
     headers: { "User-Agent": "CotaStudio/0.3 (https://github.com/josete734/cota)" },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(14000),
   });
   if (!r.ok) throw Error("Catalog request failed");

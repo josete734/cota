@@ -19,7 +19,7 @@ Cota organiza tus proyectos de detección de objetos. Puedes revisar las propues
 | --- | --- | --- |
 | Acceso | Cuenta Cometa con GitHub o Google | Sin cuenta |
 | Datos | En el navegador por cuenta y equipo | En una carpeta local con SQLite |
-| Autoetiquetado | NaN, OpenAI, Gemini y Claude desde la pestaña | También QDivZero, YOLO y servicios propios en segundo plano |
+| Autoetiquetado | NaN, OpenAI, Gemini y Claude directos. QDivZero con reenvío opcional | Conexiones directas, YOLO y servicios propios en segundo plano |
 | Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA, cuaderno o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local) |
 | Copia | Editar proyecto → Descargar copia | Copia del directorio de datos con la app detenida |
 
@@ -116,7 +116,7 @@ Ajusta pesos, tamaño de lote, resolución, dispositivo, épocas, paciencia, sem
 **Autoetiquetar → Añadir modelo** permite preparar hasta seis conexiones por envío. Hay cuatro tareas de predicción simultáneas y un entrenamiento a la vez. Puedes procesar la imagen actual, las pendientes o todo el proyecto. El servidor aplica un límite de espera de 60 segundos en las operaciones de red. Una petición ya enviada puede terminar y conllevar un coste aunque canceles la tarea.
 
 - **YOLO local** permite elegir pesos y confianza mínima.
-- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** en Cota local ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. La clave es de la cuenta de QDivZero. Revisa el plan antes de elegir un identificador `subscription:`, que puede consumir créditos. En la web, la API rechazó la comprobación de origen del navegador (HTTP 403). La web mantiene la conexión directa al proveedor.
+- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. Revisa tu plan antes de elegir un identificador `subscription:`, que puede consumir créditos. La edición local conecta directamente. En la web, la API rechazó la comprobación de origen del navegador (HTTP 403). Puedes [autorizar el reenvío por Cloudflare](docs/WEB.md#etiquetar) para cada lote. El Worker de Cota recibe temporalmente la imagen, las clases y la clave y los reenvía a QDivZero sin guardarlos.
 - **[NaN](https://nan.builders/docs/api)** en web y local ofrece siete modelos de visión, empezando por `qwen3.8-flash`. Introduce una clave de inferencia. Cota rechaza los tokens de plataforma y señala si NaN informa de una sustitución de modelo. Para ambos proveedores, **Otro identificador** permite escribir un modelo de imagen compatible con tu cuenta.
 - **OpenAI, Anthropic y Gemini** requieren clave y un identificador de modelo de visión accesible en tu cuenta. Los nombres iniciales son ejemplos editables. Prueba primero una imagen y comprueba la localización.
 - **Compatible con OpenAI** acepta la URL completa de Chat Completions, por ejemplo `http://127.0.0.1:11434/v1/chat/completions` para un modelo de Ollama que entienda imágenes.

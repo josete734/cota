@@ -1,4 +1,5 @@
 import { catalog } from "./catalog.mjs";
+import { qdivzero } from "./qdivzero.mjs";
 
 const APP = "https://app.cometapp.org",
   STUDIO = "https://entrena.cometapp.org";
@@ -117,6 +118,18 @@ async function route(req, env) {
       exp: Date.now() + 8 * 3600000,
     });
     return go(`${STUDIO}/`, set(stateCookie, "", 0), set(sessionCookie, session, 28800));
+  }
+  if (path === "/api/qdivzero") {
+    if (
+      req.method !== "POST" ||
+      searchParams.size ||
+      req.headers.get("Origin") !== STUDIO ||
+      req.headers.get("X-Cota-Relay") !== "qdivzero"
+    )
+      return deny();
+    if (!(await verify(env, cookie(req, sessionCookie), "studio")))
+      return new Response(null, { status: 401 });
+    return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
   if (path === "/auth/logout") return go(`${STUDIO}/`, set(sessionCookie, "", 0));

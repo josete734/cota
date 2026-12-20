@@ -1053,6 +1053,35 @@ dialog[open] {
 .steps a.outline {
   color: var(--accent);
 }
+dialog small a {
+  color: var(--accentText);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.relayNotice {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #edcd93;
+  border-radius: 12px;
+  padding: 15px;
+  background: #fffaef;
+  color: #744912;
+}
+.relayNotice strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.relayNotice p,
+.relayNotice small {
+  color: inherit;
+  margin: 0;
+}
+.relayNotice label {
+  border-top: 1px solid #edcd93;
+  padding-top: 12px;
+  font-weight: 650;
+}
 .filePick {
   display: inline-flex;
   flex-direction: row;

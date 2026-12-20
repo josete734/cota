@@ -278,40 +278,43 @@ export function Models({
   configs: Config[];
   setConfigs: (cfg: Config[]) => void;
   listing: Listing;
-  start: (scope: string) => Promise<void>;
+  start: (scope: string, relayCount: number) => Promise<void>;
   hasPhoto: boolean;
 }) {
   const [scope, setScope] = useState(hasPhoto ? "current" : "pending");
   const [busy, setBusy] = useState(false);
   const enabled = configs.filter((c) => c.enabled);
   const external = enabled.filter((c) => c.kind !== "yolo");
+  const relays = cloud ? enabled.filter((c) => c.kind === "qdivzero").length : 0;
+  const [authorizedCount, authorize] = useState(0);
   const count =
     scope === "current"
       ? Number(hasPhoto)
       : scope === "all"
         ? listing.images.length
         : listing.images.filter((i) => !i.reviewed).length;
+  function changeConfigs(next: Config[]) {
+    authorize(0);
+    setConfigs(next);
+  }
   function update(id: string, patch: Partial<Config>) {
-    setConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    changeConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (relays && authorizedCount !== count) return;
+        authorize(0);
         setBusy(true);
         try {
-          await start(scope);
+          await start(scope, relays ? authorizedCount : 0);
         } finally {
           setBusy(false);
         }
       }}
     >
       <p>Activa uno o varios modelos. Cada uno genera su propia capa de propuestas.</p>
-      {cloud && (
-        <small>
-          QDivZero está disponible en Cota local. Su API bloquea las peticiones directas del navegador.
-        </small>
-      )}
       {configs.map((c) => (
         <fieldset key={c.id}>
           <div className="row">
@@ -336,7 +339,7 @@ export function Models({
               }}
             >
               {Object.entries(kinds)
-                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic", "nan"].includes(k))
+                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic", "nan", "qdivzero"].includes(k))
                 .map(([v, n]) => (
                   <option key={v} value={v}>
                     {n}
@@ -347,7 +350,7 @@ export function Models({
               <button
                 type="button"
                 title="Quitar conexión"
-                onClick={() => setConfigs(configs.filter((x) => x.id !== c.id))}
+                onClick={() => changeConfigs(configs.filter((x) => x.id !== c.id))}
               >
                 <Trash2 />
               </button>
@@ -415,7 +418,7 @@ export function Models({
           type="button"
           className="outline"
           onClick={() =>
-            setConfigs([
+            changeConfigs([
               ...configs,
               { ...initial, id: crypto.randomUUID(), kind: "openai", model: examples.openai },
             ])
@@ -427,20 +430,58 @@ export function Models({
       )}
       <label>
         Procesar
-        <select value={scope} onChange={(e) => setScope(e.target.value)}>
+        <select
+          value={scope}
+          onChange={(e) => {
+            authorize(0);
+            setScope(e.target.value);
+          }}
+        >
           {hasPhoto && <option value="current">Imagen actual</option>}
           <option value="pending">Todas las pendientes</option>
           <option value="all">Todo el proyecto</option>
         </select>
       </label>
-      {external.length > 0 && (
-        <p className="warning">
-          Se enviarán copias de las imágenes y clases a los servicios elegidos.{" "}
-          {cloud ? "La conexión se hace desde el navegador. Usa una clave propia y restringida." : ""} Puede
-          haber costes. Las claves se olvidan al recargar la página.
-        </p>
+      {relays > 0 ? (
+        <section className="relayNotice">
+          <strong>
+            <Cloud />
+            QDivZero vía Cloudflare
+          </strong>
+          <p>
+            El Worker de Cota reenviará a QDivZero una copia de cada imagen, las clases y tu clave API. El
+            Worker no guarda estos datos. El proveedor puede cobrar por cada petición.
+          </p>
+          {external.length > relays && (
+            <p>Los demás proveedores recibirán las imágenes y clases directamente desde el navegador.</p>
+          )}
+          <label className="consent">
+            <input
+              type="checkbox"
+              required
+              disabled={!count || busy}
+              checked={count > 0 && authorizedCount === count}
+              onChange={(e) => authorize(e.target.checked ? count : 0)}
+            />
+            Autorizo este envío de {count} {count === 1 ? "imagen" : "imágenes"} · {count * relays}{" "}
+            {count * relays === 1 ? "petición" : "peticiones"} a QDivZero
+          </label>
+          <small>En Cota local puedes conectar directamente con QDivZero.</small>
+        </section>
+      ) : (
+        external.length > 0 && (
+          <p className="warning">
+            Se enviarán copias de las imágenes y clases a los servicios elegidos.{" "}
+            {cloud ? "La conexión se hace desde el navegador. Usa una clave propia y restringida." : ""} Puede
+            haber costes. Las claves se olvidan al recargar la página.
+          </p>
+        )
       )}
-      <button className="primary" disabled={busy || !enabled.length || !count} type="submit">
+      <button
+        className="primary"
+        disabled={busy || !enabled.length || !count || (relays > 0 && authorizedCount !== count)}
+        type="submit"
+      >
         <Scan />
         Autoetiquetar · {count} × {enabled.length}
       </button>

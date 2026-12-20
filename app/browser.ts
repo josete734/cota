@@ -382,6 +382,7 @@ type Payload = {
   reviewed: boolean;
   split: Split;
   configs: Config[];
+  relayCount?: number;
   scope: string;
   job: number;
   provider: string;
@@ -398,7 +399,8 @@ async function predict(args: Payload, data: RecordSet) {
       (args.scope === "current" ? i.id === args.id : args.scope === "all" || !i.reviewed),
   );
   check(selected.length && args.configs.length && args.configs.length <= 6, "Sin imágenes o modelos.");
-  args.configs.forEach(validateService);
+  const authorized = args.relayCount === selected.length;
+  for (const config of args.configs) validateService(config, authorized);
   const ids = await update((d) =>
     args.configs.map((c) => {
       const id = d.next++;
@@ -434,7 +436,7 @@ async function predict(args: Payload, data: RecordSet) {
         try {
           const bitmap = await createImageBitmap(await readImage(image.id));
           try {
-            boxes = await askModel(c, p.labels, await jpeg(bitmap, 1800), controller.signal);
+            boxes = await askModel(c, p.labels, await jpeg(bitmap, 1800), controller.signal, authorized);
           } finally {
             bitmap.close();
           }

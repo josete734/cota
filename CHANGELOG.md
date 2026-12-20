@@ -1,8 +1,8 @@
 # Cota 0.4.0
 
-- Autoetiquetado con NaN en la web y en local, y con QDivZero en local. Trece opciones de visión, identificadores editables y comparación por capas.
+- Autoetiquetado con NaN y QDivZero en la web y en local. Trece opciones de visión, identificadores editables y comparación por capas.
 - Entrenamiento experimental en Google Colab desde Cota local con la CLI oficial, CPU o T4, confirmación por tarea y vuelta de pesos y métricas a Actividad.
-- El cuaderno de Colab sigue disponible en ambos modos. Las conexiones de IA se hacen directamente con cada proveedor.
+- El cuaderno de Colab sigue disponible en ambos modos. QDivZero en la web solicita permiso por lote para reenviar la imagen, las clases y la clave mediante Cloudflare. La edición local y los demás proveedores web conectan directamente.
 
 ## 0.3.0
 

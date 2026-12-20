@@ -286,9 +286,15 @@ export default function Page() {
       setBusy(false);
     }
   }
-  async function start(scope: string) {
+  async function start(scope: string, relayCount: number) {
     try {
-      await api("predict", { project: pid, id, configs: configs.filter((c) => c.enabled), scope });
+      await api("predict", {
+        project: pid,
+        id,
+        configs: configs.filter((c) => c.enabled),
+        scope,
+        relayCount,
+      });
       finish();
       setNotice("Autoetiquetado iniciado. Sigue el progreso en Actividad.");
     } catch (e) {

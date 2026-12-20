@@ -73,3 +73,107 @@ test("The short-lived handoff requires same-browser state and the Cometa origin"
     false,
   );
 });
+
+async function studioCookie() {
+  const start = await request(`${studio}/auth/continue`);
+  const page = await request(start.headers.get("location"), {
+    headers: { Cookie: "cometa_session=synthetic" },
+  });
+  const grant = (await page.text()).match(/name="grant" value="([^"]+)"/)[1];
+  const result = await request(`${studio}/auth/confirm`, {
+    method: "POST",
+    headers: { Origin: app, Cookie: start.headers.get("set-cookie").split(";")[0] },
+    body: new URLSearchParams({ grant }),
+  });
+  return result.headers.getSetCookie()[1].split(";")[0];
+}
+const sample = { model: "unlimited:qwen/qwen-3.8-27b", labels: ["Ave"], image: "/9j/2Q==" };
+function relay(Cookie, payload = sample, headers = {}) {
+  return request(`${studio}/api/qdivzero`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: studio,
+      Cookie,
+      "X-Cota-Relay": "qdivzero",
+      Authorization: "Bearer synthetic",
+      ...headers,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+test("QDivZero requires an authenticated same-origin opt-in and accepts a bounded image task only", async (t) => {
+  const outbound = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 500 }));
+  const cookie = await studioCookie();
+  assert.equal((await request(`${studio}/api/qdivzero`)).status, 403);
+  assert.equal((await relay("")).status, 401);
+  assert.equal((await relay(cookie, sample, { Origin: app })).status, 403);
+  assert.equal((await relay(cookie, sample, { "X-Cota-Relay": "" })).status, 403);
+  assert.equal((await relay(cookie, sample, { Authorization: "" })).status, 400);
+  assert.equal((await relay(cookie, sample, { "Content-Type": "text/plain" })).status, 400);
+  for (const patch of [
+    { url: "https://invalid.test" },
+    { messages: [] },
+    { model: "../bad" },
+    { labels: [] },
+    { labels: [""] },
+    { image: "not-jpeg" },
+  ]) {
+    assert.equal((await relay(cookie, { ...sample, ...patch })).status, 400);
+  }
+  assert.equal((await relay(cookie, sample, { "Content-Length": String(8 * 1024 ** 2 + 1) })).status, 413);
+  assert.equal((await relay(cookie, { ...sample, image: `/9j/${"a".repeat(8 * 1024 ** 2)}` })).status, 413);
+  assert.equal(outbound.mock.callCount(), 0);
+});
+test("QDivZero receives the selected model, image and inference key without Cometa cookies", async (t) => {
+  const cookie = await studioCookie();
+  const box = { label: "Ave", box_2d: [200, 100, 600, 400] };
+  const outbound = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      {
+        private: "sensitive",
+        choices: [
+          { message: { content: JSON.stringify([{ ...box, comment: "hidden" }]), reasoning: "hidden" } },
+        ],
+      },
+      { headers: { "Set-Cookie": "leak=1" } },
+    ),
+  );
+  const result = await relay(cookie);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { boxes: [box] });
+  assert.equal(result.headers.get("set-cookie"), null);
+  assert.match(result.headers.get("cache-control"), /no-store/);
+  assert.equal(outbound.mock.callCount(), 1);
+  const [url, init] = outbound.mock.calls[0].arguments;
+  assert.equal(url, "https://api.qdiv0.com/v1/chat/completions");
+  assert.equal(init.redirect, "manual");
+  assert.equal(init.cache, "no-store");
+  assert.equal(init.headers.Authorization, "Bearer synthetic");
+  assert.deepEqual([...new Headers(init.headers).keys()], ["authorization", "content-type", "user-agent"]);
+  const body = JSON.parse(init.body);
+  assert.equal(body.model, sample.model);
+  assert.match(body.messages[0].content[0].text, /Ave/);
+  assert.equal(body.messages[0].content[1].image_url.url, `data:image/jpeg;base64,${sample.image}`);
+  assert.doesNotMatch(init.body, /synthetic|__Host-cota/);
+});
+test("Provider errors, unknown labels, invalid boxes and incomplete replies never reach the browser", async (t) => {
+  const cookie = await studioCookie();
+  const replies = [
+    new Response("sensitive", { status: 401 }),
+    new Response("sensitive", { status: 429 }),
+    new Response("sensitive", { status: 302, headers: { location: "https://invalid.test" } }),
+    new Response("invalid"),
+    Response.json({ choices: [{ finish_reason: "length", message: { content: "[]" } }] }),
+    ...[
+      { label: "hidden", box_2d: [0, 0, 20, 20] },
+      { label: "Ave", box_2d: [0, 0, 1001, 20] },
+    ].map((box) => Response.json({ choices: [{ message: { content: JSON.stringify([box]) } }] })),
+  ];
+  t.mock.method(globalThis, "fetch", async () => replies.shift());
+  for (const status of [403, 429, 502, 502, 502, 502, 502]) {
+    const response = await relay(cookie);
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), "");
+  }
+});
