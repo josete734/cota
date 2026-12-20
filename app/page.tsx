@@ -5,18 +5,17 @@ import {
   Check,
   ChevronDown,
   Circle,
+  Command as CommandIcon,
   Database,
   Download,
   Images,
   LayoutGrid,
-  LibraryBig,
   LoaderCircle,
   PanelLeft,
   Plus,
   Scan,
   Search,
   Settings,
-  Settings2,
   Square,
   Upload,
   X,
@@ -35,11 +34,21 @@ import {
   states,
 } from "./domain";
 import { Editor } from "./editor";
-import { ImportForm, Modal, Models, ProjectForm, Training } from "./forms";
+import {
+  type CommandAction,
+  CommandMenu,
+  ImportForm,
+  Modal,
+  Models,
+  PartitionForm,
+  ProjectForm,
+  ShortcutGuide,
+  Training,
+} from "./forms";
 import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
-import { Metrics } from "./metrics";
+import { Metrics, RunComparison } from "./metrics";
 import { PhotoImage } from "./photo";
 import { defaultModel, defaults, type Preferences, readPreferences } from "./preferences";
 
@@ -53,6 +62,9 @@ const titles = {
   upload: "Importar imágenes",
   models: "Modelos de IA",
   train: "Entrenar con YOLO",
+  partition: "Repartir dataset",
+  commands: "Herramientas y comandos",
+  shortcuts: "Atajos de teclado",
 };
 const blank: Listing = { jobs: [], models: ["yolo26n.pt"], images: [] };
 
@@ -79,6 +91,8 @@ export default function Page() {
   const [notice, setNotice] = useState("");
   const [query, search] = useState("");
   const [filter, setFilter] = useState("all");
+  const [splitFilter, setSplitFilter] = useState("all");
+  const [jobFilter, setJobFilter] = useState("all");
   const [showQueue, toggle] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [revision, reload] = useState(0);
@@ -96,8 +110,21 @@ export default function Page() {
   const current = images.find((i) => i.id === id);
   const visible = images.filter(
     (i) =>
-      (filter === "all" || (filter === "pending" ? !i.reviewed : !!i.reviewed)) &&
-      i.name.toLowerCase().includes(query.toLowerCase()),
+      (filter === "all" ||
+        (filter === "pending" && !i.reviewed) ||
+        (filter === "approved" && !!i.reviewed) ||
+        (filter === "draft" && !i.reviewed && i.count > 0) ||
+        (filter === "ai" && i.predictions > 0) ||
+        (filter === "negative" && !!i.reviewed && !i.count)) &&
+      (splitFilter === "all" || i.split === splitFilter) &&
+      `${i.name} ${i.batch}`.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const visibleJobs = jobs.filter(
+    (j) =>
+      jobFilter === "all" ||
+      (jobFilter === "active" && pending(j)) ||
+      (jobFilter === "issues" && (j.status === "error" || j.status === "partial" || j.errors > 0)) ||
+      j.kind === jobFilter,
   );
   const index = images.findIndex((i) => i.id === id);
   function leave() {
@@ -120,6 +147,8 @@ export default function Page() {
     choosePhoto(undefined, true);
     search("");
     setFilter("all");
+    setSplitFilter("all");
+    setJobFilter("all");
     report("");
     setNotice("");
   }
@@ -301,7 +330,120 @@ export default function Page() {
       report((e as Error).message);
     }
   }
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === "k") {
+        event.preventDefault();
+        setModal((current) => (current === "commands" ? undefined : "commands"));
+        return;
+      }
+      if ((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable=true]")) return;
+      if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setModal("shortcuts");
+      }
+    }
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  });
   const feedback = { finish, report };
+  const actions: CommandAction[] = [
+    ...(project
+      ? [
+          {
+            id: "home",
+            title: "Volver a todos los proyectos",
+            detail: "Buscar, crear o cambiar de proyecto",
+            run: goHome,
+          },
+          {
+            id: "review",
+            title: "Revisar la siguiente imagen pendiente",
+            detail: `${images.filter((i) => !i.reviewed).length} pendientes`,
+            run: () => {
+              const next = images.find((i) => !i.reviewed);
+              if (next) choosePhoto(next.id);
+              else setNotice("No quedan imágenes pendientes.");
+            },
+          },
+          ...tabs.map((name) => ({
+            id: `tab-${name}`,
+            title: `Ir a ${name}`,
+            detail: name === "Actividad" && active.length ? `${active.length} tareas activas` : "Sección",
+            run: () => {
+              if (leave()) {
+                markDirty(false);
+                setTab(name);
+                reload((n) => n + 1);
+              }
+            },
+          })),
+          { id: "upload", title: "Importar imágenes", detail: "JPG, PNG o WebP", run: () => open("upload") },
+          { id: "zip", title: "Importar dataset ZIP", detail: "YOLO o COCO", run: () => open("zip") },
+          {
+            id: "library",
+            title: "Buscar en la biblioteca CC0",
+            detail: "Commons y The Met",
+            run: () => open("library"),
+          },
+          {
+            id: "labels",
+            title: "Editar clases y alias",
+            detail: `${labels.length} clases`,
+            run: () => open("labels"),
+          },
+          {
+            id: "models",
+            title: "Configurar autoetiquetado",
+            detail: "Comparar varios modelos",
+            run: () => open("models"),
+          },
+          {
+            id: "train",
+            title: "Entrenar con YOLO",
+            detail: "Local o Google Colab",
+            run: () => open("train"),
+          },
+          {
+            id: "partition",
+            title: "Repartir dataset",
+            detail: "Entrenamiento, validación y prueba",
+            run: () => open("partition"),
+          },
+        ]
+      : [
+          {
+            id: "create",
+            title: "Crear un proyecto",
+            detail: "Nombre, clases y alias",
+            run: () => open("create"),
+          },
+          {
+            id: "sample",
+            title: "Crear el ejemplo de 60 imágenes",
+            detail: "Listo para entrenar",
+            run: () => void demo(true),
+          },
+        ]),
+    {
+      id: "settings",
+      title: "Abrir configuración",
+      detail: "Apariencia y valores por defecto",
+      run: () => open("settings"),
+    },
+    {
+      id: "shortcuts",
+      title: "Ver atajos de teclado",
+      detail: "⌘K para abrir este menú",
+      run: () => open("shortcuts"),
+    },
+  ];
+  function runAction(action: CommandAction) {
+    setModal(undefined);
+    report("");
+    action.run();
+  }
   if (!ready)
     return (
       <main className="loading">
@@ -376,13 +518,10 @@ export default function Page() {
             })}
           </nav>
           <div className="grow" />
-          <button type="button" title="Biblioteca de imágenes" onClick={() => open("library")}>
-            <LibraryBig />
-            <span className="wide">Biblioteca</span>
-          </button>
-          <button type="button" title="Clases y alias" onClick={() => open("labels")}>
-            <Settings2 />
-            <span className="wide">Clases</span>
+          <button type="button" title="Herramientas y comandos (⌘K)" onClick={() => open("commands")}>
+            <CommandIcon />
+            <span className="wide">Herramientas</span>
+            <kbd>⌘K</kbd>
           </button>
           <button
             type="button"
@@ -462,16 +601,48 @@ export default function Page() {
                   onChange={(e) => search(e.target.value)}
                 />
               </div>
-              <select
-                className="w-full"
-                aria-label="Filtrar por estado"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                <option value="all">Todas</option>
-                <option value="pending">Pendientes</option>
-                <option value="approved">Aprobadas</option>
-              </select>
+              <div className="queueFilters">
+                <select
+                  aria-label="Filtrar por estado"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                >
+                  <option value="all">Todos los estados</option>
+                  <option value="pending">Pendientes</option>
+                  <option value="approved">Aprobadas</option>
+                  <option value="draft">Borradores</option>
+                  <option value="ai">Con propuestas de IA</option>
+                  <option value="negative">Negativas</option>
+                </select>
+                <select
+                  aria-label="Filtrar por partición"
+                  value={splitFilter}
+                  onChange={(e) => setSplitFilter(e.target.value)}
+                >
+                  <option value="all">Todas las particiones</option>
+                  <option value="train">Entrenamiento</option>
+                  <option value="val">Validación</option>
+                  <option value="test">Prueba</option>
+                </select>
+              </div>
+              <div className="row queueMeta">
+                <small>
+                  {visible.length} de {images.length} imágenes
+                </small>
+                {(query || filter !== "all" || splitFilter !== "all") && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      search("");
+                      setFilter("all");
+                      setSplitFilter("all");
+                    }}
+                  >
+                    Limpiar filtros
+                  </button>
+                )}
+              </div>
             </div>
             <div className="scroll">
               {visible.map((item) => (
@@ -498,7 +669,23 @@ export default function Page() {
                   {item.reviewed ? <Check className="ok" /> : <Circle className="muted" />}
                 </button>
               ))}
-              {!visible.length && !!images.length && <p className="p-4">Sin coincidencias.</p>}
+              {!visible.length && !!images.length && (
+                <div className="queueEmpty">
+                  <Search />
+                  <p>Sin coincidencias con estos filtros.</p>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      search("");
+                      setFilter("all");
+                      setSplitFilter("all");
+                    }}
+                  >
+                    Mostrar todas
+                  </button>
+                </div>
+              )}
             </div>
             <button type="button" className="outline import" onClick={() => open("upload")}>
               <Plus />
@@ -547,15 +734,33 @@ export default function Page() {
         />
       ) : (
         <main className="page">
-          <h1>Actividad</h1>
-          <p>
-            {session.cloud
-              ? "El etiquetado web necesita esta pestaña abierta. El entrenamiento se ejecuta en tu cuaderno de Google."
-              : "Las tareas locales continúan con el navegador cerrado mientras el servicio siga activo."}
-          </p>
+          <div className="row wrap head">
+            <div>
+              <h1>Actividad</h1>
+              <p className="activityIntro">
+                {session.cloud
+                  ? "El etiquetado web necesita esta pestaña abierta. El entrenamiento se ejecuta en tu cuaderno de Google."
+                  : "Las tareas locales continúan con el navegador cerrado mientras el servicio siga activo."}
+              </p>
+            </div>
+            <div className="grow" />
+            <select
+              aria-label="Filtrar actividad"
+              value={jobFilter}
+              onChange={(e) => setJobFilter(e.target.value)}
+            >
+              <option value="all">Toda la actividad · {jobs.length}</option>
+              <option value="active">En curso · {active.length}</option>
+              <option value="train">Entrenamientos</option>
+              <option value="predict">Autoetiquetado</option>
+              <option value="issues">Con errores o avisos</option>
+            </select>
+          </div>
           <ColabResults project={project} account={session.account} key={project.id} />
+          <RunComparison key={project.id} pid={project.id} jobs={jobs} />
           {!jobs.length && <p>Todavía no hay tareas en este proyecto.</p>}
-          {jobs.map((j) => (
+          {!!jobs.length && !visibleJobs.length && <p>No hay tareas con este filtro.</p>}
+          {visibleJobs.map((j) => (
             <article className="job" key={j.id}>
               <div className="row wrap">
                 <small>#{j.id}</small>
@@ -605,6 +810,8 @@ export default function Page() {
               {error}
             </p>
           )}
+          {modal === "commands" && <CommandMenu actions={actions} choose={runAction} />}
+          {modal === "shortcuts" && <ShortcutGuide />}
           {modal === "settings" && <PreferencesForm value={prefs} session={session} save={saveSettings} />}
           {(modal === "create" || modal === "labels") && (
             <ProjectForm {...feedback} project={modal === "labels" ? project : undefined} />
@@ -634,6 +841,7 @@ export default function Page() {
               start={start}
             />
           )}
+          {modal === "partition" && pid && <PartitionForm {...feedback} pid={pid} images={images} />}
           {modal === "train" && pid && (
             <Training
               {...feedback}

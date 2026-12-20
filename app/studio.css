@@ -1166,3 +1166,362 @@ dialog small a {
     flex: 1;
   }
 }
+
+/* Workflow tools: one quiet command surface across the studio. */
+.top kbd {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 500;
+}
+dialog:has(.commandMenu) {
+  width: min(620px, 94vw);
+}
+dialog:has(.shortcutGuide),
+dialog:has(.presetField) {
+  width: min(700px, 94vw);
+}
+.commandMenu {
+  display: grid;
+  gap: 12px;
+}
+.commandSearch {
+  min-height: 48px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding-inline: 12px;
+}
+.commandSearch input {
+  font-size: 16px;
+}
+.commandSearch kbd,
+.commandHint {
+  color: var(--faint);
+  font-size: 11px;
+}
+.commandResults {
+  display: grid;
+  gap: 3px;
+  max-height: min(52dvh, 440px);
+  overflow-y: auto;
+  padding: 3px;
+}
+.commandResults > button {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 52px;
+  padding: 9px 12px;
+  text-align: left;
+  border: 1px solid transparent;
+}
+.commandResults > button > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.commandResults > button > svg {
+  margin-left: auto;
+  color: var(--faint);
+}
+.commandResults > button.active {
+  color: var(--accentText);
+  background: var(--tint);
+  border-color: #c4e4df;
+}
+.commandEmpty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--faint);
+}
+.commandEmpty svg {
+  margin-bottom: 8px;
+}
+.commandHint {
+  text-align: center;
+}
+.shortcutGuide {
+  display: grid;
+  gap: 22px;
+}
+.shortcutIntro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--tint);
+  border-radius: 10px;
+}
+.shortcutIntro p {
+  margin: 0;
+}
+.shortcutGuide section {
+  display: grid;
+  gap: 8px;
+}
+.shortcutGuide section .row {
+  padding-block: 7px;
+  border-bottom: 1px solid var(--rule);
+}
+.shortcutGuide kbd {
+  text-align: right;
+  color: var(--ink);
+  font-size: 12px;
+}
+.queueFilters {
+  display: grid;
+  gap: 7px;
+}
+.queueMeta {
+  justify-content: space-between;
+  align-items: center;
+  min-height: 26px;
+}
+.queueEmpty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--faint);
+}
+.proposalFilters {
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.proposalFilters .row {
+  gap: 6px;
+}
+.proposalFilters select {
+  min-width: 0;
+  width: 100%;
+  font-size: 11px;
+}
+.proposalFilters .outline {
+  width: 100%;
+  font-size: 12px;
+}
+.proposalFilters .chosen {
+  color: var(--accentText);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.proposalBulk {
+  display: grid;
+  gap: 7px;
+}
+.proposalBulk button {
+  width: 100%;
+  font-size: 12px;
+}
+.boxProperties {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--paper);
+}
+.boxProperties .row {
+  gap: 7px;
+}
+.boxProperties .row button {
+  flex: 1;
+  font-size: 12px;
+}
+.boxGeometry {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.boxGeometry span {
+  display: grid;
+  gap: 2px;
+}
+.boxGeometry strong {
+  font-size: 12px;
+}
+.presetField {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.presetField legend {
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.presetGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.preset {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  min-height: 118px;
+  padding: 12px;
+  text-align: left;
+  white-space: normal;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+.preset:hover {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.preset small {
+  line-height: 1.35;
+}
+.preset span {
+  margin-top: auto;
+  color: var(--accentText);
+  font-size: 11px;
+}
+.trainingData {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.trainingData > div {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+}
+.trainingData > div + div {
+  border-left: 1px solid var(--rule);
+}
+.trainingData strong {
+  font-size: 22px;
+}
+.trainingData span {
+  color: var(--faint);
+  font-size: 11px;
+}
+.activityIntro {
+  margin: 5px 0 0;
+  max-width: 680px;
+  color: var(--faint);
+}
+.runComparison {
+  display: grid;
+  gap: 14px;
+  margin: 22px 0;
+  padding: 18px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: white;
+}
+.runComparison h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.runComparison select {
+  max-width: 310px;
+}
+.compareConfig {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.compareTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+.compareTable th,
+.compareTable td {
+  padding: 8px 10px;
+  text-align: right;
+  border-bottom: 1px solid var(--rule);
+}
+.compareTable th:first-child {
+  text-align: left;
+}
+.better {
+  color: #16724f;
+  font-weight: 650;
+}
+.worse {
+  color: #a8492c;
+}
+.classTools,
+.galleryTools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 0;
+}
+.classTools .find,
+.galleryTools .find {
+  flex: 1;
+}
+.classBars {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  text-align: left;
+  white-space: normal;
+  border-radius: 0;
+  font-weight: inherit;
+}
+.classBars:hover {
+  background: var(--paper);
+}
+.galleryTools {
+  flex-wrap: wrap;
+}
+.galleryTools select {
+  max-width: 300px;
+}
+.galleryEmpty {
+  min-height: 220px;
+}
+.partitionInputs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.partitionPreview {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+}
+.partitionPreview .row:not(:first-child) {
+  padding-top: 7px;
+  border-top: 1px solid var(--rule);
+}
+.partitionPreview small {
+  min-width: 44px;
+  text-align: right;
+}
+@media (max-width: 700px) {
+  .presetGrid,
+  .compareConfig {
+    grid-template-columns: 1fr;
+  }
+  .preset {
+    min-height: 0;
+  }
+  .classTools {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .runComparison select {
+    width: 100%;
+    max-width: none;
+  }
+  .compareTable {
+    font-size: 11px;
+  }
+  .compareTable th,
+  .compareTable td {
+    padding: 6px 4px;
+  }
+}

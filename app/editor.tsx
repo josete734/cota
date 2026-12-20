@@ -2,8 +2,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Crosshair,
   Eye,
   EyeOff,
+  ListFilter,
   Maximize,
   Minus,
   MousePointer2,
@@ -61,15 +64,30 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   const [ignored, ignore] = useState<string[]>([]);
   const [hover, setHover] = useState<string>();
   const [temp, setTemp] = useState<Box>();
+  const [minScore, setMinScore] = useState(0);
+  const [agreementOnly, setAgreementOnly] = useState(false);
+  const [proposalSort, setProposalSort] = useState("confidence");
   const drag = useRef<Drag | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const source = predictions.find((p) => p.job === job) ?? predictions[0];
   const latest = predictions.filter((p, i) => predictions.findIndex((a) => a.source === p.source) === i);
   const compare = job === -1 && latest.length > 1;
-  const proposals = (compare ? latest : source ? [source] : [])
+  const candidates = (compare ? latest : source ? [source] : [])
     .flatMap((p) => p.boxes.map((b, i) => ({ ...b, ref: `${p.job}.${i}`, origin: p })))
     .filter((b) => !ignored.includes(b.ref) && !boxes.some((a) => a.ref === b.ref));
-  function pick(b: (typeof proposals)[number]): Box {
+  const proposals = candidates
+    .filter(
+      (b) => (b.score ?? 0) >= minScore && (!agreementOnly || !compare || votes(b, b.origin, latest) >= 2),
+    )
+    .sort((a, b) =>
+      proposalSort === "class"
+        ? a.label.localeCompare(b.label, "es")
+        : proposalSort === "agreement"
+          ? votes(b, b.origin, latest) - votes(a, a.origin, latest) || (b.score ?? -1) - (a.score ?? -1)
+          : (b.score ?? -1) - (a.score ?? -1),
+    );
+  const selectedBox = selected >= 0 ? boxes[selected] : undefined;
+  function pick(b: (typeof candidates)[number]): Box {
     const { origin: _origin, ...box } = b;
     return box;
   }
@@ -98,6 +116,20 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
     setFuture(future.slice(1));
     select(-1);
   }
+  function duplicateSelected() {
+    if (!selectedBox) return;
+    edit([...boxes, { ...selectedBox, ref: undefined }], boxes.length);
+  }
+  function nudgeSelected(dx: number, dy: number, large = false) {
+    if (!selectedBox) return;
+    const step = large ? 10 : 1;
+    edit(
+      boxes.map((box, index) =>
+        index === selected ? move(box, (dx * step) / photo.width, (dy * step) / photo.height) : box,
+      ),
+      selected,
+    );
+  }
   async function save(approve: boolean) {
     if (saving) return;
     if (
@@ -109,7 +141,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
     if (
       approve &&
       boxes.length &&
-      proposals.length &&
+      candidates.length &&
       !window.confirm("Quedan propuestas sin aceptar. ¿Aprobar solo las cajas que has elegido?")
     )
       return;
@@ -186,9 +218,39 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
         e.shiftKey ? redo() : undo();
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void save(false);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "ArrowLeft") next(-1);
-      if (e.key === "ArrowRight") next(1);
+      if (selectedBox && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        const [dx, dy] = directions[e.key as keyof typeof directions];
+        nudgeSelected(dx, dy, e.shiftKey);
+      } else {
+        if (e.key === "ArrowLeft") next(-1);
+        if (e.key === "ArrowRight") next(1);
+      }
+      if (/^[1-9]$/.test(e.key) && labels[Number(e.key) - 1]) {
+        const nextLabel = labels[Number(e.key) - 1];
+        setLabel(nextLabel);
+        if (selectedBox)
+          edit(
+            boxes.map((box, index) => (index === selected ? { ...box, label: nextLabel } : box)),
+            selected,
+          );
+        else {
+          draw(true);
+          select(-1);
+        }
+      }
       if (e.key.toLowerCase() === "b") {
         draw(true);
         select(-1);
@@ -363,7 +425,10 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
           <div className="section">
             <div className="row">
               <h3>Propuestas</h3>
-              <span className="number">{proposals.length}</span>
+              <span className="number">
+                {proposals.length}
+                {proposals.length !== candidates.length ? `/${candidates.length}` : ""}
+              </span>
               <div className="grow" />
               <button type="button" title="Autoetiquetar" onClick={run}>
                 <Scan />
@@ -395,6 +460,44 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                 ) : !source.boxes.length ? (
                   <p>Sin detecciones. Comprueba la imagen antes de aprobarla.</p>
                 ) : null}
+                {!!candidates.length && (
+                  <div className="proposalFilters">
+                    <div className="row">
+                      <ListFilter />
+                      <select
+                        aria-label="Confianza mínima de las propuestas"
+                        value={minScore}
+                        onChange={(e) => setMinScore(Number(e.target.value))}
+                      >
+                        <option value={0}>Toda confianza</option>
+                        <option value={0.25}>Confianza ≥ 25 %</option>
+                        <option value={0.5}>Confianza ≥ 50 %</option>
+                        <option value={0.75}>Confianza ≥ 75 %</option>
+                        <option value={0.9}>Confianza ≥ 90 %</option>
+                      </select>
+                      <select
+                        aria-label="Ordenar propuestas"
+                        value={proposalSort}
+                        onChange={(e) => setProposalSort(e.target.value)}
+                      >
+                        <option value="confidence">Por confianza</option>
+                        <option value="agreement">Por acuerdo</option>
+                        <option value="class">Por clase</option>
+                      </select>
+                    </div>
+                    {compare && (
+                      <button
+                        type="button"
+                        className={agreementOnly ? "outline chosen" : "outline"}
+                        aria-pressed={agreementOnly}
+                        onClick={() => setAgreementOnly(!agreementOnly)}
+                      >
+                        Solo acuerdo entre 2+ modelos
+                      </button>
+                    )}
+                    {minScore > 0 && <small>Las propuestas sin puntuación quedan fuera del filtro.</small>}
+                  </div>
+                )}
                 {proposals.map((b) => {
                   const agreement = votes(b, b.origin, latest);
                   return (
@@ -433,13 +536,25 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                   );
                 })}
                 {!!proposals.length && (
-                  <button
-                    type="button"
-                    className="outline w-full"
-                    onClick={() => edit(merge(boxes, proposals.map(pick)))}
-                  >
-                    Aceptar sin duplicados
-                  </button>
+                  <div className="proposalBulk">
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() => edit(merge(boxes, proposals.map(pick)))}
+                    >
+                      <Check /> Aceptar {proposals.length} sin duplicados
+                    </button>
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() => ignore([...ignored, ...proposals.map((b) => b.ref)])}
+                    >
+                      <X /> Descartar visibles
+                    </button>
+                  </div>
+                )}
+                {!proposals.length && !!candidates.length && (
+                  <p>Ninguna propuesta cumple los filtros. Baja la confianza o desactiva el acuerdo.</p>
                 )}
                 {!!ignored.length && (
                   <button type="button" className="link" onClick={() => ignore([])}>
@@ -494,6 +609,48 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                 </button>
               </div>
             ))}
+            {selectedBox && (
+              <div className="boxProperties">
+                <div className="row">
+                  <strong>Caja {selected + 1}</strong>
+                  <small>{selectedBox.label}</small>
+                </div>
+                <div className="boxGeometry">
+                  {(["x", "y", "w", "h"] as const).map((key) => (
+                    <span key={key}>
+                      <small>{key === "w" ? "Ancho" : key === "h" ? "Alto" : key.toUpperCase()}</small>
+                      <strong>
+                        {Math.round(
+                          selectedBox[key] * (key === "x" || key === "w" ? photo.width : photo.height),
+                        )}{" "}
+                        px
+                      </strong>
+                    </span>
+                  ))}
+                </div>
+                <small>Mueve con las flechas · Mayús para pasos de 10 px</small>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="outline"
+                    title="Centrar en la imagen"
+                    onClick={() =>
+                      edit(
+                        boxes.map((box, index) =>
+                          index === selected ? { ...box, x: (1 - box.w) / 2, y: (1 - box.h) / 2 } : box,
+                        ),
+                        selected,
+                      )
+                    }
+                  >
+                    <Crosshair /> Centrar
+                  </button>
+                  <button type="button" className="outline" title="Duplicar (⌘D)" onClick={duplicateSelected}>
+                    <Copy /> Duplicar
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
         <div className="review">

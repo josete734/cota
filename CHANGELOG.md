@@ -1,4 +1,15 @@
-# Cota 0.4.1
+# Cota 0.5.0
+
+- Centro de trabajo con paleta de comandos (`⌘/Ctrl+K`), guía de atajos (`?`) y menús unificados para importar, revisar, repartir, entrenar y configurar.
+- Cola de imágenes con búsqueda por nombre o grupo, filtros de estado, propuestas y partición, contador y limpieza rápida.
+- Editor con filtros de confianza y acuerdo entre modelos, ordenación, acciones por lote, duplicado y centrado de cajas, cambio rápido de clase y movimiento preciso con flechas.
+- Dataset con clases ordenables y buscables, acceso directo a las imágenes por clase, porcentajes de particiones, aviso de clases escasas y reparto guiado 70/20/10 editable con vista previa.
+- Actividad filtrable y comparación de dos entrenamientos con métricas de validación y prueba, diferencias y configuración.
+- Presets de entrenamiento para prueba rápida, configuración equilibrada y objetos pequeños, junto al resumen de imágenes y cajas por partición. GPU T4 de Colab verificada.
+- Copias completas `cota-web-1` bidireccionales entre Cota local y web: fotos, clases, grupos, cajas, borradores, particiones y procedencia. Restauración validada antes de crear el proyecto.
+- Ampliadas las pruebas de geometría, reparto, comparación, métricas por clase y copias de seguridad. Actualizadas las capturas de la aplicación.
+
+## 0.4.1
 
 - Corregida la ruta de subida y descarga de la CLI de Google Colab. Comprobados el entrenamiento de YOLO en CPU, la recuperación de pesos y métricas y el cierre de una sesión real.
 - Acceso opcional por HTTPS desde la misma subred privada. Vincula cada dispositivo con un código de un solo uso y revoca las sesiones desde el equipo de origen.

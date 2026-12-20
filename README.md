@@ -21,7 +21,7 @@ Cota organiza tus proyectos de detección de objetos. Puedes revisar las propues
 | Datos | En el navegador por cuenta y equipo | En una carpeta local con SQLite |
 | Autoetiquetado | NaN, OpenAI, Gemini y Claude directos. QDivZero con reenvío opcional | Conexiones directas, YOLO y servicios propios en segundo plano |
 | Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA, cuaderno o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local) |
-| Copia | Editar proyecto → Descargar copia | Copia del directorio de datos con la app detenida |
+| Copia | Editar proyecto → Descargar copia | La misma copia `cota-web-1`, intercambiable con la web |
 
 En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde Configuración.
 
@@ -38,8 +38,9 @@ En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar 
 | Entrenar sin preparar archivos | Genera 60 imágenes sintéticas con cuatro clases, anotaciones y tres particiones en un clic. |
 | Trabajar con fotografías | Importa lotes, abre datasets anotados o consulta dos catálogos con filtro CC0 y verificación en origen. |
 | Comparar modelos | Selecciona YOLO, QDivZero, NaN, OpenAI, Gemini, Claude o un detector propio. Inspecciona coincidencias, errores y omisiones. |
-| Revisar la calidad | Consulta cobertura, tamaño, posición, negativas y cajas repetidas. Abre las imágenes señaladas para corregirlas. |
-| Evaluar el detector | Examina las curvas por época, métricas por clase y el resultado sobre una partición de prueba opcional. |
+| Revisar la calidad | Consulta cobertura, tamaño, posición, negativas y cajas repetidas. Filtra las imágenes por clase y reparte las particiones con vista previa. |
+| Trabajar más rápido | Abre herramientas con `⌘/Ctrl+K`, filtra la cola y usa los atajos de edición precisa y revisión por lotes. |
+| Evaluar el detector | Examina las curvas por época, métricas por clase y prueba opcional. Compara dos entrenamientos lado a lado. |
 | Llevarme el trabajo | Descarga anotaciones, pesos, parámetros, métricas y fuentes de las imágenes. |
 
 ## Instalación
@@ -75,18 +76,18 @@ Pulsa **Crear ejemplo**. Desde un proyecto existente usa **Ejemplo de entrenamie
 ![Revisión de una escena sintética en el estudio](docs/estudio.png)
 
 1. Pulsa **Probar con dos fotos**. Cota toma dos fotos de ejemplo del paquete Ultralytics y usa YOLO26n. Los pesos oficiales pequeños se descargan en el primer uso si faltan. Para trabajar sin red, deja los pesos de confianza en `data/models/` antes de empezar.
-2. En **Etiquetar**, selecciona las propuestas correctas. Pulsa **Aceptar sin duplicados** para incorporar las restantes de la vista, omitiendo las de la misma clase que se solapen al menos un 65 % según IoU. Revisa los falsos positivos y los objetos que faltan.
-3. Pulsa **B** y arrastra para dibujar. Mueve las cajas desde el interior o cambia su tamaño desde las esquinas. **Esc** vuelve a selección, **H** oculta las propuestas, **Supr** quita la caja seleccionada y **⌘/Ctrl+Z** deshace. Las flechas cambian de foto. Con zoom puedes recorrer la foto con las barras del visor.
+2. En **Etiquetar**, selecciona las propuestas correctas. Filtra por confianza o acuerdo entre modelos y pulsa **Aceptar sin duplicados** para incorporar las propuestas visibles, omitiendo las de la misma clase que se solapen al menos un 65 % según IoU. Revisa los falsos positivos y los objetos que faltan.
+3. Pulsa **B** y arrastra para dibujar. Mueve las cajas desde el interior o cambia su tamaño desde las esquinas. **Esc** vuelve a selección, **H** oculta las propuestas, **Supr** quita la caja seleccionada y **⌘/Ctrl+Z** deshace. Las flechas cambian de foto o, con una caja seleccionada, la mueven 1 px (10 px con Mayús). **⌘/Ctrl+D** la duplica y los números cambian su clase. Pulsa `?` para ver todos los atajos.
 4. Guarda el borrador o pulsa **Aprobar y seguir**. Solo las imágenes aprobadas entran en la exportación y el entrenamiento. Confirma sin objetos únicamente si has revisado que no aparece ninguna clase del proyecto. Descartar una sugerencia la oculta en la vista actual. Las propuestas originales siguen disponibles para contrastar decisiones.
 5. En **Dataset**, descarga el ZIP o inicia un entrenamiento. Para probar el circuito bastan una época, 128 px y CPU. Las fotos de ejemplo sirven para validar la instalación. Entrenar un detector útil exige datos representativos y una evaluación con imágenes independientes.
-6. Abre **Actividad** para consultar errores, cancelar trabajos o descargar los mejores pesos. El nuevo modelo aparece en **Autoetiquetar** como `cota-N.pt` y se puede seleccionar junto con otros.
+6. Abre **Actividad** para consultar errores, cancelar trabajos o descargar los mejores pesos. Con dos entrenamientos terminados, selecciónalos en **Comparar entrenamientos** para ver sus diferencias de validación y prueba. El nuevo modelo aparece en **Autoetiquetar** como `cota-N.pt`.
 
 ## Datos propios
 
 - Define clases separadas por líneas, por ejemplo `Persona=person`, `Coche=car` o `Barco=boat`. El primer nombre es el que se exporta. Los demás son alias de las categorías del modelo. Puedes editar los alias y añadir clases al final sin cambiar los índices de las existentes.
 - El YOLO general solo propone categorías que conoce. Para una clase nueva como «copa de árbol» empieza con anotaciones manuales, un detector de vocabulario abierto conectado por HTTP o un modelo de visión. Un archivo `.pt` puede ejecutar código durante la carga. Usa únicamente pesos de detección compatibles con Ultralytics y de procedencia fiable.
 - Se aceptan JPEG, PNG y WebP fijos de hasta 32 MB y 36 megapíxeles. La copia de trabajo se orienta según EXIF y se convierte a JPEG RGB sin metadatos. Los originales permanecen intactos. Se deduplica por el contenido normalizado dentro de cada proyecto.
-- Usa el mismo grupo para todos los fotogramas de un vuelo, vídeo o escena. Cada diez grupos nuevos se asignan siete a entrenamiento, dos a validación y uno a prueba. La primera unidad va a entrenamiento y la segunda a validación. Cada foto sin grupo es una unidad independiente. Cambiar la partición de una imagen mueve todo su grupo. Comprueba el reparto por clases y por origen antes de entrenar.
+- Usa el mismo grupo para todos los fotogramas de un vuelo, vídeo o escena. Cada diez grupos nuevos se asignan siete a entrenamiento, dos a validación y uno a prueba. La primera unidad va a entrenamiento y la segunda a validación. Cada foto sin grupo es una unidad independiente. Cambiar la partición de una imagen mueve todo su grupo. En **Dataset → Repartir** puedes ajustar los porcentajes con vista previa, siempre sin separar grupos ni cambiar anotaciones. Comprueba el reparto por clases y por origen antes de entrenar.
 - Se exige al menos una imagen positiva aprobada en entrenamiento y otra en validación. Las imágenes de prueba se reservan. Activa la evaluación final solo si quieres medir los mejores pesos sobre la partición de prueba congelada.
 - Abre **Biblioteca** para buscar en Wikimedia Commons mediante Openverse o en The Met. Se comprueba la licencia en la fuente antes de descargar la imagen. Revisa los [derechos aplicables y los límites del catálogo](docs/FUENTES.md).
 

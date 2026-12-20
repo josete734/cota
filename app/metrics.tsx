@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, Download } from "lucide-react";
+import { ChartNoAxesCombined, Download, GitCompareArrows } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type Job, pending } from "./domain";
 
@@ -54,6 +54,125 @@ function ScoreTable({ values, title }: { values: Result; title: string }) {
         </table>
       </div>
     </div>
+  );
+}
+
+export function comparisonRows(left: Run, right: Run) {
+  return (["validation", "test"] as const).flatMap((split) =>
+    keys.map((metric) => ({
+      split,
+      metric,
+      label: `${split === "validation" ? "Validación" : "Prueba"} · ${fields[metric]}`,
+      left: left[split]?.[metric] ?? null,
+      right: right[split]?.[metric] ?? null,
+    })),
+  );
+}
+
+export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
+  const candidates = jobs.filter((job) => job.kind === "train" && job.status === "done");
+  const [left, setLeft] = useState<number>();
+  const [right, setRight] = useState<number>();
+  const [runs, setRuns] = useState<{ left?: Run; right?: Run }>({});
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setLeft(candidates[1]?.id);
+    setRight(candidates[0]?.id);
+    setRuns({});
+    setError("");
+  }, [candidates[0]?.id, candidates[1]?.id]);
+  useEffect(() => {
+    if (!left || !right || left === right) return;
+    let alive = true;
+    Promise.all([api<Run>(`run?project=${pid}&job=${left}`), api<Run>(`run?project=${pid}&job=${right}`)])
+      .then(([a, b]) => {
+        if (alive) setRuns({ left: a, right: b });
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pid, left, right]);
+  if (candidates.length < 2) return null;
+  return (
+    <section className="runComparison" aria-label="Comparar entrenamientos">
+      <div className="row wrap">
+        <GitCompareArrows />
+        <h2>Comparar entrenamientos</h2>
+        <div className="grow" />
+        <select
+          aria-label="Primer entrenamiento"
+          value={left ?? ""}
+          onChange={(e) => setLeft(+e.target.value)}
+        >
+          {candidates.map((job) => (
+            <option value={job.id} key={job.id}>
+              #{job.id} · {job.source}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Segundo entrenamiento"
+          value={right ?? ""}
+          onChange={(e) => setRight(+e.target.value)}
+        >
+          {candidates.map((job) => (
+            <option value={job.id} key={job.id}>
+              #{job.id} · {job.source}
+            </option>
+          ))}
+        </select>
+      </div>
+      {left === right && <p>Elige dos ejecuciones distintas para comparar sus resultados.</p>}
+      {error && <p className="error">{error}</p>}
+      {runs.left?.config && runs.right?.config && left !== right && (
+        <>
+          <div className="compareConfig">
+            <span>
+              #{left} · {runs.left.config.device} · {runs.left.config.images} fotos · lote{" "}
+              {runs.left.config.batch}
+            </span>
+            <span>
+              #{right} · {runs.right.config.device} · {runs.right.config.images} fotos · lote{" "}
+              {runs.right.config.batch}
+            </span>
+          </div>
+          <div className="tableWrap">
+            <table className="compareTable">
+              <thead>
+                <tr>
+                  <th>Métrica</th>
+                  <th>#{left}</th>
+                  <th>#{right}</th>
+                  <th>Diferencia</th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparisonRows(runs.left, runs.right).map((row) => {
+                  const delta = row.left !== null && row.right !== null ? row.right - row.left : null;
+                  return (
+                    <tr key={row.label}>
+                      <th>{row.label}</th>
+                      <td>{format(row.left)}</td>
+                      <td className={delta !== null && delta > 0 ? "better" : ""}>{format(row.right)}</td>
+                      <td className={delta === null ? "" : delta > 0 ? "better" : delta < 0 ? "worse" : ""}>
+                        {delta === null ? "—" : `${delta > 0 ? "+" : ""}${delta.toFixed(3)}`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <small>
+            La diferencia es el segundo entrenamiento menos el primero. Compara solo métricas calculadas sobre
+            la misma partición.
+          </small>
+        </>
+      )}
+    </section>
   );
 }
 

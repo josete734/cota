@@ -7,6 +7,8 @@ import {
   Download,
   FileArchive,
   LoaderCircle,
+  Search,
+  Shuffle,
   SlidersHorizontal,
   Upload,
 } from "lucide-react";
@@ -30,6 +32,7 @@ type Summary = {
   areas: number[];
   counts: Record<Split, Part>;
   classes: ({ name: string; images: number } & Record<Split, number>)[];
+  classImages: Record<string, number[]>;
   missing: Record<Split, string[]>;
   origins: Record<string, number>;
 };
@@ -43,7 +46,7 @@ const legend = {
 };
 const percent = (n: number, total: number) => (total ? `${Math.round((n / total) * 100)} %` : "—");
 const fmt = (n: number) => n.toLocaleString("es-ES");
-type Open = "train" | "library" | "zip" | "upload" | "labels";
+type Open = "train" | "library" | "zip" | "upload" | "labels" | "partition";
 type Props = {
   pid: number;
   listing: Listing;
@@ -56,6 +59,10 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
   const [error, setError] = useState("");
   const [format, setFormat] = useState("all");
   const [group, select] = useState("all");
+  const [classFilter, setClassFilter] = useState("all");
+  const [classQuery, setClassQuery] = useState("");
+  const [classSort, setClassSort] = useState("scarce");
+  const [galleryQuery, setGalleryQuery] = useState("");
   const [cap, show] = useState(24);
   const { images } = listing;
   useEffect(() => {
@@ -85,12 +92,24 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
   const pending = images.find((i) => !i.reviewed);
   const rows = approved.filter(
     (i) =>
-      group === "all" ||
-      i.split === group ||
-      (group === "negative" && !i.count) ||
-      (group === "duplicates" && data.duplicates.includes(i.id)) ||
-      (group === "tiny" && data.tiny.includes(i.id)),
+      (group === "all" ||
+        i.split === group ||
+        (group === "negative" && !i.count) ||
+        (group === "duplicates" && data.duplicates.includes(i.id)) ||
+        (group === "tiny" && data.tiny.includes(i.id))) &&
+      (classFilter === "all" || data.classImages[classFilter]?.includes(i.id)) &&
+      i.name.toLocaleLowerCase().includes(galleryQuery.trim().toLocaleLowerCase()),
   );
+  const visibleClasses = data.classes
+    .filter((c) => c.name.toLocaleLowerCase().includes(classQuery.trim().toLocaleLowerCase()))
+    .sort((a, b) =>
+      classSort === "name"
+        ? a.name.localeCompare(b.name, "es")
+        : classSort === "count"
+          ? b.train + b.val + b.test - (a.train + a.val + a.test)
+          : a.train - b.train || a.train + a.val + a.test - (b.train + b.val + b.test),
+    );
+  const sparse = data.classes.filter((c) => c.train > 0 && c.train < 5).length;
   const peak = Math.max(1, ...data.classes.map((c) => c.train + c.val + c.test));
   const hottest = Math.max(1, ...data.heat.flat());
   const empty = data.total === 0;
@@ -110,6 +129,12 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         : "Todas las clases en validación",
     ],
     [!!data.counts.test.boxes, "Prueba reservada con objetos"],
+    [
+      !sparse,
+      sparse
+        ? `${sparse} clases con menos de 5 cajas en entrenamiento`
+        : "Al menos 5 cajas por clase en entrenamiento",
+    ],
   ] as const;
   const clear = issues.every(([ok]) => ok) && !data.duplicates.length && !data.tiny.length;
   return (
@@ -124,6 +149,10 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         <button type="button" className="outline" onClick={() => open("zip")}>
           <FileArchive />
           Importar ZIP
+        </button>
+        <button type="button" className="outline" disabled={!data.reviewed} onClick={() => open("partition")}>
+          <Shuffle />
+          Repartir
         </button>
         <button type="button" className="primary" onClick={() => open("train")}>
           <Boxes />
@@ -157,15 +186,45 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             {parts.map((k) => (
               <span key={k}>
                 <i style={{ background: palette[k] }} />
-                {splits[k]} · {data.counts[k].images}
+                {splits[k]} · {data.counts[k].images} · {percent(data.counts[k].images, approved.length)}
               </span>
             ))}
           </div>
+          <div className="classTools">
+            <div className="find">
+              <Search />
+              <input
+                aria-label="Buscar clase"
+                placeholder="Buscar clase"
+                value={classQuery}
+                onChange={(e) => setClassQuery(e.target.value)}
+              />
+            </div>
+            <select
+              aria-label="Ordenar clases"
+              value={classSort}
+              onChange={(e) => setClassSort(e.target.value)}
+            >
+              <option value="scarce">Menos ejemplos primero</option>
+              <option value="count">Más objetos primero</option>
+              <option value="name">Nombre</option>
+            </select>
+          </div>
           <div className="distributionRows">
-            {data.classes.map((c) => {
+            {visibleClasses.map((c) => {
               const n = c.train + c.val + c.test;
               return (
-                <div key={c.name} className="classBars">
+                <button
+                  type="button"
+                  key={c.name}
+                  className="classBars"
+                  title={`Ver fotos aprobadas con ${c.name}`}
+                  onClick={() => {
+                    setClassFilter(c.name);
+                    show(24);
+                    document.getElementById("approved")?.scrollIntoView();
+                  }}
+                >
                   <div className="row">
                     <strong>{c.name}</strong>
                     <small>{c.images} fotos</small>
@@ -182,9 +241,10 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                     ))}
                   </div>
                   <small>{parts.map((k) => `${splits[k]} ${fmt(c[k])}`).join(" · ")}</small>
-                </div>
+                </button>
               );
             })}
+            {!visibleClasses.length && <p>No hay clases que coincidan con la búsqueda.</p>}
           </div>
         </article>
         <article className="panel readiness">
@@ -357,6 +417,55 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <option value="tiny">Cajas diminutas</option>
         </select>
       </div>
+      <div className="galleryTools">
+        <div className="find">
+          <Search />
+          <input
+            aria-label="Buscar imagen aprobada"
+            placeholder="Buscar por nombre"
+            value={galleryQuery}
+            onChange={(e) => {
+              setGalleryQuery(e.target.value);
+              show(24);
+            }}
+          />
+        </div>
+        <select
+          aria-label="Filtrar por clase"
+          value={classFilter}
+          onChange={(e) => {
+            setClassFilter(e.target.value);
+            show(24);
+          }}
+        >
+          <option value="all">Todas las clases</option>
+          {data.classes.map((c) => (
+            <option value={c.name} key={c.name}>
+              {c.name} · {c.images} fotos
+            </option>
+          ))}
+        </select>
+        {(classFilter !== "all" || galleryQuery || group !== "all") && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setClassFilter("all");
+              setGalleryQuery("");
+              select("all");
+            }}
+          >
+            Limpiar filtros
+          </button>
+        )}
+      </div>
+      {!rows.length && (
+        <div className="empty galleryEmpty">
+          <Search />
+          <h3>No hay imágenes con estos filtros</h3>
+          <p>Cambia la clase, la partición o el texto de búsqueda.</p>
+        </div>
+      )}
       <div className="gallery">
         {rows.slice(0, cap).map((i) => (
           <button type="button" key={i.id} onClick={() => choose(i.id)}>

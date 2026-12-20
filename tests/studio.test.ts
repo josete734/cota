@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPackage, parseResult } from "../app/colab";
 import { initial, type Project } from "../app/domain";
+import { comparisonRows } from "../app/metrics";
 import { catalog, exportRows, type ImageRow, normalized, readDataset, summarize } from "../app/web-data";
 import { askModel, validateService } from "../app/web-services";
 import { unzip, zip } from "../app/zip";
@@ -124,7 +125,24 @@ describe("browser studio", () => {
     expect(data.tiny).toEqual([6]);
     expect(data.duplicates).toEqual([6]);
     expect(data.boxes).toBe(5);
+    expect(data.classImages.Ave).toEqual([2, 3, 6]);
+    expect(data.classImages.Gato).toEqual([]);
     expect(data.missing.val).toEqual(["Gato"]);
+  });
+  it("compares validation and holdout metrics across two runs", () => {
+    const result = (map: number) => ({ precision: 0.5, recall: 0.6, map50: 0.7, map, classes: [] });
+    const left = { series: [], config: null, validation: result(0.4), test: null };
+    const right = { series: [], config: null, validation: result(0.6), test: result(0.5) };
+    const rows = comparisonRows(left, right);
+    expect(rows).toHaveLength(8);
+    expect(rows.find((row) => row.split === "validation" && row.metric === "map")).toMatchObject({
+      left: 0.4,
+      right: 0.6,
+    });
+    expect(rows.find((row) => row.split === "test" && row.metric === "map")).toMatchObject({
+      left: null,
+      right: 0.5,
+    });
   });
   it("rejects aliases and invalid geometry", () => {
     expect(() => catalog(["Ave=bird", "Bird"])).toThrow();

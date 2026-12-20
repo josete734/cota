@@ -381,33 +381,33 @@ export function Hub({
             </p>
           </div>
           <div className="grow" />
-          {session.cloud && (
-            <label title="Restaurar copia de proyecto" className="outline filePick restore">
-              <FileUp />
-              <span>{copying ? "Restaurando…" : "Restaurar copia"}</span>
-              <input
-                aria-label="Restaurar copia de proyecto"
-                accept=".zip"
-                type="file"
-                disabled={copying}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  e.target.value = "";
-                  copy(true);
-                  try {
-                    const id = (await (await import("./browser")).restore(file)).id;
-                    await refresh();
-                    select(id);
-                  } catch (e) {
-                    report((e as Error).message);
-                  } finally {
-                    copy(false);
-                  }
-                }}
-              />
-            </label>
-          )}
+          <label title="Restaurar copia de proyecto" className="outline filePick restore">
+            <FileUp />
+            <span>{copying ? "Restaurando…" : "Restaurar copia"}</span>
+            <input
+              aria-label="Restaurar copia de proyecto"
+              accept=".zip"
+              type="file"
+              disabled={copying}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                e.target.value = "";
+                copy(true);
+                try {
+                  const id = session.cloud
+                    ? (await (await import("./browser")).restore(file)).id
+                    : (await api<{ id: number }>("restore", file)).id;
+                  await refresh();
+                  select(id);
+                } catch (e) {
+                  report((e as Error).message);
+                } finally {
+                  copy(false);
+                }
+              }}
+            />
+          </label>
           <button type="button" className="primary" onClick={create}>
             <Plus />
             Nuevo proyecto
@@ -652,36 +652,39 @@ export function Hub({
                 onChange={(e) => edit({ ...editing, description: e.target.value })}
               />
             </label>
-            {session.cloud && (
-              <>
-                <button
-                  type="button"
-                  className="outline"
-                  disabled={copying}
-                  onClick={async () => {
-                    copy(true);
-                    warn("");
-                    try {
-                      download(
-                        await (await import("./browser")).backup(editing.id),
-                        `cota-proyecto-${editing.id}.zip`,
-                      );
-                    } catch (e) {
-                      warn((e as Error).message);
-                    } finally {
-                      copy(false);
-                    }
-                  }}
-                >
-                  <FileDown />
-                  {copying ? "Preparando…" : "Descargar copia del proyecto"}
-                </button>
-                <small>
-                  Incluye fotos, clases, grupos, cajas y borradores. Los trabajos de IA y los informes se
-                  guardan por separado.
-                </small>
-              </>
+            {session.cloud ? (
+              <button
+                type="button"
+                className="outline"
+                disabled={copying}
+                onClick={async () => {
+                  copy(true);
+                  warn("");
+                  try {
+                    download(
+                      await (await import("./browser")).backup(editing.id),
+                      `cota-proyecto-${editing.id}.zip`,
+                    );
+                  } catch (e) {
+                    warn((e as Error).message);
+                  } finally {
+                    copy(false);
+                  }
+                }}
+              >
+                <FileDown />
+                {copying ? "Preparando…" : "Descargar copia del proyecto"}
+              </button>
+            ) : (
+              <a className="outline" href={`/api/backup?project=${editing.id}`}>
+                <FileDown />
+                Descargar copia del proyecto
+              </a>
             )}
+            <small>
+              Incluye fotos, clases, grupos, cajas, particiones y borradores. Compatible con Cota local y web.
+              No incluye claves, trabajos de IA ni informes.
+            </small>
             {problem && <p className="error">{problem}</p>}
             <button type="submit" className="primary">
               Guardar cambios

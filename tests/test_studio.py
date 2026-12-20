@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image
 
-from cota.dataset import archive
+from cota.dataset import archive, backup, restore
 from cota.formats import import_zip
 from cota.insights import read_run, summary
 from cota.jobs import Queue
@@ -75,6 +75,62 @@ class StudioTests(unittest.TestCase):
         s=summary(self.w,self.pid)
         self.assertEqual(s["duplicates"],[item["id"]])
         self.assertEqual(s["tiny"],[item["id"]])
+
+    def test_project_backup_round_trip(self):
+        self.approved()
+        self.w.configure(self.pid, {"description": "Escenas de campo"})
+        draft = self.w.add_image(self.pid, "draft.png", png("white"), boxes=[self.box])
+        target = self.w.root / "project.zip"
+        backup(self.w, self.pid, target)
+        result = restore(self.w, target.read_bytes())
+        restored = self.w.snapshot(result["id"], include_pending=True)
+        self.assertEqual((result["added"], result["boxes"]), (4, 3))
+        self.assertEqual(restored["labels"], self.w.project(self.pid)["labels"])
+        self.assertEqual(
+            next(p for p in self.w.projects() if p["id"] == result["id"])[
+                "description"
+            ],
+            "Escenas de campo",
+        )
+        self.assertEqual(len(restored["images"]), 4)
+        self.assertEqual(sum(i["reviewed"] for i in restored["images"]), 3)
+        self.assertFalse(
+            any(b.get("ref") for i in restored["images"] for b in i["boxes"])
+        )
+        with zipfile.ZipFile(target) as source:
+            files = {name: source.read(name) for name in source.namelist()}
+        document = json.loads(files["project.json"])
+        original_digest = document["images"][0]["digest"]
+        document["images"][0]["digest"] = "0" * 64
+        files["project.json"] = json.dumps(document).encode()
+        damaged = io.BytesIO()
+        with zipfile.ZipFile(damaged, "w") as output:
+            for name, content in files.items():
+                output.writestr(name, content)
+        before = len(self.w.projects())
+        with self.assertRaises(Invalid):
+            restore(self.w, damaged.getvalue())
+        self.assertEqual(len(self.w.projects()), before)
+        document["images"][0]["digest"] = original_digest
+        document["images"][0]["boxes"][0]["label"] = "Unknown"
+        files["project.json"] = json.dumps(document).encode()
+        damaged = io.BytesIO()
+        with zipfile.ZipFile(damaged, "w") as output:
+            for name, content in files.items():
+                output.writestr(name, content)
+        with self.assertRaises(Invalid):
+            restore(self.w, damaged.getvalue())
+        self.assertEqual(len(self.w.projects()), before)
+        document["images"][0]["boxes"][0]["label"] = "Árbol"
+        document["images"][0]["batch"] = document["images"][1]["batch"] = "shared"
+        files["project.json"] = json.dumps(document).encode()
+        damaged = io.BytesIO()
+        with zipfile.ZipFile(damaged, "w") as output:
+            for name, content in files.items():
+                output.writestr(name, content)
+        with self.assertRaises(Invalid):
+            restore(self.w, damaged.getvalue())
+        self.assertEqual(len(self.w.projects()), before)
 
     def test_yolo_and_coco_round_trip_as_unapproved(self):
         self.approved()

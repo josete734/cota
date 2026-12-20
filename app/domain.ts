@@ -117,6 +117,38 @@ export function votes(candidate: Box, source: Prediction, predictions: Predictio
   agreeing.add(source.source);
   return agreeing.size;
 }
+export function planPartitions(images: Pick<Photo, "id" | "batch">[], ratios: Record<Split, number>) {
+  if (
+    !images.length ||
+    Object.values(ratios).some((value) => !Number.isFinite(value) || value < 0) ||
+    ratios.train <= 0 ||
+    ratios.val <= 0 ||
+    ratios.train + ratios.val + ratios.test !== 100
+  )
+    throw new Error("Usa porcentajes válidos que sumen 100, con entrenamiento y validación.");
+  const groups = new Map<string, number[]>();
+  for (const image of images) {
+    const key = image.batch ? `batch:${image.batch}` : `image:${image.id}`;
+    groups.set(key, [...(groups.get(key) || []), image.id]);
+  }
+  const sorted = [...groups.values()].sort((a, b) => Math.min(...a) - Math.min(...b));
+  const counts: Record<Split, number> = { train: 0, val: 0, test: 0 };
+  const assignments = new Map<number, Split>();
+  let placed = 0;
+  for (const ids of sorted) {
+    const total = placed + ids.length;
+    const split = (["train", "val", "test"] as const).reduce((best, candidate) =>
+      (ratios[candidate] * total) / 100 - counts[candidate] > (ratios[best] * total) / 100 - counts[best]
+        ? candidate
+        : best,
+    );
+    for (const id of ids) assignments.set(id, split);
+    counts[split] += ids.length;
+    placed = total;
+  }
+  return { assignments, counts, groups: sorted.length };
+}
+
 export function color(labels: string[], label: string) {
   return ["#a6ef68", "#6ad6ff", "#ffc364", "#ff92c4", "#b5a4ff", "#51f0cf"][
     Math.max(0, labels.indexOf(label)) % 6

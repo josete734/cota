@@ -12,6 +12,7 @@ def summary(ws, pid):
     snapshot = ws.snapshot(pid, include_pending=True)
     split = ("train","val","test")
     classes = {rule.split("=")[0]:dict(train=0,val=0,test=0,images=0) for rule in snapshot["labels"]}
+    class_images = {label:set() for label in classes}
     counts = {key:dict(images=0,boxes=0,negative=0) for key in split}
     heat = [[0]*10 for _ in range(6)]
     tiny, duplicates, negative, groups, origins = [], [], [], set(), Counter()
@@ -33,6 +34,7 @@ def summary(ws, pid):
             row["negative"]+=1
         for label in {b["label"] for b in boxes}:
             classes[label]["images"]+=1
+            class_images[label].add(image["id"])
         seen=set()
         for b in boxes:
             classes[b["label"]][part]+=1
@@ -53,6 +55,7 @@ def summary(ws, pid):
                 negative=negative, counts=counts, classes=[dict(name=k,**v) for k,v in classes.items()],
                 heat=heat, areas=areas, groups=len(groups), origins=origins, missing=missing,
                 tiny=sorted(set(tiny)),duplicates=sorted(set(duplicates)),
+                classImages={label:sorted(ids) for label,ids in class_images.items()},
                 ready=bool(counts["train"]["boxes"] and counts["val"]["boxes"]))
 
 

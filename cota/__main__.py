@@ -14,7 +14,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
-from .dataset import archive
+from .dataset import archive, backup, restore
 from . import colab, lan, library, insights, sample
 from .formats import import_zip
 from .jobs import Queue
@@ -111,6 +111,13 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/image":
             photo = self.ws.image(int(q["id"]))
             self.file(self.ws.path(photo["digest"], q.get("thumb")=="1"))
+        elif path == "/api/backup":
+            pid = int(q["project"])
+            self.ws.snapshot(pid, include_pending=True)
+            with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
+                target = Path(tmp)/"project.zip"
+                backup(self.ws, pid, target)
+                self.file(target, f"cota-proyecto-{pid}.zip")
         elif path == "/api/export":
             pid = int(q["project"])
             snapshot = self.ws.snapshot(pid)
@@ -136,6 +143,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         length = int(self.headers["Content-Length"])
+        if path == "/api/restore":
+            require(0<length<=160*1024**2, "La copia supera el máximo de 160 MB.")
+            return restore(self.ws, self.rfile.read(length))
         if path == "/api/import-zip":
             require(0<length<=160*1024**2, "ZIP demasiado grande. Máximo de 160 MB.")
             return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])

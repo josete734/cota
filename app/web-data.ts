@@ -43,6 +43,7 @@ export function summarize(p: Project, images: ImageRow[]) {
     origins: Record<string, number> = {};
   const heat = Array.from({ length: 6 }, () => Array<number>(10).fill(0));
   const classes = p.labels.map((l) => ({ name: l.split("=")[0], train: 0, val: 0, test: 0, images: 0 }));
+  const classImages: Record<string, number[]> = Object.fromEntries(classes.map((c) => [c.name, []]));
   const part = () => ({ images: 0, boxes: 0, negative: 0 });
   const counts = { train: part(), val: part(), test: part() };
   const areas = [0, 0, 0],
@@ -68,7 +69,10 @@ export function summarize(p: Project, images: ImageRow[]) {
       const row = classes.find((c) => c.name === b.label);
       check(row);
       row[i.split]++;
-      if (!names.has(b.label)) row.images++;
+      if (!names.has(b.label)) {
+        row.images++;
+        classImages[b.label].push(i.id);
+      }
       names.add(b.label);
       boxes++;
       if (b.ref) accepted++;
@@ -91,6 +95,7 @@ export function summarize(p: Project, images: ImageRow[]) {
     origins,
     heat,
     classes,
+    classImages,
     areas,
     negative,
     duplicates,

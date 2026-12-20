@@ -16,7 +16,7 @@ Cota Web usa IndexedDB en este origen, con un espacio por cuenta y perfil de nav
 2. En el navegador de destino, entra en tu cuenta y elige **Restaurar copia**. Se crea un proyecto independiente con las fotos de trabajo, las clases, las cajas, el estado de revisión, los grupos, las particiones y los datos de procedencia disponibles.
 3. Comprueba los recuentos antes de limpiar el navegador original. Conserva aparte los ZIP de Colab, las sugerencias que quieras documentar y los originales. Las copias omiten la cola de trabajos, las propuestas sin aceptar, las claves y los informes. La restauración asigna nuevos identificadores.
 
-El navegador puede liberar espacio y los perfiles privados descartan datos al cerrarse. Haz copias frecuentes. La copia admite hasta 512 MiB y 10.000 entradas. Para intercambiar imágenes aprobadas con Cota local utiliza **Dataset → Exportar → YOLO**. Crea las mismas clases en destino y usa **Importar ZIP**. Los formatos de intercambio llegan como borradores. La web acepta el YAML que genera Cota o una lista de clases en classes.txt.
+El navegador puede liberar espacio y los perfiles privados descartan datos al cerrarse. Haz copias frecuentes. La copia web admite hasta 512 MiB y 10.000 entradas. Cota local usa el mismo formato `cota-web-1`: abre el lápiz del proyecto para descargarla y elige **Restaurar copia** en el equipo de destino. En local el límite es 160 MB por envío, 5.000 imágenes y 512 MiB descomprimidos. La restauración valida todas las imágenes, cajas, clases y metadatos antes de crear el proyecto. También puedes intercambiar solo imágenes aprobadas mediante **Dataset → Exportar → YOLO** e **Importar ZIP**; esos formatos llegan como borradores.
 
 ## Etiquetar
 

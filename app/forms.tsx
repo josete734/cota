@@ -1,7 +1,18 @@
-import { ArrowRight, Check, Cloud, Cpu, Plus, Scan, Trash2, Upload, X } from "lucide-react";
+import { ArrowRight, Check, Cloud, Cpu, Keyboard, Plus, Scan, Search, Trash2, Upload, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { buildPackage, ColabSteps } from "./colab";
-import { api, type Config, datasetFile, initial, type Listing, type Project } from "./domain";
+import {
+  api,
+  type Config,
+  type Detail,
+  datasetFile,
+  initial,
+  type Listing,
+  type Photo,
+  type Project,
+  planPartitions,
+  type Split,
+} from "./domain";
 import type { Preferences } from "./preferences";
 import { download } from "./zip";
 
@@ -32,6 +43,133 @@ export function Modal({ title, children, close }: { title: string; children: Rea
   );
 }
 type Feedback = { finish: (id?: number) => void; report: (message: string) => void };
+export type CommandAction = { id: string; title: string; detail?: string; run: () => void };
+export function CommandMenu({
+  actions,
+  choose,
+}: {
+  actions: CommandAction[];
+  choose: (action: CommandAction) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => inputRef.current?.focus(), []);
+  const normalized = query.trim().toLocaleLowerCase();
+  const visible = actions.filter((action) =>
+    `${action.title} ${action.detail || ""}`.toLocaleLowerCase().includes(normalized),
+  );
+  const selected = Math.min(active, Math.max(0, visible.length - 1));
+  function move(offset: number) {
+    if (visible.length) setActive((selected + offset + visible.length) % visible.length);
+  }
+  return (
+    <div className="commandMenu">
+      <div className="find commandSearch">
+        <Search />
+        <input
+          ref={inputRef}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="command-results"
+          aria-label="Buscar herramienta o comando"
+          placeholder="¿Qué quieres hacer?"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              move(e.key === "ArrowDown" ? 1 : -1);
+            }
+            if (e.key === "Enter" && visible[selected]) {
+              e.preventDefault();
+              choose(visible[selected]);
+            }
+          }}
+        />
+        <kbd>↑↓</kbd>
+      </div>
+      <div className="commandResults" id="command-results" role="listbox" aria-label="Comandos disponibles">
+        {visible.map((action, index) => (
+          <button
+            type="button"
+            role="option"
+            aria-selected={index === selected}
+            className={index === selected ? "active" : ""}
+            key={action.id}
+            onMouseEnter={() => setActive(index)}
+            onFocus={() => setActive(index)}
+            onClick={() => choose(action)}
+          >
+            <span>
+              <strong>{action.title}</strong>
+              {action.detail && <small>{action.detail}</small>}
+            </span>
+            <ArrowRight />
+          </button>
+        ))}
+        {!visible.length && (
+          <div className="commandEmpty">
+            <Search />
+            <p>No hay comandos para «{query}».</p>
+            <small>Prueba «importar», «entrenar», «dataset» o «configuración».</small>
+          </div>
+        )}
+      </div>
+      <small className="commandHint">Enter para ejecutar · Esc para cerrar · ⌘K para volver a abrir</small>
+    </div>
+  );
+}
+const shortcutGroups = [
+  {
+    title: "En todo el estudio",
+    rows: [
+      ["⌘ / Ctrl + K", "Buscar herramientas y comandos"],
+      ["?", "Abrir esta guía"],
+      ["Esc", "Cerrar el diálogo o deseleccionar una caja"],
+    ],
+  },
+  {
+    title: "En el editor",
+    rows: [
+      ["← / →", "Imagen anterior o siguiente"],
+      ["← / → con caja seleccionada", "Mover 1 px · con Mayús, 10 px"],
+      ["B", "Dibujar una caja"],
+      ["1–9", "Elegir la clase de la caja o del próximo dibujo"],
+      ["⌘ / Ctrl + D", "Duplicar la caja seleccionada"],
+      ["Supr / Retroceso", "Eliminar la caja seleccionada"],
+      ["H", "Mostrar u ocultar propuestas"],
+      ["Enter", "Aprobar y seguir"],
+      ["⌘ / Ctrl + S", "Guardar borrador"],
+      ["⌘ / Ctrl + Z", "Deshacer · con Mayús, rehacer"],
+    ],
+  },
+];
+export function ShortcutGuide() {
+  return (
+    <div className="shortcutGuide">
+      <div className="shortcutIntro">
+        <Keyboard />
+        <p>Trabaja sin soltar el teclado. En Windows o Linux usa Ctrl en lugar de ⌘.</p>
+      </div>
+      {shortcutGroups.map((group) => (
+        <section key={group.title}>
+          <h3>{group.title}</h3>
+          {group.rows.map(([key, description]) => (
+            <div className="row" key={key}>
+              <span>{description}</span>
+              <div className="grow" />
+              <kbd>{key}</kbd>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
 export function ProjectForm({ project, finish, report }: Feedback & { project?: Project }) {
   const [name, setName] = useState(project?.name ?? "");
   const [labels, setLabels] = useState(project?.labels.join("\n") ?? "");
@@ -489,6 +627,133 @@ export function Models({
   );
 }
 
+export function PartitionForm({ pid, images, finish, report }: Feedback & { pid: number; images: Photo[] }) {
+  const approved = images.filter((image) => image.reviewed);
+  const [ratios, setRatios] = useState<Record<Split, number>>({ train: 70, val: 20, test: 10 });
+  const [busy, setBusy] = useState(false);
+  const valid =
+    ratios.train > 0 && ratios.val > 0 && ratios.test >= 0 && ratios.train + ratios.val + ratios.test === 100;
+  const plan = valid && approved.length ? planPartitions(approved, ratios) : undefined;
+  const changed = plan
+    ? approved.filter((image) => plan.assignments.get(image.id) !== image.split).length
+    : 0;
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!plan) return;
+        setBusy(true);
+        let completed = 0;
+        try {
+          for (const image of approved) {
+            const split = plan.assignments.get(image.id);
+            if (!split || split === image.split) continue;
+            const detail = await api<Detail>(`detail?id=${image.id}`);
+            await api("review", {
+              id: image.id,
+              version: detail.image.version,
+              boxes: detail.image.boxes,
+              reviewed: true,
+              split,
+            });
+            completed++;
+          }
+          finish(pid);
+        } catch (e) {
+          report(`${completed} imágenes actualizadas antes del error. ${(e as Error).message}`);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <p>
+        Reparte las <strong>{approved.length} imágenes aprobadas</strong> de forma determinista. Las imágenes
+        del mismo grupo permanecen juntas. No cambia cajas, clases ni estado de revisión.
+      </p>
+      <div className="partitionInputs">
+        {(["train", "val", "test"] as const).map((split) => (
+          <label key={split}>
+            {split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"} · %
+            <input
+              type="number"
+              min={split === "test" ? 0 : 1}
+              max={100}
+              required
+              value={ratios[split]}
+              onChange={(e) => setRatios({ ...ratios, [split]: Number(e.target.value) })}
+            />
+          </label>
+        ))}
+      </div>
+      {!valid && (
+        <p className="warning">
+          Los porcentajes deben sumar 100. Entrenamiento y validación son obligatorios.
+        </p>
+      )}
+      {plan && (
+        <div className="partitionPreview">
+          <div className="row">
+            <strong>Vista previa</strong>
+            <div className="grow" />
+            <small>
+              {plan.groups} grupos · {changed} cambios
+            </small>
+          </div>
+          {(["train", "val", "test"] as const).map((split) => (
+            <div className="row" key={split}>
+              <span>{split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"}</span>
+              <div className="grow" />
+              <strong>{plan.counts[split]}</strong>
+              <small>{Math.round((plan.counts[split] / approved.length) * 100)} %</small>
+            </div>
+          ))}
+        </div>
+      )}
+      <small>
+        Las imágenes pendientes conservan su partición actual. Revisa la vista previa antes de aplicar.
+      </small>
+      <button className="primary" disabled={!plan || !changed || busy} type="submit">
+        <Check />
+        {busy
+          ? "Aplicando reparto…"
+          : changed
+            ? `Aplicar reparto a ${changed} imágenes`
+            : "La distribución ya coincide"}
+      </button>
+    </form>
+  );
+}
+
+export const trainingPresets = [
+  {
+    id: "quick",
+    name: "Prueba rápida",
+    description: "Comprueba el circuito en pocos minutos",
+    epochs: 5,
+    size: 320,
+    batch: 8,
+    patience: 5,
+  },
+  {
+    id: "balanced",
+    name: "Equilibrado",
+    description: "Buen punto de partida para un dataset revisado",
+    epochs: 50,
+    size: 640,
+    batch: 16,
+    patience: 30,
+  },
+  {
+    id: "detail",
+    name: "Objetos pequeños",
+    description: "Más resolución y tiempo de aprendizaje",
+    epochs: 150,
+    size: 960,
+    batch: 8,
+    patience: 50,
+  },
+] as const;
+
 export function Training({
   pid,
   listing,
@@ -565,6 +830,29 @@ export function Training({
         }
       }}
     >
+      <fieldset className="presetField">
+        <legend>Configuración guiada</legend>
+        <div className="presetGrid">
+          {trainingPresets.map((preset) => (
+            <button
+              type="button"
+              className="preset"
+              key={preset.id}
+              onClick={() => {
+                setEpochs(preset.epochs);
+                setSize(preset.size);
+                setOptions((current) => ({ ...current, batch: preset.batch, patience: preset.patience }));
+              }}
+            >
+              <strong>{preset.name}</strong>
+              <small>{preset.description}</small>
+              <span>
+                {preset.epochs} épocas · {preset.size} px · lote {preset.batch}
+              </span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
       <div className="radios">
         {!cloud && (
           <button
@@ -611,7 +899,7 @@ export function Training({
       )}
       {direct ? (
         <div className="steps">
-          <strong>CLI de Colab detectada · experimental</strong>
+          <strong>CLI de Colab detectada · CPU y GPU T4 verificadas</strong>
           <p>
             Comprueba el acceso de Google con <code>colab usage</code> en Terminal. Deja Cota local en marcha.
             Los pesos y las métricas volverán a Actividad.
@@ -722,6 +1010,19 @@ export function Training({
           ? "Reserva esta evaluación para el modelo final. Ajustar con sus resultados sesga la estimación."
           : "Aprueba imágenes con objetos en prueba para activar la evaluación final."}
       </small>
+      <div className="trainingData">
+        {(["train", "val", "test"] as const).map((split) => {
+          const count = valid.filter((i) => i.split === split);
+          const boxes = count.reduce((n, image) => n + image.count, 0);
+          return (
+            <div key={split}>
+              <small>{split === "train" ? "Entrenamiento" : split === "val" ? "Validación" : "Prueba"}</small>
+              <strong>{count.length}</strong>
+              <span>{boxes} cajas</span>
+            </div>
+          );
+        })}
+      </div>
       {!ready && (
         <p className="warning">
           Hace falta una imagen aprobada con cajas en entrenamiento y otra en validación. Puedes elegir la
