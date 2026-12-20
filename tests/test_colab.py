@@ -61,6 +61,7 @@ class ColabTests(unittest.TestCase):
             if action == "new":
                 self.assertEqual(args, ("--gpu", "T4"))
             elif action == "upload":
+                self.assertEqual(args[1], "content/input.zip")
                 with zipfile.ZipFile(args[0]) as archive:
                     names = archive.namelist()
                     self.assertNotIn("dataset/manifest.json", names)
@@ -73,6 +74,7 @@ class ColabTests(unittest.TestCase):
                 kwargs["progress"](1)
                 self.assertEqual(self.ws.listing(self.pid)["jobs"][0]["done"], 1)
             elif action == "download":
+                self.assertEqual(args[0], "content/output.zip")
                 with zipfile.ZipFile(args[-1], "w") as archive:
                     for key, value in {"progress":"2", "metrics.json":'{"mAP":0.5}', "validation.json":"{}",
                                        "fit/results.csv":"epoch\n1\n2", "fit/weights/best.pt":"weights"}.items():

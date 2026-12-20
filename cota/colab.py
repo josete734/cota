@@ -122,14 +122,15 @@ def train(run, cfg, event, update):
             if event.is_set():
                 return
             update(message="Enviando el conjunto aprobado a Google…")
-            require(command(cli, session, "upload", upload, "input.zip", event=event),
+            # The CLI's file API is rooted at /, but exec sets the kernel cwd to /content.
+            require(command(cli, session, "upload", upload, "content/input.zip", event=event),
                     "Falló el envío a Colab. Comprueba el tamaño y la conexión.")
             update(message="Entrenando en Google Colab…")
             require(command(cli, session, "exec", "--timeout", "1200", "-f", HERE/"colab_runtime.py",
                             event=event, timeout=24*3600, progress=lambda n: update(done=min(n,cfg["epochs"]))),
                     "Falló el entrenamiento en Colab. Revisa la cuota o prueba un lote menor.")
             update(message="Recuperando pesos y métricas de Google Colab…")
-            require(command(cli, session, "download", "output.zip", result, event=event),
+            require(command(cli, session, "download", "content/output.zip", result, event=event),
                     "Faltan resultados de Colab. Prueba un lote menor o revisa el entrenamiento en el cuaderno.")
             restore(run, result, cfg)
         finally:
