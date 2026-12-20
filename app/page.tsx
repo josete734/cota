@@ -45,7 +45,7 @@ import {
   ShortcutGuide,
   Training,
 } from "./forms";
-import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
+import { Brand, Hub, PreferencesForm } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
@@ -452,9 +452,7 @@ export default function Page() {
       </main>
     );
   if (!session.authenticated)
-    return session.cloud ? (
-      <SignIn error={error} />
-    ) : (
+    return (
       <main className="loading">
         <Brand />
         <p>{error || "No se pudo iniciar el estudio."}</p>

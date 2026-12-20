@@ -1,6 +1,6 @@
 # Cómo preparar tu primer detector
 
-Para entrenar en Google usa la [guía de Cota Web y Colab](WEB.md). Los pasos de CPU que siguen corresponden a la instalación local.
+Para entrenar en Google usa la [guía de Colab y copias](WEB.md). Los pasos de CPU que siguen corresponden a la instalación local.
 
 ## Probarlo sin recopilar datos
 

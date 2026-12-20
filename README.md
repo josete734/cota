@@ -11,27 +11,27 @@
 <p align="center"><b>Compara detecciones, corrige cajas y entrena tu propio YOLO en el navegador.</b></p>
 <p align="center"><a href="#instalación">Instalación</a> · <a href="docs/ENTRENAR.md">Primer entrenamiento</a> · <a href="docs/FUENTES.md">Imágenes y licencias</a> · <a href="RESEARCH.md">Investigación</a></p>
 
-<p align="center"><a href="https://entrena.cometapp.org"><b>Abrir Cota Web</b></a> · <a href="https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb">Entrenar en Colab</a></p>
+<p align="center"><a href="#instalación"><b>Instalar Cota selfhosted</b></a> · <a href="https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb">Entrenar en Colab</a></p>
 
-Cota organiza tus proyectos de detección de objetos. Puedes revisar las propuestas de varios modelos, preparar el dataset y entrenar un detector en tu equipo o en Google Colab.
+**Cota es 100 % selfhosted.** La interfaz, la API, SQLite, las imágenes y los modelos se ejecutan y se guardan en tu equipo. No necesitas cuenta, Cometa, Cloudflare ni ningún servicio gestionado. Puedes abrir Cota en loopback o compartirla mediante HTTPS y códigos de un solo uso dentro de tu red privada.
 
-| | [Cota Web](https://entrena.cometapp.org) | [Aplicación local](https://github.com/josete734/cota/releases/latest) |
-| --- | --- | --- |
-| Acceso | Cuenta Cometa con GitHub o Google | Sin cuenta |
-| Datos | En el navegador por cuenta y equipo | En una carpeta local con SQLite |
-| Autoetiquetado | NaN, OpenAI, Gemini y Claude directos. QDivZero con reenvío opcional | Conexiones directas, YOLO y servicios propios en segundo plano |
-| Entrenamiento | Cuaderno interactivo de Colab | CPU, MPS, CUDA, cuaderno o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local) |
-| Copia | Editar proyecto → Descargar copia | La misma copia `cota-web-1`, intercambiable con la web |
+Cota organiza tus proyectos de detección de objetos. Revisa propuestas de varios modelos, prepara el dataset y entrena un detector en tu equipo. Google Colab es únicamente una opción externa de cómputo: la aplicación nunca depende de él para funcionar.
 
-En [Proyectos](docs/WEB.md) puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde Configuración.
+| Característica | Selfhosted |
+| --- | --- |
+| Acceso | Sin cuenta en el equipo de origen y vinculación por código en la LAN |
+| Datos | SQLite, imágenes y modelos en una carpeta local |
+| Autoetiquetado | YOLO, QDivZero, NaN, OpenAI, Gemini, Claude y servicios propios |
+| Entrenamiento | CPU, MPS, CUDA o [Colab desde Cota](docs/WEB.md#colab-desde-cota-local), opcional |
+| Copias | Formato `cota-web-1` con fotos, clases, grupos, cajas, borradores y procedencia |
+
+En **Proyectos** puedes buscar por clase, fijar favoritos, modificar la descripción y archivar proyectos. Personaliza la apariencia y los parámetros iniciales desde **Configuración**. Usa `⌘/Ctrl+K` para abrir todas las herramientas.
 
 ![Proyectos con una muestra generada en el navegador](docs/proyectos.png)
 
-## En el navegador
+## Alojamiento propio
 
-[Entra con Cometa](https://entrena.cometapp.org) y pulsa **Crear ejemplo → Dataset → Entrenar YOLO → Google Colab**. Elige tus parámetros y abre el [cuaderno público](https://colab.research.google.com/github/josete734/cota/blob/main/notebooks/Cota.ipynb). Ejecuta las celdas, selecciona el ZIP y recupera el informe en **Actividad**. Google asigna el cómputo según disponibilidad. Los proyectos web permanecen en el dispositivo. [Cómo hacer una copia y entrenar](docs/WEB.md).
-
-![Acceso a Cota Web](docs/acceso.png)
+Tras la [instalación](#instalación), abre `http://127.0.0.1:4918`. Para usar Cota desde otro dispositivo de tu red, configura el [acceso HTTPS por LAN](#compartir-en-una-red-privada) y vincula cada equipo con un código de un solo uso. No expongas el puerto en el router ni lo publiques en Internet.
 
 | Quiero… | En Cota |
 | --- | --- |
@@ -117,7 +117,7 @@ Ajusta pesos, tamaño de lote, resolución, dispositivo, épocas, paciencia, sem
 **Autoetiquetar → Añadir modelo** permite preparar hasta seis conexiones por envío. Hay cuatro tareas de predicción simultáneas y un entrenamiento a la vez. Puedes procesar la imagen actual, las pendientes o todo el proyecto. El servidor aplica un límite de espera de 60 segundos en las operaciones de red. Una petición ya enviada puede terminar y conllevar un coste aunque canceles la tarea.
 
 - **YOLO local** permite elegir pesos y confianza mínima.
-- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. Revisa tu plan antes de elegir un identificador `subscription:`, que puede consumir créditos. La edición local conecta directamente. En la web, la API rechazó la comprobación de origen del navegador (HTTP 403). Puedes [autorizar el reenvío por Cloudflare](docs/WEB.md#etiquetar) para cada lote. El Worker de Cota recibe temporalmente la imagen, las clases y la clave y los reenvía a QDivZero sin guardarlos.
+- **[QDivZero](https://qdiv0.com/en/docs/unlimited)** ofrece seis identificadores de visión, incluido `unlimited:qwen/qwen-3.8-27b`. Revisa tu plan antes de elegir un identificador `subscription:`, que puede consumir créditos. Cota selfhosted conecta directamente desde tu equipo, sin reenvíos ni Worker intermedios.
 - **[NaN](https://nan.builders/docs/api)** en web y local ofrece siete modelos de visión, empezando por `qwen3.8-flash`. Introduce una clave de inferencia. Cota rechaza los tokens de plataforma y señala si NaN informa de una sustitución de modelo. Para ambos proveedores, **Otro identificador** permite escribir un modelo de imagen compatible con tu cuenta.
 - **OpenAI, Anthropic y Gemini** requieren clave y un identificador de modelo de visión accesible en tu cuenta. Los nombres iniciales son ejemplos editables. Prueba primero una imagen y comprueba la localización.
 - **Compatible con OpenAI** acepta la URL completa de Chat Completions, por ejemplo `http://127.0.0.1:11434/v1/chat/completions` para un modelo de Ollama que entienda imágenes.
@@ -160,9 +160,7 @@ Elige una dirección estable o una reserva DHCP. Si cambia, actualiza el paráme
 
 ## Desarrollo
 
-El [Worker de Cloudflare](cloud/README.md) sirve la edición web. El almacenamiento de navegador se implementa en [browser.ts](app/browser.ts). El [cuaderno](notebooks/Cota.ipynb) es autocontenido.
-
-Next.js 16 exporta la interfaz estática en `out/`. Python sirve esos archivos y la API desde el mismo puerto. El núcleo usa SQLite, una cola de hilos y un proceso independiente por entrenamiento. Al modificar la web vuelve a compilar con `pnpm build`. Los conectores están en [providers.py](cota/providers.py), el formato de datos en [dataset.py](cota/dataset.py) y la ejecución en [jobs.py](cota/jobs.py).
+Next.js 16 exporta la interfaz estática en `out/`. Python sirve esos archivos y la API desde el mismo puerto. No hay Worker, login externo ni despliegue gestionado. El [cuaderno](notebooks/Cota.ipynb) es autocontenido y opcional. El núcleo usa SQLite, una cola de hilos y un proceso independiente por entrenamiento. Al modificar la web vuelve a compilar con `pnpm build`. Los conectores están en [providers.py](cota/providers.py), el formato de datos en [dataset.py](cota/dataset.py) y la ejecución en [jobs.py](cota/jobs.py).
 
 ```sh
 pnpm check

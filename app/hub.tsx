@@ -51,46 +51,6 @@ export function Brand() {
     </div>
   );
 }
-export function SignIn({ error }: { error: string }) {
-  return (
-    <main className="signin">
-      <section>
-        <Brand />
-        <div className="loginCopy">
-          <div className="caption">Estudio de visión · Cometa</div>
-          <h1>
-            Tus imágenes.
-            <br />
-            Tu detector.
-          </h1>
-          <p>
-            Entra con tu cuenta de Cometa para etiquetar imágenes y preparar entrenamientos en Google Colab.
-          </p>
-          <a className="primary" href="/auth/continue">
-            Continuar con Cometa <ArrowUpRight />
-          </a>
-          <div className="loginProviders">
-            <a className="outline" href="/auth/google">
-              Google
-            </a>
-            <a className="outline" href="/auth/github">
-              <CodeXml />
-              GitHub
-            </a>
-          </div>
-          {error && <p className="error">{error}</p>}
-        </div>
-        <small>
-          Proyectos guardados en este navegador ·{" "}
-          <a href="https://github.com/josete734/cota">Código abierto ↗</a>
-        </small>
-      </section>
-      <div className="loginArt">
-        <Coast portrait />
-      </div>
-    </main>
-  );
-}
 
 export function PreferencesForm({
   value,
@@ -234,11 +194,6 @@ export function PreferencesForm({
           Guardar ajustes
         </button>
       </div>
-      {session.cloud && (
-        <a href="/auth/logout" className="link">
-          Salir de Cota
-        </a>
-      )}
     </form>
   );
 }
@@ -360,7 +315,7 @@ export function Hub({
           <span className="avatar">{session.cloud ? <Cloud /> : <Cpu />}</span>
           <span className="truncate">
             {session.name}
-            <small>{session.cloud ? "Cometa · Web" : "Modo local"}</small>
+            <small>{session.cloud ? "Navegador" : "Modo local"}</small>
           </span>
           <ChevronRight />
         </button>

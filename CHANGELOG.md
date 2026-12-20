@@ -1,4 +1,11 @@
-# Cota 0.5.0
+# Cota 0.6.0 · Selfhosted
+
+- Cota es ahora 100 % selfhosted: se eliminan la edición alojada, el Worker de Cloudflare, el acceso con Cometa y los enlaces a `entrena.cometapp.org`.
+- La interfaz, la API, los proyectos y los modelos funcionan sin cuenta ni servicios gestionados, en loopback o en una red privada HTTPS con vinculación por código.
+- Google Colab queda como opción externa de cómputo, nunca como requisito de la aplicación.
+- Documentación, instalación y pruebas actualizadas para el único modo de distribución selfhosted.
+
+## 0.5.0
 
 - Centro de trabajo con paleta de comandos (`⌘/Ctrl+K`), guía de atajos (`?`) y menús unificados para importar, revisar, repartir, entrenar y configurar.
 - Cola de imágenes con búsqueda por nombre o grupo, filtros de estado, propuestas y partición, contador y limpieza rápida.
