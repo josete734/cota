@@ -38,7 +38,7 @@ Las claves se mantienen en memoria y se olvidan al recargar la página. Usa la v
 
 ## Colab desde Cota local
 
-La [CLI oficial de Google Colab](https://github.com/googlecolab/google-colab-cli) permite controlar una sesión desde macOS o Linux. Se ha verificado el ciclo completo en una sesión real de CPU, incluida la recuperación de pesos, métricas y evaluación de prueba y el cierre del entorno. Las pruebas usaron ocho imágenes sintéticas y una época. Sirven para comprobar la conexión. La opción de GPU T4 sigue pendiente de validación.
+La [CLI oficial de Google Colab](https://github.com/googlecolab/google-colab-cli) permite controlar una sesión desde macOS o Linux. Se ha verificado el ciclo completo en sesiones reales de CPU y GPU T4, incluida la recuperación de pesos, métricas y evaluación de prueba y el cierre del entorno. Las pruebas iniciales usaron ocho imágenes sintéticas y una época. Con GPU T4 (Tesla T4, 15 GB) se entrenó YOLO26n a 640 px sobre 126 fotos reales de COCO128 (89 train / 25 val / 12 test, 80 clases) y sobre 231 imágenes sintéticas de cuatro clases (164 train / 43 val / 24 test), con recuperación de pesos, métricas de test y detección correcta en el conjunto reservado.
 
 1. Comprueba que tienes la CLI oficial en tu equipo (interfaz de referencia 0.8.0). Cota la busca en el PATH y en `~/.local/bin`. Es opcional. Si falta, sigue disponible el cuaderno.
 2. Ejecuta `colab usage` en la terminal y autoriza a Google si lo solicita. Comprueba el saldo, las condiciones de tu cuenta y la disponibilidad de cómputo. El acceso a Cometa es independiente. La CLI gestiona las credenciales de Google. Cota no monta Drive.
