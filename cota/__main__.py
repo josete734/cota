@@ -153,6 +153,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         length = int(self.headers["Content-Length"])
+        if path == "/api/colab-account":
+            from . import colab_account
+            require(not isinstance(self.server, lan.LanServer) and "?" not in self.path,
+                    "Use the local computer or the linked studio to manage Colab.")
+            require(0 < length <= 4096, "Invalid Colab request.")
+            return colab_account.handle(json.loads(self.rfile.read(length)), self.queue)
         if path == "/api/restore":
             require(0<length<=160*1024**2, "Backup exceeds 160 MiB.")
             return restore(self.ws, self.rfile.read(length))

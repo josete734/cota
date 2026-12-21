@@ -320,7 +320,6 @@ export function Connections({
         </small>
       )}
       <div className="row wrap">
-        <small>Google Colab · {session.colabCli ? "CLI installed" : "Notebook"}</small>
         <div className="grow" />
         <a className="outline" href={session.remote ? "/?view=usage" : "/?workspace=private&view=usage"}>
           AI usage <ArrowUpRight />

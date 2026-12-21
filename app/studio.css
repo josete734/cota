@@ -1731,3 +1731,24 @@ body {
     padding: 6px 4px;
   }
 }
+
+.googleAccount {
+  padding: 16px 0;
+  margin: 8px 0;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.googleAccount small,
+.googleAccount code {
+  display: block;
+  margin-top: 5px;
+}
+.googleAccount form {
+  display: grid;
+  gap: 12px;
+}
+.googleAccount p {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 12px 0;
+}

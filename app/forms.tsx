@@ -794,6 +794,22 @@ export function Training({
   const [delivery, setDelivery] = useState("notebook");
   const [consent, setConsent] = useState(false);
   const direct = colab && !cloud && colabCli && delivery !== "notebook";
+  const [access, setAccess] = useState("checking");
+  useEffect(() => {
+    if (!direct) return;
+    let active = true;
+    setAccess("checking");
+    api<{ status: string }>("colab-account", { action: "status" })
+      .then((s) => {
+        if (active) setAccess(s.status);
+      })
+      .catch(() => {
+        if (active) setAccess("unavailable");
+      });
+    return () => {
+      active = false;
+    };
+  }, [direct]);
   const valid = listing.images.filter((i) => i.reviewed && i.count);
   const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
   if (prepared)
@@ -913,11 +929,14 @@ export function Training({
       )}
       {direct ? (
         <div className="steps">
-          <strong>Colab CLI detected · CPU and T4 supported</strong>
-          <p>
-            Check Google access with <code>colab usage</code> in your terminal. Keep Cota running to receive
-            weights and metrics in Activity.
-          </p>
+          <strong>
+            {access === "connected"
+              ? "Google Colab connected"
+              : access === "checking"
+                ? "Checking Google Colab…"
+                : "Connect Google Colab in Settings → Connections"}
+          </strong>
+          <p>Keep Cota running to receive weights and metrics in Activity.</p>
           <small>
             Official starting weights only. Limit 1 GiB. Availability and charges depend on your account.
           </small>
@@ -931,7 +950,7 @@ export function Training({
       )}
       {colab && (cloud || !colabCli) && (
         <small>
-          To start training from Cota, install the{" "}
+          For direct training, connect Google Colab in Settings → Connections using the{" "}
           <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
             official Colab CLI
           </a>
@@ -1061,7 +1080,11 @@ export function Training({
           {delivery === "colab-t4" ? "a T4 GPU" : "CPU"} on my account. This may use compute units.
         </label>
       )}
-      <button className="primary" type="submit" disabled={!ready || busy || (direct && !consent)}>
+      <button
+        className="primary"
+        type="submit"
+        disabled={!ready || busy || (direct && (!consent || access !== "connected"))}
+      >
         <Check />
         {busy
           ? "Preparing…"

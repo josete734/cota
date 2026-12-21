@@ -33,6 +33,12 @@ This deployment supports one computer and one linked account. First pair it priv
 4. Sign in with the linked account. A fresh browser should show the computer. Other accounts should see connection setup. The Worker verifies the session for every request and forwards only permitted Cota operations using short-lived, scoped tickets. The bridge checks its local permissions on every request.
 5. Run `python3 cloud/peer.py --disable-remote` to revoke remote access immediately. Disabling studio access or unlinking also revokes it. Jobs already submitted keep running. Stop the connector and remove the Worker bindings to decommission the service.
 
+## Google Colab
+
+Use Cota 0.9.7 or later on the host. Install the official CLI with `uv tool install google-colab-cli` and unlock the system keyring. After pairing and enabling studio editing, run `python3 cloud/peer.py --enable-connections` using the same bridge data directory. This also permits managing AI provider keys. Use `--disable-connections` to withdraw that permission.
+
+In **Settings → Connections**, choose **Connect Colab**, open Google and paste the one-time authorization code back into Cota. The CLI handles sign-in and stores credentials in the host keyring. The code passes through the Worker in remote mode. Use the private connection for direct transfer. Disconnect signs the computer's shared CLI out, including terminal use. It does not revoke Google permissions or stop VMs.
+
 ## Link a private host
 
 Use **Link host** to connect over Tailscale. With editing enabled the studio opens automatically. A read-only connection shows training status, metrics and optional previews.

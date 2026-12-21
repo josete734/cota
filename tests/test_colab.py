@@ -138,3 +138,74 @@ class ColabTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             colab.restore(self.root/"runs", output, {"evaluate":False, "epochs":1})
         self.assertFalse((self.root/"outside").exists())
+
+
+class AccountTests(unittest.TestCase):
+    def setUp(self):
+        from cota import colab_account
+        self.account = colab_account
+        self.addCleanup(colab_account.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.cli = self.root / "colab"
+        self.cli.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+marker=Path(__file__).with_name('signed')
+if not marker.exists():
+    print('https://accounts.google.com/o/oauth2/auth?redirect_uri=https://sdk.cloud.google.com/applicationdefaultauthcode.html&code_challenge=x&code_challenge_method=S256')
+    if input('Enter the authorization code: ') != 'fake-code':
+        sys.exit(1)
+    marker.touch()
+print('sensitive CLI output')
+""")
+        self.cli.chmod(0o700)
+        fake = patch("cota.colab.executable",return_value=str(self.cli))
+        fake.start()
+        self.addCleanup(fake.stop)
+
+    def test_account(self):
+        handle=self.account.handle
+        self.assertEqual(handle({"action":"status"},None),{"status":"disconnected"})
+        flow=handle({"action":"start"},None)
+        self.assertEqual(flow["status"],"pending")
+        with self.assertRaises(Invalid):
+            handle(dict(action="finish",flow="other",code="fake-code"),None)
+        self.assertEqual(handle(dict(action="cancel",flow=flow["flow"]),None)["status"],"disconnected")
+        flow=handle(dict(action="start"),None)
+        self.account.expire(flow["flow"])
+        with self.assertRaises(Invalid):
+            handle(dict(action="finish",flow=flow["flow"],code="fake-code"),None)
+        flow=handle(dict(action="start"),None)
+        with self.assertRaisesRegex(Invalid,"Google sign-in failed"):
+            handle(dict(action="finish",flow=flow["flow"],code="incorrect"),None)
+        flow=handle(dict(action="start"),None)
+        result=handle(dict(action="finish",flow=flow["flow"],code="fake-code"),None)
+        self.assertEqual(result,{"status":"connected"})
+        self.assertEqual(handle(dict(action="status"),None),result)
+        with self.assertRaises(Invalid):
+            handle(dict(action="disconnect"),None)
+
+    def test_disconnect(self):
+        from unittest.mock import MagicMock
+        queue=MagicMock()
+        queue.lock=threading.Lock()
+        db=queue.ws.db.return_value.__enter__.return_value
+        db.execute.return_value.fetchone.return_value=(1,)
+        (self.root/"python").touch()
+        with patch("cota.colab_account.subprocess.run") as remove:
+            with self.assertRaisesRegex(Invalid,"training"):
+                self.account.handle(dict(action="disconnect",confirm=True),queue)
+            remove.assert_not_called()
+            db.execute.return_value.fetchone.return_value=None
+            remove.return_value.returncode=0
+            self.assertEqual(self.account.handle(dict(action="disconnect",confirm=True),queue),
+                             {"status":"disconnected"})
+            self.assertIn("delete_password",remove.call_args.args[0][-1])
+
+    def test_missing_and_invalid_redirect(self):
+        with patch("cota.colab.executable",return_value=None):
+            self.assertEqual(self.account.handle(dict(action="status"),None),{"status":"missing"})
+        with self.assertRaises(Invalid):
+            self.account.google_url(b"https://accounts.google.com/o/oauth2/auth?redirect_uri=invalid")

@@ -38,7 +38,7 @@ STUDIO_GET = frozenset(
     "connections session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split()
 )
 STUDIO_POST = frozenset(
-    "connections project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
+    "colab-account connections project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
 )
 UPLOADS = {"restore", "import-zip", "import-video", "import-raster"}
 
@@ -62,7 +62,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.6 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.7 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -389,6 +389,11 @@ class Handler(BaseHTTPRequestHandler):
         status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote" if remote else "studio")
         if status != 200:
             return self.respond(status)
+        if operation == "colab-account":
+            if size > 4096 or url.query:
+                return self.respond(400)
+            if usage.config(peer.home).get("manageProviders") is not True:
+                return self.respond(403)
         if operation == "connections":
             if size > 20000 or url.query:
                 return self.respond(400)
@@ -555,12 +560,31 @@ def main():
         help="Allow Cometa access via a configured private Worker binding.",
     )
     actions.add_argument("--disable-remote", action="store_true", help="Disable Cometa remote access.")
+    actions.add_argument("--enable-connections", action="store_true", help="Allow the linked editor to manage AI and Colab accounts.")
+    actions.add_argument("--disable-connections", action="store_true")
     parser.add_argument("--tailscale", default="tailscale")
     parser.add_argument("--port", type=int, default=4918, help="Local Cota HTTP port")
     args = parser.parse_args()
     os.umask(0o077)
     if args.init:
         return setup(args.data, args.tailscale)
+    if args.enable_connections or args.disable_connections:
+        peer = Peer(args.data, args.port)
+        if args.enable_connections and not peer.studio_enabled():
+            raise SystemExit("Link your Cometa account and enable studio access first.")
+        file = args.data / "usage.json"
+        if file.is_symlink():
+            raise SystemExit("Use a regular configuration file.")
+        settings = usage.config(args.data) if file.exists() else {}
+        providers = Path.home() / "Library/Application Support/Cota/providers.json"
+        providers.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        settings.setdefault("providers", str(providers))
+        settings.setdefault("database", str(Path(__file__).resolve().parents[1]/"data/cota.sqlite"))
+        settings["manageProviders"] = args.enable_connections
+        with tempfile.NamedTemporaryFile(dir=args.data, mode="w", delete=False) as out:
+            json.dump(settings,out)
+        os.replace(out.name,file)
+        return
     if args.enable_remote or args.disable_remote:
         peer = Peer(args.data, args.port)
         if args.disable_remote:

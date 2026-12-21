@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArenaReport } from "./arena";
-import { ColabResults } from "./colab";
+import { ColabAccount, ColabResults } from "./colab";
 import type { Session } from "./domain";
 import { api, type Detail, initial, type Listing, type Project, pending, states } from "./domain";
 import { Editor } from "./editor";
@@ -339,6 +339,10 @@ export default function Page() {
   const updateAccounts = useCallback((accounts: NonNullable<Session["accounts"]>) => {
     identify((current) => ({ ...current, accounts }));
   }, []);
+  const setColab = useCallback(
+    (connected: boolean) => identify((current) => ({ ...current, colabCli: connected })),
+    [],
+  );
   function saveSettings(p: Preferences) {
     try {
       localStorage.setItem(`cota.preferences.${session.account}`, JSON.stringify(p));
@@ -959,6 +963,7 @@ export default function Page() {
           {modal === "shortcuts" && <ShortcutGuide />}
           {modal === "settings" && (
             <>
+              <ColabAccount remote={session.remote} onStatus={setColab} />
               {session.linkedHost && <Connections session={session} changed={updateAccounts} />}
               <PreferencesForm value={prefs} session={session} save={saveSettings} />
               {session.linkedHost && !session.remote && (

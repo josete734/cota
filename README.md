@@ -32,14 +32,14 @@ Use **Studio → Drone mode** to tile an orthophoto locally and save approved de
 
 ## Quick start
 
-Download **`cota-studio-0.9.1.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.1). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download **`cota-studio-0.9.7.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.7). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.9.1.zip
-cd cota-studio-0.9.1
+unzip cota-studio-0.9.7.zip
+cd cota-studio-0.9.7
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open
@@ -96,6 +96,14 @@ COTA_MCP_READ_ONLY=1 .venv/bin/python -m cota.mcp_server
 ```
 
 The server waits for JSON-RPC messages on standard input. See the [client configuration and test request](docs/MCP.md#check-the-connection) for a working example.
+
+## Connect Google Colab
+
+For direct training, install the [official Google Colab CLI](https://github.com/googlecolab/google-colab-cli) with `uv tool install google-colab-cli` on macOS or Linux. Use a desktop session with an unlocked system keyring. Open **Settings → Connections → Connect Colab**, continue with Google and paste the code back into Cota within five minutes. Choose **Train YOLO → Google Colab → Connection method**. The manual notebook works without the CLI.
+
+**Disconnect Colab** signs out the shared CLI on this computer, including terminal use. Finish training first. It does not revoke access in Google or terminate existing VMs. The web relay carries the authorization code over HTTPS. For direct transfer, use the local app or private connection. Never send codes in chat.
+
+The ZIP includes the private bridge. Follow the [private connection guide](https://github.com/josete734/cota/blob/web/cloud/README.md#link-a-private-host) to link Cometa over Tailscale. After enabling studio access, run `python3 cloud/peer.py --enable-connections` on the host. Run `--disable-connections` to remove web account management. Internet access without a private network requires operator configuration.
 
 ## Build from source
 

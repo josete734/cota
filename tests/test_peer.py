@@ -205,7 +205,12 @@ class TestPeer(unittest.TestCase):
             providers = link.peer.home / "providers.json"
             settings.write_text(json.dumps({"providers": str(providers)}))
             call("connections", {}, 403)
+            call("colab-account", {"action":"status"}, 403)
+            call("colab-account", status=404)
             settings.write_text(json.dumps({"providers": str(providers), "manageProviders": True}))
+            with patch("cota.colab.executable",return_value=None):
+                self.assertEqual(call("colab-account", {"action":"status"}), {"status":"missing"})
+            call("colab-account?code=bad", {}, 400)
             first = call("connections")
             self.assertEqual(first["accounts"], {})
             payload = dict(provider="nan", action="connect", key="fake-secret", models=["vision"], revision=first["revision"])
