@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.ws.configure(pid, payload["changes"])
         if path == "/api/library":
             self.ws.project(pid)
-            return library.search(payload["provider"],payload["term"],payload["page"])
+            return library.search(payload["provider"],payload["term"],payload["page"],payload.get("mode"))
         if path == "/api/library-import":
             require(payload.get("confirmed") is True,"Review the source and confirm usage rights before importing.")
             return library.import_photo(self.ws,pid,payload["provider"],payload["id"],payload["revision"])

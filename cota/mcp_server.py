@@ -213,12 +213,13 @@ TOOLS = [
     ),
     (
         "library_search",
-        "Search Commons via Openverse or The Met for CC0 images in a project.",
+        "Search Commons or The Met for CC0 images. Pass the returned mode on subsequent pages.",
         dict(
             project={"type": "integer"},
             provider={"type": "string", "enum": ["commons", "met"]},
             term={"type": "string"},
             page={"type": "integer"},
+            mode={"type": "string", "enum": ["prefix"]},
         ),
     ),
     (
@@ -380,6 +381,7 @@ def call(name, arguments):
                 "provider": arguments["provider"],
                 "term": arguments["term"],
                 "page": int(arguments.get("page", 1)),
+                **({"mode": arguments["mode"]} if "mode" in arguments else {}),
             },
         )
     if action == "library_import":

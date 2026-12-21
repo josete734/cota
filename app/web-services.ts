@@ -15,8 +15,8 @@ async function catalogRequest(args: Record<string, string | number>) {
   );
   return response;
 }
-export async function search(provider: string, term: string, page: number) {
-  return (await catalogRequest({ provider, term, page })).json();
+export async function search(provider: string, term: string, page: number, mode?: "prefix") {
+  return (await catalogRequest({ provider, term, page, ...(mode ? { mode } : {}) })).json();
 }
 export async function getSource(provider: string, id: number, revision: string) {
   const source = await (await catalogRequest({ provider, id })).json();

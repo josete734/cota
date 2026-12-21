@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.1](https://github.com/josete734/cota/compare/v0.7.0...v0.7.1) · Commons search
+
+- When Openverse is unavailable or rate-limited, Cota finds CC0 files directly on Wikimedia Commons by matching the start of filenames. The studio tells you when it uses this search and keeps the same mode as you turn pages.
+- The local service and MCP still verify the license and file revision before importing.
+- The image filter reset button now reads **Show all images** in English.
+
 ## [0.7.0](https://github.com/josete734/cota/compare/v0.6.0...v0.7.0) · English studio and agent tools
 
 - The studio, local network pairing screens, API messages, notebook and guides now use English. Existing annotations, project names and labels keep their original text.

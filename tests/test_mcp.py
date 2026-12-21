@@ -33,6 +33,9 @@ class McpTests(unittest.TestCase):
         args = {"project": 3, "provider": "commons", "term": "owl"}
         mcp_server.call("cota_library_search", args)
         api.assert_called_once_with("library", {**args, "page": 1})
+        page = dict(args, page=2, mode="prefix")
+        mcp_server.call("cota_library_search", page)
+        api.assert_called_with("library", page)
 
     @patch("cota.mcp_server.api")
     def test_review_uses_the_version_the_agent_read(self, api):

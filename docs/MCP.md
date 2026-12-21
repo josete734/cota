@@ -58,7 +58,7 @@ Try asking the agent to list the projects, find the least represented training c
 | `cota_detail` | Read the image version, boxes, source information and predictions by image ID. |
 | `cota_summary` | Check coverage, training readiness, splits and dataset quality. |
 | `cota_jobs` | Inspect recent labeling and training jobs. |
-| `cota_library_search` | Search a catalog with `project`, `provider`, `term` and optional `page`. The search term leaves the host. |
+| `cota_library_search` | Search a catalog with `project`, `provider`, `term` and optional `page`. If the response includes `mode: "prefix"`, pass it on subsequent pages. The search term leaves the host. |
 
 | Requires `confirm: true` | Purpose |
 | --- | --- |

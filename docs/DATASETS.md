@@ -66,7 +66,7 @@ Each dataset ZIP includes approved images, `manifest.json` and `sources.csv`. Ch
 
 **CC0 library** sends the query to the selected catalog. Review the source record for every image you plan to use. Filtering can reduce the number of results.
 
-- [Wikimedia Commons](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia) results come through [Openverse](https://openverse.org/). Cota checks the Commons license fields, listed restrictions, host, dimensions and file revision. It compares the downloaded file with the published checksum.
+- [Wikimedia Commons](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia) searches use [Openverse](https://openverse.org/). When Openverse times out, returns an error or limits requests, Cota searches the Commons CC-Zero category for filenames starting with your query. The studio shows a notice when this narrower search is active. It checks filenames and category tags for sensitive content, but direct results lack Openverse’s mature-content filter. Cota checks the Commons license fields, listed restrictions, host, dimensions and file revision. It compares the downloaded file with the published checksum.
 - [The Met Open Access](https://www.metmuseum.org/hubs/open-access) results come from the [museum API](https://metmuseum.github.io/). Cota checks the public domain flag, image host and current record at import time.
 
 Cota records available source URLs, provider, title, author, license, retrieval time and original checksum. The export links this information to the normalized image. For local files and annotation ZIPs, preserve the source records yourself. Cota does not infer a license from an upload.

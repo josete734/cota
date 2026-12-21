@@ -697,7 +697,7 @@ export default function Page() {
                       setSplitFilter("all");
                     }}
                   >
-                    Mostrar todas
+                    Show all images
                   </button>
                 </div>
               )}
