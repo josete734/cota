@@ -4,9 +4,27 @@
 
 ## Studio in the browser
 
-Open Studio to count validation coverage, review saved boxes in batches, extract frames from a compatible video or create a checkpoint. Restore a checkpoint to a separate project. The editor supports polygons, freehand outlines and keypoints. The web edition never contacts a self-hosted Cota service. Local inference, model-assisted contours, semantic search and model conversion are available in the [self-hosted release](https://github.com/josete734/cota/releases/tag/v0.9.0).
+Open Studio to count validation coverage, review saved boxes in batches, extract frames from a compatible video or create a checkpoint. Restore a checkpoint to a separate project. The editor supports polygons, freehand outlines and keypoints. The web edition stays separate from self-hosted projects unless you choose **Link host**. Local inference, model-assisted contours, semantic search and model conversion are available in the [self-hosted release](https://github.com/josete734/cota/releases/tag/v0.9.1).
 
 Use **Drone mode** for north-up JPEG, PNG and WebP orthophotos. Enter verified WGS84 bounds, preview tile boundaries and export approved objects to GeoJSON. Tiles and coordinates stay in your browser until you share or export them. Check for precise locations in backups and manifests. The GeoTIFF reader and model arena require self-hosting. The video importer can skip samples with little visual change.
+
+## Link a private host
+
+Use **Link host** to view your self-hosted projects, training status, metrics and curves. The selected project refreshes every 12 seconds while the tab is visible. **Show previews** requests up to 12 thumbnails at a time. This is a read-only view. Editing a browser project has no effect on a linked host.
+
+On the computer running Cota at `127.0.0.1:4918`, use Python 3.12 or later and the Tailscale CLI. Both devices must use the same Tailscale user identity. Enable HTTPS for your tailnet. From the web branch, initialize the reader, set up private Tailscale Serve, then keep the reader running.
+
+```sh
+python3 cloud/peer.py --init
+tailscale serve --bg --https=4919 http://127.0.0.1:4919
+python3 cloud/peer.py
+```
+
+Open the link printed by the first command in a signed-in browser, check the device name and choose **Link host**. Only use a host you control. The first connection binds one Cometa account to the reader. To connect another browser, open the same link with that account. The browser may ask for local network access. Keep the computer online and Tailscale connected.
+
+The browser remembers the address for this account. The Worker issues a two-minute ticket for a random host ID. The reader checks the ticket with the Worker and checks the Tailscale user header set by Serve. Project names, counts, metrics and requested thumbnails go over the private connection to the browser. The Worker receives no project data. The reader stores a host-specific account alias in its private data directory (default `~/.cota-peer`). Never publish this port via Funnel or a public reverse proxy.
+
+Under **Disconnect**, choose **Forget here** to remove the address from one browser, or **Unlink account** to end access across devices. To stop sharing entirely, stop the reader and run `tailscale serve --https=4919 off`. Other Serve ports are unaffected.
 
 ## Where the data goes
 

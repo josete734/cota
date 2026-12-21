@@ -1,0 +1,518 @@
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Image as ImageIcon,
+  Link2,
+  Monitor,
+  RefreshCw,
+  Unlink,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Job, Project } from "./domain";
+import { type Run, RunDetails } from "./metrics";
+
+const hostKey = (account: string) => `cota.host.${account}`;
+const pendingKey = "cota.pending-host";
+const hint = () => new URLSearchParams(location.hash.slice(1)).get("peer");
+export function normalizePeer(input: string) {
+  const host = input
+    .trim()
+    .toLowerCase()
+    .replace(/^https:\/\//, "")
+    .replace(/(?::4919)?\/?$/, "");
+  return /^[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.ts\.net$/.test(host) ? host : "";
+}
+export function rememberLink() {
+  const host = normalizePeer(hint() || "");
+  if (host) sessionStorage.setItem(pendingKey, host);
+}
+export function requestedPeer() {
+  return normalizePeer(hint() || sessionStorage.getItem(pendingKey) || "");
+}
+export function linkedPeer(account: string) {
+  return normalizePeer(localStorage.getItem(hostKey(account)) || "");
+}
+type Snapshot = {
+  projects: Pick<Project, "id" | "name" | "total" | "approved" | "boxes" | "archived">[];
+  project: number | null;
+  jobs: Pick<Job, "id" | "status" | "done" | "total" | "created">[];
+  job: number | null;
+  run: Run | null;
+  updated: number;
+};
+type Sheet = {
+  project: number;
+  page: number;
+  total: number;
+  images: { id: number; count: number; split: string; jpeg: string }[];
+};
+
+class PeerError extends Error {
+  constructor(
+    public code: number,
+    why: string,
+  ) {
+    super(why);
+  }
+}
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    ...options,
+    cache: "no-store",
+    redirect: "error",
+    referrerPolicy: "same-origin",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) {
+    const errors: Record<number, string> = {
+      400: "That project or run is no longer available.",
+      401: "Your session could not be verified. Reload Cota and sign in again.",
+      403: "Check the Tailscale identity and the Cometa account linked to this host.",
+      409: "This host has been unlinked. Connect it again to resume.",
+      503: "The host is reachable but its Cota service is offline.",
+    };
+    throw new PeerError(response.status, errors[response.status] || "The host is unavailable.");
+  }
+  return response.json();
+}
+export class Connection {
+  readonly url: string;
+  private token?: { ticket: string; exp: number };
+  constructor(host: string) {
+    if (!normalizePeer(host) || host !== normalizePeer(host))
+      throw new Error("Enter the full Tailscale DNS name.");
+    this.url = `https://${host}:4919/v1`;
+  }
+  async get<T>(path: string, method = "GET") {
+    if (!this.token || this.token.exp <= Date.now() + 15000) {
+      const { peer } = await request<{ peer: string }>(`${this.url}/info`, { credentials: "omit" });
+      if (!/^[a-zA-Z0-9_-]{32}$/.test(peer))
+        throw new PeerError(400, "This address does not identify a Cota host.");
+      this.token = await request<{ ticket: string; exp: number }>("/api/peer/ticket", {
+        method: "POST",
+        headers: { "X-Cota-Peer": peer },
+      });
+    }
+    try {
+      return await request<T>(this.url + path, {
+        method,
+        credentials: "omit",
+        headers: { "X-Cota-Ticket": this.token.ticket },
+      });
+    } catch (error) {
+      this.token = undefined;
+      throw error;
+    }
+  }
+}
+
+const reason = (error: unknown) =>
+  error instanceof PeerError
+    ? error.message
+    : "Cannot reach this host. Check that Tailscale is connected and this site can access your local network.";
+const n = (value: number) => value.toLocaleString("en-US");
+const pct = (value?: number | null) => (typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—");
+
+export function PeerPanel({
+  account,
+  query,
+  changed,
+}: {
+  account: string;
+  query: string;
+  changed: (v: string) => void;
+}) {
+  const saved = linkedPeer(account);
+  const [address, setAddress] = useState(requestedPeer() || saved);
+  const [host, setHost] = useState(requestedPeer() && requestedPeer() !== saved ? "" : saved);
+  const [busy, working] = useState(false),
+    [error, fail] = useState(""),
+    retry = useRef(() => {});
+  const [snapshot, show] = useState<Snapshot>(),
+    [pid, select] = useState<number>(),
+    [job, run] = useState<number>();
+  const [sheet, previews] = useState<Sheet>(),
+    [confirm, ask] = useState(false);
+  const connection = useRef<Connection | null>(null);
+  const [syncing, loading] = useState(false);
+  function forget() {
+    localStorage.removeItem(hostKey(account));
+    sessionStorage.removeItem(pendingKey);
+    if (hint()) history.replaceState(null, "", location.pathname + location.search);
+    setHost("");
+    setAddress("");
+    show(undefined);
+    previews(undefined);
+    ask(false);
+    fail("");
+    changed("");
+    select(undefined);
+    run(undefined);
+    connection.current = null;
+  }
+  async function link() {
+    const value = normalizePeer(address);
+    if (!value || busy) return;
+    working(true);
+    fail("");
+    try {
+      const conn = new Connection(value);
+      await conn.get("/link", "POST");
+      connection.current = conn;
+      localStorage.setItem(hostKey(account), value);
+      sessionStorage.removeItem(pendingKey);
+      if (hint()) history.replaceState(null, "", location.pathname + location.search);
+      setHost(value);
+      changed(value);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      working(false);
+    }
+  }
+  async function revoke() {
+    const conn = connection.current;
+    if (!conn) return;
+    working(true);
+    try {
+      await conn.get("/unlink", "POST");
+      forget();
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      working(false);
+    }
+  }
+  useEffect(() => {
+    if (!host) return;
+    const conn = connection.current ?? new Connection(host);
+    connection.current = conn;
+    let current = true,
+      fetching = false,
+      timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      if (!current || fetching || document.hidden) return;
+      fetching = true;
+      clearTimeout(timer);
+      loading(true);
+      try {
+        const params = new URLSearchParams();
+        if (pid) params.set("project", String(pid));
+        if (job) params.set("job", String(job));
+        const result = await conn.get<Snapshot>(`/snapshot${params.size ? `?${params}` : ""}`);
+        if (!current) return;
+        show(result);
+        previews((existing) => (existing?.project === result.project ? existing : undefined));
+        fail("");
+      } catch (e) {
+        if (!current) return;
+        fail(reason(e));
+        if (e instanceof PeerError && e.code === 409) ask(true);
+        if (e instanceof PeerError && e.code === 400) {
+          select(undefined);
+          run(undefined);
+        }
+        if (e instanceof PeerError && [400, 401, 403, 409].includes(e.code)) {
+          show(undefined);
+          previews(undefined);
+        }
+      } finally {
+        fetching = false;
+        if (current) {
+          loading(false);
+          timer = setTimeout(load, 12000);
+        }
+      }
+    }
+    retry.current = load;
+    load();
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [host, pid, job]);
+  const project = snapshot?.projects.find((p) => p.id === snapshot.project);
+  const active = snapshot?.jobs.find((j) => j.id === snapshot.job);
+  const data = snapshot?.run;
+  const metrics = data?.series.at(-1);
+  const items =
+    snapshot?.projects.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase())) || [];
+  async function photos(page: number) {
+    const conn = connection.current;
+    if (!conn || !project) return;
+    working(true);
+    try {
+      const result = await conn.get<Sheet>(`/previews?project=${project.id}&page=${page}`);
+      if (connection.current === conn) previews(result);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <main className="desk peer">
+      <div className="deskHead row wrap">
+        <div>
+          <h1>Linked host</h1>
+          <p>{host || "Connect your self-hosted Cota workspace"}</p>
+        </div>
+        <div className="grow" />
+        {host && (
+          <>
+            <button
+              type="button"
+              className="outline"
+              aria-label="Refresh host"
+              disabled={syncing || busy}
+              onClick={() => retry.current()}
+            >
+              <RefreshCw />
+              Refresh
+            </button>
+            <button type="button" className="outline" disabled={busy} onClick={() => ask(!confirm)}>
+              <Unlink />
+              Disconnect
+            </button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="peerWarning">
+          <CircleAlert />
+          {error}
+        </p>
+      )}
+      {!host && (
+        <section className="peerConnect">
+          <Monitor size={30} />
+          <h2>See your training live</h2>
+          <p>
+            Link your Cometa account over Tailscale. View projects, training curves and optional previews
+            directly from your computer. Your browser projects stay separate.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              link();
+            }}
+          >
+            <label htmlFor="hostName">Private host</label>
+            <div className="row wrap">
+              <input
+                id="hostName"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="computer.example.ts.net"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+              <button className="primary" type="submit" disabled={busy || !normalizePeer(address)}>
+                <Link2 />
+                {busy ? "Connecting…" : "Link host"}
+              </button>
+            </div>
+          </form>
+          <small>
+            Only connect a computer you trust. Your first connection binds this host to your account. All
+            access here is read-only.
+          </small>
+          {saved && (
+            <button
+              type="button"
+              className="outline"
+              onClick={() => {
+                setAddress(saved);
+                setHost(saved);
+              }}
+            >
+              Back to {saved}
+            </button>
+          )}
+        </section>
+      )}
+      {host && confirm && (
+        <section className="peerConfirm">
+          <p>
+            Forget this host in the current browser or unlink your account on every device. Local projects
+            stay intact.
+          </p>
+          <div className="row wrap">
+            <button type="button" disabled={busy} className="outline" onClick={forget}>
+              Forget here
+            </button>
+            <button type="button" className="outline" disabled={busy} onClick={revoke}>
+              Unlink account
+            </button>
+            <button type="button" className="outline" onClick={() => ask(false)}>
+              Cancel
+            </button>
+          </div>
+        </section>
+      )}
+      {host && !snapshot && !error && <p role="status">Reading projects…</p>}
+      {host && snapshot && (
+        <>
+          <div className="peerMeta row wrap">
+            <span className={error ? "paused" : ""}>
+              {!error && <Check />}
+              {error ? "Sync paused" : "Synced"}
+            </span>
+            <small>
+              {new Date(snapshot.updated).toLocaleTimeString("en-GB")} · Read-only · Refreshes every 12 s
+            </small>
+          </div>
+          <div className="peerBody">
+            <section className="peerPicker">
+              <div className="caption">Projects / {snapshot.projects.length}</div>
+              {items.map((p) => (
+                <button
+                  type="button"
+                  key={p.id}
+                  disabled={busy}
+                  aria-pressed={p.id === snapshot.project}
+                  onClick={() => {
+                    select(p.id);
+                    run(undefined);
+                    previews(undefined);
+                  }}
+                >
+                  <div>
+                    <b>{p.name}</b>
+                    <small>
+                      {n(p.total)} images · {n(p.boxes)} boxes{p.archived ? " · Archived" : ""}
+                    </small>
+                  </div>
+                  <ArrowRight />
+                </button>
+              ))}
+              {!items.length && <p>{query ? "No matching projects." : "This host has no projects."}</p>}
+            </section>
+            {project && (
+              <section className="peerRun">
+                <div className="caption">Project / {project.id}</div>
+                <h2>{project.name}</h2>
+                <div className="row wrap">
+                  <small>
+                    {n(project.approved)} of {n(project.total)} approved · {n(project.boxes)} objects
+                  </small>
+                  <div className="grow" />
+                  {!!project.total && (
+                    <button
+                      className="outline"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => (sheet ? previews(undefined) : photos(0))}
+                    >
+                      <ImageIcon />
+                      {sheet ? "Hide previews" : "Show previews"}
+                    </button>
+                  )}
+                </div>
+                {sheet && sheet.project === project.id && (
+                  <>
+                    <div className="peerImages">
+                      {sheet.images.map((p) => (
+                        <figure key={p.id}>
+                          <img alt={`#${p.id} · ${p.split}`} src={`data:image/jpeg;base64,${p.jpeg}`} />
+                          <figcaption>
+                            #{p.id} · {p.count} boxes
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                    <div className="row wrap">
+                      <button
+                        className="outline"
+                        aria-label="Previous previews"
+                        type="button"
+                        disabled={busy || !sheet.page}
+                        onClick={() => photos(sheet.page - 1)}
+                      >
+                        <ChevronLeft />
+                      </button>
+                      <small>
+                        Page {sheet.page + 1} of {Math.ceil(sheet.total / 12)}
+                      </small>
+                      <button
+                        className="outline"
+                        aria-label="Next previews"
+                        type="button"
+                        disabled={busy || (sheet.page + 1) * 12 >= sheet.total}
+                        onClick={() => photos(sheet.page + 1)}
+                      >
+                        <ChevronRight />
+                      </button>
+                    </div>
+                  </>
+                )}
+                {active ? (
+                  <>
+                    <div className="row wrap peerSelect">
+                      <Activity />
+                      <strong>Training</strong>
+                      <select
+                        aria-label="Training run"
+                        value={active.id}
+                        onChange={(e) => {
+                          select(project.id);
+                          run(Number(e.target.value));
+                        }}
+                      >
+                        {snapshot.jobs.map((j) => (
+                          <option key={j.id} value={j.id}>
+                            #{j.id} · {j.status} · {j.created.slice(0, 10)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="peerStats" data-status={active.status}>
+                      <div className="row wrap">
+                        <strong>{data?.config?.model || "Detector"}</strong>
+                        <small>
+                          {data?.config?.device && `${data.config.device} · `}
+                          {active.status}
+                        </small>
+                      </div>
+                      <div className="peerNumbers">
+                        <span>
+                          <small>Epoch</small>
+                          {Math.max(metrics?.epoch || 0, active.done)} / {active.total}
+                        </span>
+                        <span>
+                          <small>mAP50</small>
+                          {pct(metrics?.map50)}
+                        </span>
+                        <span>
+                          <small>mAP50–95</small>
+                          {pct(metrics?.map)}
+                        </span>
+                      </div>
+                      <progress
+                        value={Math.max(metrics?.epoch || 0, active.done)}
+                        max={active.total}
+                        aria-label="Epochs completed"
+                      />
+                    </div>
+                    {data?.config && <RunDetails key={active.id} run={data} />}
+                    {!metrics && <p>Metrics appear after the first validation epoch.</p>}
+                  </>
+                ) : (
+                  <p>No training runs for this project yet.</p>
+                )}
+              </section>
+            )}
+          </div>
+        </>
+      )}
+    </main>
+  );
+}

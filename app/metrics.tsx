@@ -10,6 +10,7 @@ type Point = Scores & { epoch: number; loss: number | null; valLoss: number | nu
 export type Run = {
   series: Point[];
   config: null | {
+    model?: string;
     version: string;
     device: string;
     batch: number;

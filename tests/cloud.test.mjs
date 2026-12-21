@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.9.0");
+  assert.equal((await health.json()).version, "0.9.2");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });
@@ -373,4 +373,41 @@ test("Commons respects Retry-After and keeps prefix pagination stable after reco
   assert.equal(calls, 1);
   assert.equal((await search("1")).mode, undefined);
   assert.equal(calls, 2);
+});
+
+test("Linked hosts receive an expiring account alias for just that peer", async () => {
+  const Cookie = await studioCookie();
+  const issue = (id, cookie = Cookie, origin = studio) =>
+    request(`${studio}/api/peer/ticket`, {
+      method: "POST",
+      headers: { Origin: origin, Cookie: cookie, "X-Cota-Peer": id },
+    });
+  const check = (ticket, extra = {}) =>
+    request(`${studio}/api/peer/verify`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ticket}`, ...extra },
+    });
+  const peer = "x".repeat(32);
+  assert.equal((await issue("localhost")).status, 403);
+  assert.equal((await issue(peer, "")).status, 401);
+  assert.equal((await issue(peer, Cookie, "https://other.invalid")).status, 403);
+  const grant = await issue(peer);
+  assert.equal(grant.status, 200);
+  assert.match(grant.headers.get("Cache-Control"), /no-store/);
+  const { ticket, exp } = await grant.json();
+  assert(exp > Date.now() && exp <= Date.now() + 120000);
+  assert.equal((await check(ticket, { Origin: studio })).status, 403);
+  assert.equal((await check(`${ticket}x`)).status, 401);
+  assert.equal((await check(Cookie.split("=")[1])).status, 401);
+  const id = await (await check(ticket)).json();
+  assert.equal(id.peer, peer);
+  assert.equal(id.account.length, 43);
+  const second = await (await issue("b".repeat(32))).json();
+  assert.notEqual((await (await check(second.ticket)).json()).account, id.account);
+  const cookieAlias = await request(`${studio}/api/session`, {
+    headers: { Cookie: `__Host-cota=${ticket}` },
+  });
+  assert.equal((await cookieAlias.json()).authenticated, false);
+  vi.spyOn(Date, "now").mockReturnValue(exp + 1);
+  assert.equal((await check(ticket)).status, 401);
 });

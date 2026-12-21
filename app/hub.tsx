@@ -14,6 +14,7 @@ import {
   Grid2X2,
   Image as ImageIcon,
   Layers,
+  Link2,
   List,
   Monitor,
   PencilLine,
@@ -28,6 +29,7 @@ import { useEffect, useState } from "react";
 import { Coast } from "./coast";
 import { api, type Project, type Session } from "./domain";
 import { Modal } from "./forms";
+import { linkedPeer, PeerPanel, rememberLink, requestedPeer } from "./peer";
 import { PhotoImage } from "./photo";
 import { defaults, type Preferences } from "./preferences";
 import { download } from "./zip";
@@ -55,6 +57,7 @@ export function Brand() {
 const webSource = "https://github.com/josete734/cota/tree/web";
 
 export function SignIn({ error }: { error: string }) {
+  useEffect(rememberLink, []);
   return (
     <main className="signin">
       <section>
@@ -270,7 +273,24 @@ export function Hub({
   prefs,
   save,
 }: Props) {
-  const [section, view] = useState("Projects");
+  const [linked, setLinked] = useState(() => (session.cloud ? linkedPeer(session.account) : ""));
+  const [section, view] = useState(() =>
+    session.cloud && (linked || requestedPeer()) ? "Linked host" : "Projects",
+  );
+  const [target, setTarget] = useState(() => (session.cloud ? requestedPeer() : ""));
+  useEffect(() => {
+    if (!session.cloud) return;
+    const onHash = () => {
+      const next = requestedPeer();
+      if (next) {
+        setTarget(next);
+        view("Linked host");
+        search("");
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [session.cloud]);
   const [query, search] = useState("");
   const [editing, edit] = useState<Project>();
   const [copying, copy] = useState(false);
@@ -343,6 +363,19 @@ export function Hub({
               <span>{count}</span>
             </button>
           ))}
+          {session.cloud && (
+            <button
+              type="button"
+              aria-pressed={section === "Linked host"}
+              onClick={() => {
+                view("Linked host");
+                search("");
+              }}
+            >
+              <Link2 />
+              {linked ? "Linked host" : "Link host"}
+            </button>
+          )}
         </div>
         {!!active.length && (
           <section className="sidePulse" aria-label="Workspace review progress">
@@ -403,268 +436,277 @@ export function Hub({
           <ChevronRight />
         </button>
       </aside>
-      <main className="desk">
-        <div className="row deskHead">
-          <div>
-            <h1>{section}</h1>
-            <p>
-              {active.length ? (
-                <>
-                  {total.toLocaleString("en-US")} images · {approved.toLocaleString("en-US")} approved ·{" "}
-                  {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("en-US")} objects
-                </>
-              ) : (
-                "Computer vision studio"
-              )}
-            </p>
-          </div>
-          <div className="grow" />
-          <label title="Restore project backup" className="outline filePick restore">
-            <FileUp />
-            <span>{copying ? "Restoring…" : "Restore backup"}</span>
-            <input
-              aria-label="Restore project backup"
-              accept=".zip"
-              type="file"
-              disabled={copying}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                e.target.value = "";
-                copy(true);
-                try {
-                  const id = session.cloud
-                    ? (await (await import("./browser")).restore(file)).id
-                    : (await api<{ id: number }>("restore", file)).id;
-                  await refresh();
-                  select(id);
-                } catch (e) {
-                  report((e as Error).message);
-                } finally {
-                  copy(false);
-                }
-              }}
-            />
-          </label>
-          <button type="button" className="primary" onClick={create}>
-            <Plus />
-            New project
-          </button>
-        </div>
-        {section === "Projects" && !query && (!active.length || !hidden) && (
-          <div className={active.length ? "feature compact" : "feature"}>
-            {!!active.length && (
-              <button
-                type="button"
-                className="hideSample"
-                aria-label="Hide sample"
-                title="Hide sample"
-                onClick={() => {
-                  hide(true);
-                  localStorage.setItem(bannerKey, "yes");
-                }}
-              >
-                <X />
-              </button>
-            )}
-            <div className="featureCopy">
-              <div className="caption">
-                <span /> {active.length ? "Sample project" : "First training run"}
-              </div>
-              <h2>
+      {session.cloud && section === "Linked host" ? (
+        <PeerPanel
+          key={session.account + target}
+          account={session.account}
+          query={query}
+          changed={setLinked}
+        />
+      ) : (
+        <main className="desk">
+          <div className="row deskHead">
+            <div>
+              <h1>{section}</h1>
+              <p>
                 {active.length ? (
                   <>
-                    Train on the <em>sample dataset</em>
+                    {total.toLocaleString("en-US")} images · {approved.toLocaleString("en-US")} approved ·{" "}
+                    {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("en-US")} objects
                   </>
                 ) : (
-                  <>
-                    Train your first <em>object detector</em>
-                  </>
+                  "Computer vision studio"
                 )}
-                <b>.</b>
-              </h2>
-              <p>
-                {active.length
-                  ? "60 synthetic images with boxes for four classes, ready for YOLO."
-                  : "Create a project or start with 60 labeled synthetic images."}
               </p>
-              <div className="row wrap">
-                <button type="button" disabled={busy} onClick={() => demo(true)}>
-                  <Boxes />
-                  {busy ? "Preparing…" : "Create sample"}
-                  <ChevronRight />
-                </button>
-                {!session.cloud && (
-                  <button type="button" disabled={busy} onClick={() => demo(false)}>
-                    Try two photos
-                  </button>
-                )}
-              </div>
             </div>
-            <div className="featureArt">
-              <Coast />
-            </div>
+            <div className="grow" />
+            <label title="Restore project backup" className="outline filePick restore">
+              <FileUp />
+              <span>{copying ? "Restoring…" : "Restore backup"}</span>
+              <input
+                aria-label="Restore project backup"
+                accept=".zip"
+                type="file"
+                disabled={copying}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  e.target.value = "";
+                  copy(true);
+                  try {
+                    const id = session.cloud
+                      ? (await (await import("./browser")).restore(file)).id
+                      : (await api<{ id: number }>("restore", file)).id;
+                    await refresh();
+                    select(id);
+                  } catch (e) {
+                    report((e as Error).message);
+                  } finally {
+                    copy(false);
+                  }
+                }}
+              />
+            </label>
+            <button type="button" className="primary" onClick={create}>
+              <Plus />
+              New project
+            </button>
           </div>
-        )}
-        {!active.length && section === "Projects" && !query ? (
-          <div className="onboard">
-            <h2>How it works</h2>
-            <div>
-              {(
-                [
-                  [
-                    ImageIcon,
-                    "01",
-                    "Collect images",
-                    "Import images and annotations or use the sample dataset.",
-                  ],
-                  [Layers, "02", "Review boxes", "Compare model suggestions and choose what to keep."],
-                  [
-                    CircleCheck,
-                    "03",
-                    "Train and evaluate",
-                    session.cloud
-                      ? "Prepare a dataset for Colab and import the results."
-                      : "Train locally or on Colab and compare per-class metrics.",
-                  ],
-                ] as const
-              ).map(([Icon, n, title, desc]) => (
-                <article key={n}>
-                  <Icon />
-                  <small>{n}</small>
-                  <h3>{title}</h3>
-                  <p>{desc}</p>
-                </article>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="hubTools">
-              {hidden && section === "Projects" && (
+          {section === "Projects" && !query && (!active.length || !hidden) && (
+            <div className={active.length ? "feature compact" : "feature"}>
+              {!!active.length && (
                 <button
                   type="button"
-                  title="Show sample"
-                  className="outline"
+                  className="hideSample"
+                  aria-label="Hide sample"
+                  title="Hide sample"
                   onClick={() => {
-                    hide(false);
-                    localStorage.removeItem(bannerKey);
+                    hide(true);
+                    localStorage.setItem(bannerKey, "yes");
                   }}
                 >
-                  <Boxes />
-                  Sample
+                  <X />
                 </button>
               )}
-              <div className="find">
-                <Search />
-                <input
-                  placeholder="Find a project or class"
-                  aria-label="Find a project or class"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-                {query && (
-                  <button type="button" aria-label="Clear search" onClick={() => search("")}>
-                    <X />
+              <div className="featureCopy">
+                <div className="caption">
+                  <span /> {active.length ? "Sample project" : "First training run"}
+                </div>
+                <h2>
+                  {active.length ? (
+                    <>
+                      Train on the <em>sample dataset</em>
+                    </>
+                  ) : (
+                    <>
+                      Train your first <em>object detector</em>
+                    </>
+                  )}
+                  <b>.</b>
+                </h2>
+                <p>
+                  {active.length
+                    ? "60 synthetic images with boxes for four classes, ready for YOLO."
+                    : "Create a project or start with 60 labeled synthetic images."}
+                </p>
+                <div className="row wrap">
+                  <button type="button" disabled={busy} onClick={() => demo(true)}>
+                    <Boxes />
+                    {busy ? "Preparing…" : "Create sample"}
+                    <ChevronRight />
                   </button>
-                )}
+                  {!session.cloud && (
+                    <button type="button" disabled={busy} onClick={() => demo(false)}>
+                      Try two photos
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="grow" />
-              <select value={sort} aria-label="Sort projects" onChange={(e) => order(e.target.value)}>
-                <option value="recent">Most recent</option>
-                <option value="name">Name</option>
-                <option value="size">Most images</option>
-              </select>
-              <div className="seg">
-                {[
-                  ["cards", Grid2X2, "Grid"],
-                  ["list", List, "List"],
-                ].map(([mode, Icon, title]) => (
-                  <button
-                    type="button"
-                    aria-label={String(title)}
-                    aria-pressed={prefs.layout === mode}
-                    key={String(mode)}
-                    onClick={() => save({ ...prefs, layout: String(mode) })}
-                  >
+              <div className="featureArt">
+                <Coast />
+              </div>
+            </div>
+          )}
+          {!active.length && section === "Projects" && !query ? (
+            <div className="onboard">
+              <h2>How it works</h2>
+              <div>
+                {(
+                  [
+                    [
+                      ImageIcon,
+                      "01",
+                      "Collect images",
+                      "Import images and annotations or use the sample dataset.",
+                    ],
+                    [Layers, "02", "Review boxes", "Compare model suggestions and choose what to keep."],
+                    [
+                      CircleCheck,
+                      "03",
+                      "Train and evaluate",
+                      session.cloud
+                        ? "Prepare a dataset for Colab and import the results."
+                        : "Train locally or on Colab and compare per-class metrics.",
+                    ],
+                  ] as const
+                ).map(([Icon, n, title, desc]) => (
+                  <article key={n}>
                     <Icon />
-                  </button>
+                    <small>{n}</small>
+                    <h3>{title}</h3>
+                    <p>{desc}</p>
+                  </article>
                 ))}
               </div>
             </div>
-            <div className={cards ? "projectGrid" : "projectGrid rows"}>
-              {visible.map((p) => (
-                <article key={p.id} className="projectCard">
-                  <button type="button" className="projectMain" onClick={() => select(p.id)}>
-                    <span className="cover">
-                      {p.cover ? <PhotoImage id={p.cover} thumb /> : <Folder />}
-                      <span>
-                        {p.labels.length} {p.labels.length === 1 ? "class" : "classes"}
-                      </span>
-                    </span>
-                    <span className="projectInfo">
-                      <strong className="truncate">{p.name}</strong>
-                      <small className="truncate">
-                        {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
-                      </small>
-                      <span className="projectStats">
-                        <span>{p.total} images</span>
-                        <span>{p.boxes} objects</span>
-                      </span>
-                      <progress max={Math.max(1, p.total)} value={p.approved} />
-                      <small>
-                        {p.approved} of {p.total} approved
-                      </small>
-                    </span>
+          ) : (
+            <>
+              <div className="hubTools">
+                {hidden && section === "Projects" && (
+                  <button
+                    type="button"
+                    title="Show sample"
+                    className="outline"
+                    onClick={() => {
+                      hide(false);
+                      localStorage.removeItem(bannerKey);
+                    }}
+                  >
+                    <Boxes />
+                    Sample
                   </button>
-                  <div className="cardActions">
+                )}
+                <div className="find">
+                  <Search />
+                  <input
+                    placeholder="Find a project or class"
+                    aria-label="Find a project or class"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  {query && (
+                    <button type="button" aria-label="Clear search" onClick={() => search("")}>
+                      <X />
+                    </button>
+                  )}
+                </div>
+                <div className="grow" />
+                <select value={sort} aria-label="Sort projects" onChange={(e) => order(e.target.value)}>
+                  <option value="recent">Most recent</option>
+                  <option value="name">Name</option>
+                  <option value="size">Most images</option>
+                </select>
+                <div className="seg">
+                  {[
+                    ["cards", Grid2X2, "Grid"],
+                    ["list", List, "List"],
+                  ].map(([mode, Icon, title]) => (
                     <button
                       type="button"
-                      aria-pressed={!!p.favorite}
-                      title={p.favorite ? "Remove from favorites" : "Add to favorites"}
-                      onClick={() => change(p.id, { favorite: !p.favorite })}
+                      aria-label={String(title)}
+                      aria-pressed={prefs.layout === mode}
+                      key={String(mode)}
+                      onClick={() => save({ ...prefs, layout: String(mode) })}
                     >
-                      <Star fill={p.favorite ? "currentColor" : "none"} />
+                      <Icon />
                     </button>
-                    <button
-                      type="button"
-                      title="Edit project"
-                      onClick={() => {
-                        warn("");
-                        edit(p);
-                      }}
-                    >
-                      <PencilLine />
-                    </button>
-                    <button
-                      type="button"
-                      title={p.archived ? "Restore project" : "Archive project"}
-                      onClick={() => change(p.id, { archived: !p.archived })}
-                    >
-                      {p.archived ? <Undo2 /> : <Archive />}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-            {!visible.length && (
-              <div className="empty">
-                <FolderOpen />
-                <h2>
-                  {query ? "No matches" : section === "Archived" ? "No archived projects" : "No favorites"}
-                </h2>
-                <p>
-                  {query
-                    ? "Try a different name or class."
-                    : section === "Favorites"
-                      ? "Star a project to keep it handy."
-                      : "Restore archived projects here."}
-                </p>
+                  ))}
+                </div>
               </div>
-            )}
-          </>
-        )}
-      </main>
+              <div className={cards ? "projectGrid" : "projectGrid rows"}>
+                {visible.map((p) => (
+                  <article key={p.id} className="projectCard">
+                    <button type="button" className="projectMain" onClick={() => select(p.id)}>
+                      <span className="cover">
+                        {p.cover ? <PhotoImage id={p.cover} thumb /> : <Folder />}
+                        <span>
+                          {p.labels.length} {p.labels.length === 1 ? "class" : "classes"}
+                        </span>
+                      </span>
+                      <span className="projectInfo">
+                        <strong className="truncate">{p.name}</strong>
+                        <small className="truncate">
+                          {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
+                        </small>
+                        <span className="projectStats">
+                          <span>{p.total} images</span>
+                          <span>{p.boxes} objects</span>
+                        </span>
+                        <progress max={Math.max(1, p.total)} value={p.approved} />
+                        <small>
+                          {p.approved} of {p.total} approved
+                        </small>
+                      </span>
+                    </button>
+                    <div className="cardActions">
+                      <button
+                        type="button"
+                        aria-pressed={!!p.favorite}
+                        title={p.favorite ? "Remove from favorites" : "Add to favorites"}
+                        onClick={() => change(p.id, { favorite: !p.favorite })}
+                      >
+                        <Star fill={p.favorite ? "currentColor" : "none"} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Edit project"
+                        onClick={() => {
+                          warn("");
+                          edit(p);
+                        }}
+                      >
+                        <PencilLine />
+                      </button>
+                      <button
+                        type="button"
+                        title={p.archived ? "Restore project" : "Archive project"}
+                        onClick={() => change(p.id, { archived: !p.archived })}
+                      >
+                        {p.archived ? <Undo2 /> : <Archive />}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {!visible.length && (
+                <div className="empty">
+                  <FolderOpen />
+                  <h2>
+                    {query ? "No matches" : section === "Archived" ? "No archived projects" : "No favorites"}
+                  </h2>
+                  <p>
+                    {query
+                      ? "Try a different name or class."
+                      : section === "Favorites"
+                        ? "Star a project to keep it handy."
+                        : "Restore archived projects here."}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      )}
       {editing && (
         <Modal title="Edit project" close={() => edit(undefined)}>
           <form

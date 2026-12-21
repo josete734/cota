@@ -123,6 +123,34 @@ async function route(req, env) {
     if (req.method !== "POST" || req.headers.get("Origin") !== STUDIO) return deny();
     return go(`${STUDIO}/`, set(sessionCookie, "", 0), set(stateCookie, "", 0));
   }
+  if (path === "/api/peer/ticket") {
+    const peer = req.headers.get("X-Cota-Peer");
+    if (
+      req.method !== "POST" ||
+      req.headers.get("Origin") !== STUDIO ||
+      searchParams.size ||
+      !peer ||
+      !/^[a-zA-Z0-9_-]{32}$/.test(peer)
+    )
+      return deny();
+    const session = await verify(env, cookie(req, sessionCookie), "studio");
+    if (!session) return new Response(null, { status: 401 });
+    // The host sees an account alias scoped to its own random identifier.
+    const account = encode(
+      await crypto.subtle.digest("SHA-256", encoder.encode(`peer-v1/${peer}/${session.account}`)),
+    );
+    const exp = Math.min(session.exp, Date.now() + 120000);
+    return Response.json({ ticket: await sign(env, { kind: "peer", peer, account, exp }), exp });
+  }
+  if (path === "/api/peer/verify") {
+    if (req.method !== "POST" || searchParams.size || req.headers.has("Origin") || req.headers.has("Cookie"))
+      return deny();
+    const token = req.headers.get("Authorization");
+    if (!token?.startsWith("Bearer ")) return deny();
+    const data = await verify(env, token.slice(7), "peer");
+    if (!data) return new Response(null, { status: 401 });
+    return Response.json({ account: data.account, peer: data.peer, exp: data.exp });
+  }
   if (path === "/api/qdivzero") {
     if (
       req.method !== "POST" ||
@@ -136,7 +164,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.0" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.2" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")
@@ -168,7 +196,7 @@ export default {
     if (!h.has("Content-Security-Policy"))
       h.set(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.nan.builders; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://*.ts.net:4919 https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.nan.builders; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     if (!new URL(req.url).pathname.startsWith("/_next/static/")) h.set("Cache-Control", "private, no-store");
     return out;
