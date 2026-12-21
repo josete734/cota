@@ -45,7 +45,7 @@ import {
   ShortcutGuide,
   Training,
 } from "./forms";
-import { Brand, Hub, PreferencesForm } from "./hub";
+import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
@@ -267,9 +267,11 @@ export default function Page() {
     };
     const timer = setInterval(check, 120000);
     window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
     };
   }, [session]);
   function saveSettings(p: Preferences) {
@@ -417,7 +419,7 @@ export default function Page() {
           {
             id: "train",
             title: "Train YOLO",
-            detail: "Local or Google Colab",
+            detail: session.cloud ? "Google Colab notebook" : "Local or Google Colab",
             run: () => open("train"),
           },
           {
@@ -466,6 +468,7 @@ export default function Page() {
         <LoaderCircle className="animate-spin" />
       </main>
     );
+  if (session.cloud && !session.authenticated) return <SignIn error={error} />;
   if (!session.authenticated)
     return (
       <main className="loading">
@@ -827,7 +830,19 @@ export default function Page() {
           )}
           {modal === "commands" && <CommandMenu actions={actions} choose={runAction} />}
           {modal === "shortcuts" && <ShortcutGuide />}
-          {modal === "settings" && <PreferencesForm value={prefs} session={session} save={saveSettings} />}
+          {modal === "settings" && (
+            <>
+              <PreferencesForm value={prefs} session={session} save={saveSettings} />
+              {session.cloud && (
+                <form action="/auth/logout" method="post" className="webLogout">
+                  <button type="submit" className="outline">
+                    Sign out of Cota
+                  </button>
+                  <small>Your projects stay in this browser. Cometa stays signed in.</small>
+                </form>
+              )}
+            </>
+          )}
           {(modal === "create" || modal === "labels") && (
             <ProjectForm {...feedback} project={modal === "labels" ? project : undefined} />
           )}

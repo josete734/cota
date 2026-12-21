@@ -543,7 +543,10 @@ a.primary:active {
   margin-bottom: -6px;
 }
 .signin {
-  grid-template-columns: minmax(455px, 41%) 1fr;
+  --accent: #202b25;
+  --accentText: #0f5137;
+  color: #172019;
+  grid-template-columns: minmax(455px, 41%) minmax(0, 1fr);
   background: white;
 }
 .signin section {
@@ -554,7 +557,42 @@ a.primary:active {
   gap: 55px;
 }
 .signin .caption {
-  color: var(--accent);
+  color: var(--accentText);
+}
+.signin .brand {
+  font-size: 28px;
+}
+.signin .brand svg {
+  color: #58805f;
+}
+.signin footer {
+  display: grid;
+  gap: 12px;
+}
+.signin footer small,
+.webLogout small {
+  color: #516058;
+  font-size: 13px;
+}
+.signin footer a {
+  width: fit-content;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+  color: var(--accentText);
+}
+.signin footer a:hover {
+  text-decoration: underline;
+}
+.webLogout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--rule);
+  padding-top: 18px;
+  margin-top: 16px;
+  flex-wrap: wrap;
 }
 .signin h1 {
   font-size: clamp(39px, 4.2vw, 76px);
@@ -838,7 +876,7 @@ dialog[open] {
     justify-content: flex-end;
   }
   .loginArt {
-    height: 29svh;
+    height: clamp(150px, 26svh, 270px);
     min-height: 160px;
   }
   .loginArt .coast {
@@ -846,8 +884,8 @@ dialog[open] {
     height: 100%;
   }
   .signin section {
-    padding: 30px 7%;
-    gap: 35px;
+    padding: 24px 7%;
+    gap: 28px;
     max-width: 510px;
     margin: auto;
     width: 100%;

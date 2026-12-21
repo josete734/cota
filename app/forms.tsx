@@ -927,13 +927,13 @@ export function Training({
             : "Cota saves a snapshot of approved images. Later edits apply to your next run."}
         </p>
       )}
-      {colab && (cloud || !colabCli) && (
+      {colab && !cloud && !colabCli && (
         <small>
           To start training from Cota, install the{" "}
           <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
             official Colab CLI
-          </a>{" "}
-          instalada.
+          </a>
+          .
         </small>
       )}
       <label>

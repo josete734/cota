@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/josete734/cota/releases/latest"><strong>Download Cota</strong></a>
+  <a href="https://entrena.cometapp.org"><strong>Open Cota Web</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/josete734/cota/releases/latest">Download Cota</a>
   &nbsp; · &nbsp; <a href="#quick-start">Quick start</a>
   &nbsp; · &nbsp; <a href="docs/TRAINING.md">Train a detector</a>
   &nbsp; · &nbsp; <a href="docs/MCP.md">Connect an agent</a>
@@ -18,6 +19,12 @@
 **Cota lets you compare model predictions, correct bounding boxes and train a YOLO detector in your browser.** A Python process serves the interface and keeps your projects, images and weights on your machine. You can run the full workflow without a Cota account, API key or GPU.
 
 ![Cota’s annotation editor showing a generated scene, the image queue and editable boxes](docs/studio.png)
+
+## Use Cota Web
+
+[Sign in with Cometa](https://entrena.cometapp.org) using Google or GitHub. Start with **Create sample** to try 60 labeled images. Open **Dataset** to check the split and **Train YOLO** to download a package for Google Colab.
+
+The [web edition](cloud/README.md) keeps each account’s projects in the current browser. Download a backup before clearing site data or changing devices. Bring your own provider keys for AI suggestions. The [self-hosted edition](https://github.com/josete734/cota) adds local training, shared host credentials, private network access and MCP.
 
 ## Quick start
 

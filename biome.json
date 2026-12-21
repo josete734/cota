@@ -1,5 +1,5 @@
 {
-  "files": {"includes":["app/**","tests/*.ts"]},
+  "files": {"includes":["app/**","tests/*.ts","cloud/*.mjs","tests/cloud.test.mjs"]},
   "formatter":{"enabled":true,"indentStyle":"space","lineWidth":110},
   "linter":{"enabled":true,"rules":{"preset":"recommended","style":{"noDescendingSpecificity":"off"},"performance":{"noImgElement":"off"}}},
   "css":{"parser":{"tailwindDirectives":true}}

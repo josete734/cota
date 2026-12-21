@@ -52,6 +52,52 @@ export function Brand() {
   );
 }
 
+const webSource = "https://github.com/josete734/cota/tree/web";
+
+export function SignIn({ error }: { error: string }) {
+  return (
+    <main className="signin">
+      <section>
+        <Brand />
+        <div className="loginCopy">
+          <div className="caption">Computer vision studio</div>
+          <h1>
+            Label images.
+            <br />
+            Train YOLO.
+          </h1>
+          <p>Compare AI suggestions, draw bounding boxes and prepare a dataset for Google Colab.</p>
+          <a className="primary" href="/auth/continue">
+            Continue with Cometa <ArrowUpRight />
+          </a>
+          <div className="loginProviders">
+            <a className="outline" href="/auth/google">
+              Google
+            </a>
+            <a className="outline" href="/auth/github">
+              GitHub
+            </a>
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer>
+          <small>Projects stay in this browser. Download a backup before switching devices.</small>
+          <a href={webSource}>
+            <CodeXml /> Source code <ArrowUpRight />
+          </a>
+        </footer>
+      </section>
+      <div className="loginArt">
+        <Coast portrait />
+      </div>
+    </main>
+  );
+}
+
 export function PreferencesForm({
   value,
   session,
@@ -335,7 +381,11 @@ export function Hub({
         )}
         <div className="grow" />
         <div className="sideFoot">
-          <a href="https://github.com/josete734/cota" target="_blank" rel="noreferrer">
+          <a
+            href={session.cloud ? webSource : "https://github.com/josete734/cota"}
+            target="_blank"
+            rel="noreferrer"
+          >
             <CodeXml />
             GitHub <ArrowUpRight />
           </a>
@@ -348,7 +398,7 @@ export function Hub({
           <span className="avatar">{session.cloud ? <Cloud /> : <Cpu />}</span>
           <span className="truncate">
             {session.name}
-            <small>{session.cloud ? "Browser" : "Local mode"}</small>
+            <small>{session.cloud ? "Cometa · Web" : "Local mode"}</small>
           </span>
           <ChevronRight />
         </button>

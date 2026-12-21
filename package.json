@@ -9,7 +9,7 @@
     "start": ".venv/bin/python -m cota",
     "dev": "pnpm build && pnpm start",
     "test": "vitest run && .venv/bin/python -m unittest discover -s tests -v",
-    "check": "biome check app tests/*.ts && tsc --noEmit",
+    "check": "biome check app cloud tests/*.ts tests/cloud.test.mjs && tsc --noEmit",
     "smoke": ".venv/bin/python tests/smoke.py"
   },
   "dependencies": {

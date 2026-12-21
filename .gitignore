@@ -18,3 +18,7 @@ next-env.d.ts
 providers.json
 *.pem
 *.key
+
+.cloudflare/
+.dev.vars*
+.deploy.env*
