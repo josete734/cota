@@ -31,11 +31,11 @@ opencode mcp add cota --global \
 opencode mcp list
 ```
 
-Look for `cota` with status `connected`. OpenCode 2.6.4 stores the entry under `mcp.servers.cota`. Set `COTA_MCP_READ_ONLY` to `0` in the server environment and reconnect when you want to enable all 13 tools.
+Look for `cota` with status `connected`. OpenCode 2.6.4 stores the entry under `mcp.servers.cota`. Set `COTA_MCP_READ_ONLY` to `0` in the server environment and reconnect when you want to enable all 57 tools.
 
 ## Check the connection
 
-From the installation directory, run the following in a terminal. Expect an initialization reply, seven available tools in read-only mode and the live workspace counts. The server uses newline-delimited JSON-RPC and declares protocol version `2025-11-25`.
+From the installation directory, run the following in a terminal. Expect an initialization reply, 27 available tools in read-only mode and the live workspace counts. The server uses newline-delimited JSON-RPC and declares protocol version `2025-11-25`.
 
 ```sh
 printf '%s\n' \
@@ -69,7 +69,69 @@ Try asking the agent to list the projects, find the least represented training c
 | `cota_export` | Write an approved dataset or project backup to a private ZIP on the host. |
 | `cota_library_import` | Import a reviewed source using its exact provider, ID and revision. |
 
-Read-only mode hides and rejects the six actions in the second table. The default is full mode. The confirmation flag is an argument supplied by the client. Configure human approval in the client before enabling actions that spend money, change data or transfer images. Colab also requires `consent: true`.
+Read-only mode hides and rejects all 30 operations requiring confirmation, including requests to return image pixels. The default is full mode. The confirmation flag is an argument supplied by the client. Configure human approval in the client before enabling actions that spend money, change data or transfer images. Colab also requires `consent: true`.
+
+## Studio tools
+
+Use `COTA_MCP_PERMISSIONS` to allow a comma-separated subset of `read,pixels,import,review,jobs,train,export`. Both discovery and execution enforce the list. Read-only mode takes precedence. The read scope includes catalog searches and file previews. For a strict offline setup avoid external catalogs and download model files ahead of time. The three prompts are `review-dataset`, `prepare-training` and `inspect-predictions`. Each takes a project ID.
+
+Set `COTA_MCP_IMPORT_DIR` to a dedicated inbox. The default is `~/Library/Application Support/Cota/imports`. Use relative paths. Import previews hash the contents. Changes invalidate the preview. Limits are 2,000 files, 32 MiB per photo, 160 MiB per ZIP or clip, and 2 GiB per folder. Folder imports report individual failures. Keep originals until you verify the counts.
+
+Pixels can leave your computer through the connected agent. Grant the pixels scope only to clients you trust. Polygons and keypoints are arrays of normalized coordinate pairs relative to each bounding box. Model confidence and agreement inform draft suggestions. Keep a human review step before approval.
+
+| Tool | Scope | Operation |
+| --- | --- | --- |
+| `cota_audit_dataset` | `read` | All class counts by image, missing classes, split conflicts and readiness. |
+| `cota_suggest_split` | `read` | Preview conservative training and validation group swaps. Test stays fixed. |
+| `cota_apply_split` | `review` | Apply a suggested split using its revision and the same limit. Saves a checkpoint. Requires confirm:true. |
+| `cota_preview_review` | `read` | Validate up to 200 versioned edits before committing. Omit boxes to keep them. |
+| `cota_batch_review` | `review` | Atomically save edits and a checkpoint. Supplying boxes replaces all boxes. Defaults to draft. Requires confirm:true. |
+| `cota_view_image` | `pixels` | Return a JPEG to the agent. Green saved boxes, orange predictions. Check permission to share pixels. Requires confirm:true. |
+| `cota_contact_sheet` | `pixels` | Return a visual grid of up to 16 selected images to the agent. Check permission to share pixels. Requires confirm:true. |
+| `cota_active_learning` | `read` | Prioritize pending images by uncertainty, disagreement and visual diversity. Excludes test. |
+| `cota_find_duplicates` | `read` | Flag potential near duplicates, prioritizing leakage between splits. |
+| `cota_find_similar` | `read` | Rank images by visual similarity to an image in this project. |
+| `cota_consensus` | `read` | Fuse overlapping boxes from distinct sources using class precision on other training images. |
+| `cota_evaluate_model` | `read` | Per-class precision, recall and mistakes on reviewed images with predictions at IoU 0.5. |
+| `cota_versions` | `read` | List recent annotation checkpoints. |
+| `cota_create_version` | `review` | Freeze annotations, splits and classes in a local checkpoint. Requires confirm:true. |
+| `cota_diff_versions` | `read` | Compare a checkpoint to the current dataset or another checkpoint. |
+| `cota_restore_version` | `review` | Restore a checkpoint into a new project without overwriting the original. Requires confirm:true. |
+| `cota_run_metrics` | `read` | Read a training run, validation, optional test metrics and curves. |
+| `cota_compare_runs` | `read` | Compare validation results for two to eight runs. Returns a winner only for the same dataset. |
+| `cota_job_status` | `read` | Retrieve durable job progress, state and error count by ID. |
+| `cota_cancel_job` | `jobs` | Request cancellation of an active job. Requires confirm:true. |
+| `cota_predict` | `jobs` | Run local YOLO on selected image IDs. Optional tile is a window size in pixels. Requires confirm:true. |
+| `cota_train_matrix` | `train` | Train up to four local recipes on one frozen dataset. Requires confirm:true. |
+| `cota_plan_pipeline` | `read` | Create a local training plan from a short objective and current dataset. Does not run it. |
+| `cota_import_preview` | `read` | Inspect a relative folder or ZIP under COTA_MCP_IMPORT_DIR. Returns a file revision. |
+| `cota_import_folder` | `import` | Import JPEG, PNG or WebP files from the exact preview. Relative paths under COTA_MCP_IMPORT_DIR. Requires confirm:true. |
+| `cota_import_zip` | `import` | Import the previewed YOLO or COCO ZIP under COTA_MCP_IMPORT_DIR. Requires confirm:true. |
+| `cota_import_video` | `import` | Sample video as a single capture group. Preview the source first. Interval is in seconds. Requires confirm:true. |
+| `cota_segment` | `jobs` | Trace a box using GrabCut, SAM 2.1 or host-supplied SAM 3. Returns polygon vertices relative to the box. Does not save. Requires confirm:true. |
+| `cota_label_by_example` | `jobs` | Use saved reference boxes as YOLOE prompts for selected images. Produces suggestions only. Requires confirm:true. |
+| `cota_propagate_labels` | `jobs` | Track boxes from a reference frame across ordered IDs in the same capture group. Produces suggestions only. Requires confirm:true. |
+| `cota_execute_pipeline` | `train` | Checkpoint the exact plan and train on approved images only. Reuse its goal and limit. Requires confirm:true. |
+| `cota_export_model` | `export` | Queue offline conversion of trusted host weights. Use deployment_status to check the result. Requires confirm:true. |
+| `cota_deployment_status` | `read` | Check a model package or CPU benchmark and retrieve its manifest. |
+| `cota_download_model` | `export` | Save a completed model package in COTA_MCP_EXPORT_DIR. Requires confirm:true. |
+| `cota_benchmark` | `jobs` | Warm up a model and measure median and p95 CPU latency in milliseconds on selected images. Requires confirm:true. |
+| `cota_semantic_search` | `jobs` | Rank project images by a text query with local CLIP. First use downloads verified weights and builds a local index. Requires confirm:true. |
+| `cota_cluster_images` | `read` | Group images around visually distinct representatives using local color and structure. |
+| `cota_find_label_errors` | `read` | Inspect small objects, duplicate boxes and class conflicts on approved images. |
+| `cota_repair_preview` | `read` | Propose draft edits that remove exact duplicate boxes only. Inspect before using batch_review. |
+| `cota_resume_job` | `jobs` | Retry unfinished images in an interrupted local YOLO job. Returns a new job ID. Requires confirm:true. |
+| `cota_start_inference` | `jobs` | Load one local detector on the current service, replacing the host's previous live model. Requires confirm:true. |
+| `cota_inference_status` | `read` | Check whether a warm model is available for this project. |
+| `cota_infer` | `jobs` | Return live detections on one project image without saving a prediction layer. Requires confirm:true. |
+| `cota_stop_inference` | `jobs` | Unload this project's live detector. Requires confirm:true. |
+
+## Agent workflow
+
+1. Call `cota_audit_dataset`, `cota_find_duplicates` and `cota_active_learning`. Ask before requesting pixels. A contact sheet supports 16 images.
+2. Use `cota_preview_review` with exact image versions, inspect the changes, then use `cota_batch_review` with approval. Supplying boxes replaces the complete list.
+3. Preview a plan with `{"project":3,"goal":"Quick drone test"}`. Pass the same goal, project, limit and the returned revision to `cota_execute_pipeline` after approval. Monitor `cota_job_status`.
+4. Check `cota_run_metrics` and `cota_evaluate_model`. For export, call `cota_export_model`, inspect `cota_deployment_status` and download with `cota_download_model`. One warm detector is available per service. Use `cota_stop_inference` to free it.
 
 ## Example tool arguments
 

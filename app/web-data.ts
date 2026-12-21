@@ -35,7 +35,31 @@ export function normalized(box: Box, labels: string[]) {
       y + h <= 1.00000001,
     "Check the class and box boundaries.",
   );
-  return { label, x, y, w, h, ...(box.ref ? { ref: box.ref } : {}) };
+  for (const name of ["polygon", "keypoints"] as const) {
+    const points = box[name];
+    if (points !== undefined)
+      check(
+        Array.isArray(points) &&
+          points.length >= (name === "polygon" ? 3 : 1) &&
+          points.length <= (name === "polygon" ? 512 : 128) &&
+          points.every(
+            (p) =>
+              Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && v >= 0 && v <= 1),
+          ) &&
+          (name !== "polygon" || new Set(points.map((p) => p.join(","))).size >= 3),
+        "Invalid shape.",
+      );
+  }
+  return {
+    label,
+    x,
+    y,
+    w,
+    h,
+    ...(box.ref ? { ref: box.ref } : {}),
+    ...(box.polygon ? { polygon: box.polygon } : {}),
+    ...(box.keypoints ? { keypoints: box.keypoints } : {}),
+  };
 }
 export function summarize(p: Project, images: ImageRow[]) {
   const rows = images.filter((i) => i.reviewed);
@@ -137,7 +161,27 @@ export async function exportRows(
     images: images.map(({ proposals, ...i }) => i),
   };
   entries.push(["manifest.json", JSON.stringify(manifest)]);
-  if (include("yolo"))
+  if (kind === "classify") {
+    entries.push([
+      "classes.json",
+      JSON.stringify(
+        Object.fromEntries(labels.map((label, i) => [`class-${String(i).padStart(3, "0")}`, label])),
+      ),
+    ]);
+    for (const i of images) {
+      check(
+        new Set(i.boxes.map((b) => b.label)).size === 1,
+        `Image #${i.id} must have exactly one class for classification.`,
+      );
+      entries.push([
+        `${i.split}/class-${String(labels.indexOf(i.boxes[0].label)).padStart(3, "0")}/${i.id}.jpg`,
+        await photo(i.id),
+      ]);
+    }
+    return zip(entries);
+  }
+  const shapes = kind === "segment" || kind === "obb";
+  if (include("yolo") || shapes)
     entries.push([
       "data.yaml",
       `train: images/train\nval: images/val\n${images.some((i) => i.split === "test") ? "test: images/test\n" : ""}names: ${JSON.stringify(labels)}\n`,
@@ -174,14 +218,38 @@ export async function exportRows(
           y = b.y * height,
           w = b.w * width,
           h = b.h * height;
-        lines.push([index, b.x + b.w / 2, b.y + b.h / 2, b.w, b.h].join(" "));
+        if (shapes) {
+          check(
+            b.polygon && (kind !== "obb" || b.polygon.length === 4),
+            `Image #${id} needs a polygon for each object and four corners for OBB.`,
+          );
+          lines.push([index, ...b.polygon.flatMap(([u, v]) => [b.x + b.w * u, b.y + b.h * v])].join(" "));
+        } else lines.push([index, b.x + b.w / 2, b.y + b.h / 2, b.w, b.h].join(" "));
         annotations.push(csv([file, width, height, b.label, x, y, x + w, y + h, b.ref]));
         coco.annotations.push({
           id: coco.annotations.length + 1,
           image_id: id,
           category_id: index + 1,
           bbox: [x, y, w, h],
-          area: w * h,
+          area: b.polygon
+            ? (Math.abs(
+                b.polygon.reduce(
+                  (s, [u, v], k, pts) =>
+                    s + u * pts[(k + 1) % pts.length][1] - v * pts[(k + 1) % pts.length][0],
+                  0,
+                ),
+              ) *
+                w *
+                h) /
+              2
+            : w * h,
+          ...(b.polygon ? { segmentation: [b.polygon.flatMap(([u, v]) => [x + u * w, y + v * h])] } : {}),
+          ...(b.keypoints
+            ? {
+                keypoints: b.keypoints.flatMap(([u, v]) => [x + u * w, y + v * h, 2]),
+                num_keypoints: b.keypoints.length,
+              }
+            : {}),
           iscrowd: 0,
         });
         objects.push(
@@ -189,7 +257,7 @@ export async function exportRows(
         );
       }
       if (!i.boxes.length) annotations.push(csv([file, width, height, "", "", "", "", "", ""]));
-      if (include("yolo")) entries.push([`labels/${split}/${id}.txt`, lines.join("\n")]);
+      if (include("yolo") || shapes) entries.push([`labels/${split}/${id}.txt`, lines.join("\n")]);
       if (include("voc"))
         entries.push([
           `Annotations/${split}/${id}.xml`,
@@ -259,10 +327,33 @@ export async function readDataset(blob: Blob, p: Project, kind: string) {
           label = classes.get(a.category_id);
         check(size && label && a.bbox?.length === 4);
         const [x, y, w, h] = a.bbox;
+        function relative(raw: number[], stride: number) {
+          const points: [number, number][] = [];
+          for (let k = 0; k < raw.length; k += stride)
+            if (stride === 2 || raw[k + 2] > 0)
+              points.push([
+                Math.min(1, Math.max(0, (raw[k] - x) / w)),
+                Math.min(1, Math.max(0, (raw[k + 1] - y) / h)),
+              ]);
+          return points;
+        }
+        const polygon =
+          Array.isArray(a.segmentation) && a.segmentation.length === 1 && Array.isArray(a.segmentation[0])
+            ? relative(a.segmentation[0], 2)
+            : undefined;
+        const keypoints = Array.isArray(a.keypoints) ? relative(a.keypoints, 3) : undefined;
         const boxes = annotations.get(a.image_id) || [];
         boxes.push(
           normalized(
-            { label, x: x / size.width, y: y / size.height, w: w / size.width, h: h / size.height },
+            {
+              label,
+              x: x / size.width,
+              y: y / size.height,
+              w: w / size.width,
+              h: h / size.height,
+              polygon,
+              keypoints: keypoints?.length ? keypoints : undefined,
+            },
             labels,
           ),
         );

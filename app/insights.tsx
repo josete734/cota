@@ -363,7 +363,10 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         </div>
         <div className="grow" />
         <select aria-label="Export format" value={format} onChange={(e) => setFormat(e.target.value)}>
-          <option value="all">All formats</option>
+          <option value="all">Detection bundle</option>
+          <option value="segment">YOLO Segment · polygons</option>
+          <option value="obb">YOLO OBB · four corners</option>
+          <option value="classify">Classification · single class</option>
           <option value="yolo">YOLO Detect · TXT</option>
           <option value="coco">COCO · JSON</option>
           <option value="voc">Pascal VOC · XML</option>
@@ -374,7 +377,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             className="outline"
             href={`/api/export?project=${pid}&format=${format}`}
             onClick={async (e) => {
-              if (!browserOnly()) return;
+              if (!browserOnly() && !["segment", "obb", "classify"].includes(format)) return;
               e.preventDefault();
               try {
                 download(await datasetFile(pid, format), `cota-${pid}-${format}.zip`);

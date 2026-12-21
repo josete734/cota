@@ -18,7 +18,8 @@ class McpTests(unittest.TestCase):
         result = mcp_server.handle({"method": "initialize"})
         self.assertEqual(result["protocolVersion"], mcp_server.PROTOCOL)
         tools = mcp_server.schemas()
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 57)
+        self.assertEqual(len(tools),len({t["name"] for t in tools}))
         for action in mcp_server.WRITE_TOOLS:
             name = f"cota_{action}"
             schema = next(t for t in tools if t["name"] == name)

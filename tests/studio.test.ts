@@ -245,3 +245,49 @@ describe("browser studio", () => {
     await expect(parseResult(blob, { ...p, id: 200 })).rejects.toThrow();
   });
 });
+
+describe("shape and classification formats", () => {
+  it("keeps relative polygon and landmark positions across a COCO export", async () => {
+    const b = normalized(
+      {
+        ...image.boxes[0],
+        polygon: [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+        keypoints: [[0.2, 0.3]],
+      },
+      ["Ave"],
+    );
+    const input = [{ ...image, boxes: [b] }];
+    const file = await exportRows(p, input, "coco", photo);
+    const result = await readDataset(file, p, "coco");
+    expect(result[0].boxes[0].polygon).toHaveLength(4);
+    expect(result[0].boxes[0].keypoints?.[0][1]).toBeCloseTo(0.3);
+    for (const kind of ["obb", "segment"]) {
+      const files = await unzip(await exportRows(p, input, kind, photo));
+      expect((await files.get("labels/train/2.txt")?.text())?.split(" ")).toHaveLength(9);
+    }
+  });
+  it("refuses ambiguous classes and missing shapes", async () => {
+    const files = await unzip(await exportRows(p, rows, "classify", photo));
+    expect(files.has("train/class-000/2.jpg")).toBe(true);
+    await expect(exportRows(p, [{ ...image, boxes: [] }], "classify", photo)).rejects.toThrow("one class");
+    await expect(exportRows(p, rows, "segment", photo)).rejects.toThrow("polygon");
+    expect(() =>
+      normalized(
+        {
+          ...image.boxes[0],
+          polygon: [
+            [0, 0],
+            [1, 0],
+            [1, 2],
+          ],
+        },
+        ["Ave"],
+      ),
+    ).toThrow("shape");
+  });
+});

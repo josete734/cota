@@ -21,14 +21,14 @@
 
 ## Quick start
 
-Download **`cota-studio-0.7.1.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.7.1). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download **`cota-studio-0.8.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.8.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.7.1.zip
-cd cota-studio-0.7.1
+unzip cota-studio-0.8.0.zip
+cd cota-studio-0.8.0
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open
@@ -43,6 +43,25 @@ Open [127.0.0.1:4918](http://127.0.0.1:4918). Keep the terminal running while jo
 3. Open **Auto-label** on a sample image. Choose the new `cota-N.pt` weights to see what the detector learned. Compare the suggestions with the original boxes.
 
 For a faster look at annotation, choose **Try two photos** on the home screen. Cota runs YOLO on two images from the installed Ultralytics package.
+
+## Studio
+
+Open a project and select **Studio**. Dataset doctor counts distinct approved images, flags classes missing from validation and previews swaps between complete groups. Test images stay fixed. Review the proposal before applying it. **Versions** keeps the previous annotations and restores a checkpoint into a new project.
+
+![Dataset doctor showing class coverage on the sample project](docs/doctor.png)
+
+- **Review queue** prioritizes uncertain and diverse images. Select up to 200 images to approve saved boxes or reopen drafts. Search by meaning with local CLIP.
+- **Video & examples** samples up to 300 frames per clip. Save reference boxes, then use YOLOE or tracking to create suggestions. The editor supports manual outlines, keypoints, GrabCut, SAM 2.1 and optional SAM 3.
+- **Experiments** previews a local recipe, estimates image passes and trains on the approved snapshot. Compare validation results, then inspect missed objects and false positives.
+- **Model delivery** runs tiled detection, measures CPU latency and packages trusted weights for ONNX, TorchScript, Core ML or TensorRT.
+
+To enable text search and model conversion, install the optional dependencies in the same environment. Git is required for the pinned CLIP source.
+
+```sh
+.venv/bin/python -m pip install -r requirements-search.txt -r requirements-export.txt
+```
+
+[Studio guide](docs/STUDIO.md) · [57 agent tools](docs/MCP.md)
 
 ## From images to a detector
 
@@ -110,7 +129,7 @@ The default server listens on loopback without a password. For another device on
 | [Datasets and review](docs/DATASETS.md) | Keyboard shortcuts, file formats, splits and image sources |
 | [Model connections](docs/PROVIDERS.md) | Provider accounts, model comparison and the HTTP detector contract |
 | [Training and evaluation](docs/TRAINING.md) | Local runs, Colab, metrics and inference with the best checkpoint |
-| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 13 tools |
+| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 57 tools |
 | [Design notes](RESEARCH.md) | Engineering decisions and a protocol for comparing labelers |
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [AGPL-3.0-only](LICENSE)

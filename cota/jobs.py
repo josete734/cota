@@ -22,8 +22,10 @@ class Queue:
         self.predictors = ThreadPoolExecutor(max_workers=4)
         self.trainer = ThreadPoolExecutor(max_workers=1)
         self.events = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.download = threading.Lock()
+        self.inference_lock=threading.Lock()
+        self.detector=None
 
     def close(self):
         with self.lock:
@@ -49,7 +51,7 @@ class Queue:
         with self.download:
             require(not target.is_symlink(), "Links to external weights are unsupported.")
             if not target.is_file():
-                require(filename in ("yolo26n.pt","yolo11n.pt"), "Weights not found.")
+                require(filename in ("yolo26n.pt","yolo11n.pt","yoloe-26n-seg.pt"), "Weights not found.")
                 url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/" + filename
                 temp = target.with_suffix(".download")
                 try:
@@ -66,8 +68,12 @@ class Queue:
             with self.ws.db() as db:
                 job = db.execute("INSERT INTO jobs(project,kind,source,total) VALUES(?,?,?,?)",
                                  (pid,kind,source,total)).lastrowid
+                if work==self.detect and args[0]["kind"]=="yolo":
+                    cfg={k:v for k,v in args[0].items() if k in ("kind","model","confidence","tile")}
+                    db.execute("INSERT INTO prediction_requests VALUES(?,?,?)",
+                               (job,json.dumps(cfg),json.dumps([r[0] for r in args[2]])))
             event = self.events[job] = threading.Event()
-            pool = self.trainer if kind == "train" else self.predictors
+            pool = self.trainer if kind in ("train","export","benchmark") else self.predictors
             pool.submit(self.execute, job, event, work, args)
         return job
 
@@ -96,11 +102,17 @@ class Queue:
         require(isinstance(configs,list) and 1 <= len(configs) <= 6, "Choose 1 to 6 models.")
         configs = [normalize(accounts.credentials(cfg), self.ws.models()) for cfg in configs]
         labels = self.ws.project(pid)["labels"]
-        require(scope in ("current", "pending", "all"), "Invalid selection.")
+        require(scope in ("current", "pending", "all", "selection"), "Invalid selection.")
+        if scope=="selection":
+            require(isinstance(image_id,list) and 1<=len(image_id)<=1000 and all(type(i) is int for i in image_id)
+                    and len(image_id)==len(set(image_id)), "Choose distinct image IDs.")
+            image_id = set(image_id)
         with self.ws.db() as db:
             items = db.execute("SELECT id,digest,reviewed FROM images WHERE project=? ORDER BY id", (pid,))
             selected = [(r["id"], r["digest"]) for r in items if scope=="all"
-                        or (scope=="current" and image_id==r["id"]) or (scope=="pending" and not r["reviewed"])]
+                        or (scope=="current" and image_id==r["id"]) or (scope=="pending" and not r["reviewed"])
+                        or (scope=="selection" and r["id"] in image_id)]
+        require(scope!="selection" or len(selected)==len(image_id), "Selection contains unknown images.")
         require(selected, "No matching images.")
         return [self.submit(pid,"predict",f'{cfg["kind"]} · {cfg["model"]}',len(selected),
                             self.detect,cfg,labels,selected) for cfg in configs]
@@ -129,8 +141,19 @@ class Queue:
         return ("error" if failures==len(selected) else "partial" if failures else "done"), last
 
     def train(self, pid, model, epochs, size, device, options=None, *, consent=False):
-        snapshot = self.ws.snapshot(pid)
+        recipe = dict(model=model,epochs=epochs,size=size,device=device,options=options,consent=consent)
+        return self.matrix(pid,[recipe])[0]
+
+    def matrix(self,pid,recipes,*,snapshot=None):
+        snapshot = snapshot or self.ws.snapshot(pid)
         validate_training(snapshot)
+        configs = [self.recipe(snapshot,**recipe) for recipe in recipes]
+        with self.lock:
+            require(len(self.events)+len(configs)<=32, "Queue full. Wait for a job to finish.")
+            return [self.submit(pid,"train",f"{c['model']} · {c['size']}px · {c['device']}",c["epochs"],
+                                self.fit,snapshot,c) for c in configs]
+
+    def recipe(self,snapshot,model,epochs,size,device,options=None,consent=False):
         require(model in self.ws.models(), "Invalid weights.")
         require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280)
                 and device in ("cpu","mps","0",*colab.DEVICES), "Invalid training parameters.")
@@ -138,7 +161,7 @@ class Queue:
             require(consent is True, "Confirm the dataset transfer and use of Google Colab compute.")
             require(model in ("yolo26n.pt","yolo11n.pt"), "Colab requires official weights.")
             require(colab.executable(), "Google Colab CLI not found. Use the notebook.")
-        params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False)
+        params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False, tile=False)
         if options is not None:
             require(isinstance(options,dict) and set(options)<=set(params),"Unsupported option.")
             params.update(options)
@@ -147,6 +170,8 @@ class Queue:
         for key in ("mosaic","flip"):
             require(type(params[key]) in (int,float) and 0<=params[key]<=1,"Invalid augmentation.")
         require(type(params["evaluate"]) is bool,"Invalid evaluation setting.")
+        require(params["tile"] is False or (device not in colab.DEVICES and type(params["tile"]) is int and
+                params["tile"] in (320,640,960,1280)), "Choose a local device and supported tile size.")
         if params["evaluate"]:
             require(any(i["split"]=="test" and i["boxes"] for i in snapshot["images"]),
                     "The test split needs at least one positive image.")
@@ -156,7 +181,7 @@ class Queue:
         version = hashlib.sha256(json.dumps([labels,data],sort_keys=True).encode()).hexdigest()[:12]
         cfg = dict(model=model,epochs=epochs,size=size,device=device,labels=labels,version=version,
                    images=len(data),boxes=sum(len(row[2]) for row in data),**params)
-        return self.submit(pid,"train",f"{model} · {size}px · {device}",epochs,self.fit,snapshot,cfg)
+        return cfg
 
     def fit(self, job, event, snapshot, cfg):
         run = self.ws.root/"runs"/str(job)
@@ -211,3 +236,15 @@ class Queue:
         require(not process.returncode and (run/"fit/weights/best.pt").exists(),
                 f"See runs/{job}/train.log. Check the device and available memory.")
         return False
+
+    def resume_local(self, pid, job):
+        """Retry missing or failed images in a new job. No credentials or external calls."""
+        with self.ws.db() as db:
+            row=db.execute("""SELECT config,selection,status FROM prediction_requests r JOIN jobs j
+                              ON j.id=r.job WHERE r.job=? AND j.project=?""",(job,pid)).fetchone()
+            require(row and row["status"] in ("partial","error","stopped"),
+                    "Choose a stopped or failed local YOLO job with a saved selection.")
+            complete={r[0] for r in db.execute("SELECT image FROM predictions WHERE job=? AND error=''",(job,))}
+        ids=[i for i in json.loads(row["selection"]) if i not in complete]
+        require(ids,"No unfinished images remain.")
+        return dict(jobs=self.predict(pid,[json.loads(row["config"])],"selection",ids),remaining=len(ids))

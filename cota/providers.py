@@ -33,7 +33,9 @@ def normalize(config, models):
         require(model in models, "Choose trusted local weights.")
         confidence = config.get("confidence", .25)
         require(type(confidence) in (float, int) and 0.01 <= confidence <= .99, "Invalid confidence threshold.")
-        return dict(kind=kind, model=model, confidence=confidence)
+        tile = config.get("tile",False)
+        require(tile is False or type(tile) is int and tile in (320,640,960,1280), "Invalid tile size.")
+        return dict(kind=kind, model=model, confidence=confidence, **({"tile":tile} if tile else {}))
     require(kind in (*SERVICES, "compatible", "detector"), "Unknown service.")
     require(re.fullmatch(r"[a-zA-Z0-9._:/-]+", model) and ".." not in model, "Invalid model.")
     if kind == "gemini":
@@ -156,7 +158,8 @@ def predictor(workspace, cfg, labels):
     require(any(name.casefold() in mapping for name in model.names.values()),
             "No classes match YOLO. Add aliases such as Pedestrian=person.")
     def detect(path):
-        result = model.predict(str(path), conf=cfg["confidence"], verbose=False, save=False)[0]
+        result = model.predict(str(path), conf=cfg["confidence"], verbose=False, save=False,
+                               **({"tile": cfg["tile"]} if cfg.get("tile") else {}))[0]
         boxes = []
         for det in result.boxes:
             label = mapping.get(model.names[int(det.cls.item())].casefold())

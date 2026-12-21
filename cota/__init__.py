@@ -1,4 +1,4 @@
 """Cota's self-hosted object detection studio."""
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 USER_AGENT = f"CotaStudio/{__version__} (+https://github.com/josete734/cota)"

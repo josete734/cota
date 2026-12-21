@@ -48,6 +48,18 @@ def prepare(snapshot, directory, workspace):
                 bbox = [x*width,y*height,w*width,h*height]
                 coco["annotations"].append(dict(id=len(coco["annotations"])+1, image_id=iid,
                     category_id=index+1, bbox=bbox, area=bbox[2]*bbox[3], iscrowd=0))
+                item = coco["annotations"][-1]
+                for field in ("polygon","keypoints"):
+                    if field not in box:
+                        continue
+                    points = [((x+u*w)*width,(y+v*h)*height) for u,v in box[field]]
+                    if field=="polygon":
+                        item["segmentation"] = [[z for p in points for z in p]]
+                        item["area"] = abs(sum(u*points[j-1][1]-v*points[j-1][0]
+                                               for j,(u,v) in enumerate(points)))/2
+                    else:
+                        item["keypoints"] = [z for u,v in points for z in (u,v,2)]
+                        item["num_keypoints"] = len(points)
             (annotations/f"{iid}.txt").write_text("".join(lines))
         (directory/f"instances_{split}.json").write_text(json.dumps(coco, ensure_ascii=False))
 
@@ -62,10 +74,33 @@ def archive(snapshot, directory, workspace, target, kind="all"):
     require(kind in FORMATS, "Unsupported format.")
     prepare(snapshot, directory, workspace)
     exports(snapshot,directory,kind)
+    labels = [v.split("=")[0] for v in snapshot["labels"]]
+    if kind in ("segment","obb","classify"):
+        for image in snapshot["images"]:
+            split, iid = image["split"], image["id"]
+            if kind=="classify":
+                classes={b["label"] for b in image["boxes"]}
+                require(len(classes)==1,f"Image #{iid} must have exactly one class for classification.")
+                folder=directory/split/f"class-{labels.index(next(iter(classes))):03d}"
+                folder.mkdir(parents=True,exist_ok=True)
+                (directory/"images"/split/f"{iid}.jpg").replace(folder/f"{iid}.jpg")
+                continue
+            lines=[]
+            for b in image["boxes"]:
+                points=b.get("polygon")
+                require(points and (kind!="obb" or len(points)==4),
+                        f"Image #{iid} needs a polygon for each object and four corners for OBB.")
+                values=[v for u,vv in points for v in (b["x"]+b["w"]*u,b["y"]+b["h"]*vv)]
+                lines.append(" ".join(map(str,[labels.index(b["label"]),*values]))+"\n")
+            (directory/"labels"/split/f"{iid}.txt").write_text("".join(lines))
+        if kind=="classify":
+            (directory/"classes.json").write_text(json.dumps({f"class-{i:03d}":c for i,c in enumerate(labels)}))
     with zipfile.ZipFile(target, "w") as archive_file:
         for path in directory.rglob("*"):
             relative=path.relative_to(directory)
-            if relative.parts[0] in ("labels","data.yaml") and kind not in ("all","yolo"):
+            if kind=="classify" and (path.is_dir() or relative.parts[0] in ("images","sources.csv")):
+                continue
+            if relative.parts[0] in ("labels","data.yaml") and kind not in ("all","yolo","segment","obb"):
                 continue
             if path.name.startswith("instances_") and kind not in ("all","coco"):
                 continue

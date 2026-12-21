@@ -30,6 +30,8 @@ def main():
     model.add_callback("on_train_epoch_end", progress)
     common = dict(data=str(run/"dataset/data.yaml"), project=str(run), imgsz=cfg["size"],
                   device=cfg["device"], batch=cfg["batch"], workers=0, plots=False, exist_ok=True)
+    if cfg.get("tile"):
+        common["tile"] = cfg["tile"]
     model.train(**common, name="fit", epochs=cfg["epochs"], seed=cfg["seed"], patience=cfg["patience"],
                 amp=False, mosaic=cfg["mosaic"], fliplr=cfg["flip"])
     record(run/"validation.json",model.trainer.validator.metrics,cfg["labels"])

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive, backup, restore
-from . import accounts, colab, lan, library, insights, sample
+from . import __version__, accounts, colab, lan, library, insights, sample, studio, media, deploy
 from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
@@ -87,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         q = self.query
         if path == "/api/session":
             remote = isinstance(self.server, lan.LanServer)
-            self.send_json(dict(cloud=False, authenticated=True, account="local",
+            self.send_json(dict(cloud=False, version=__version__,authenticated=True, account="local",
                                 name="Network host" if remote else "Local computer",
                                 lan=remote or bool(getattr(self.server, "lan", None)),
                                 colabCli=bool(colab.executable()), accounts=accounts.public()))
@@ -125,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
                 target = Path(tmp)/"dataset.zip"
                 archive(snapshot, Path(tmp)/"dataset", self.ws, target,q.get("format","all"))
                 self.file(target, f"cota-{pid}.zip")
+        elif path == "/api/deployment":
+            job = int(q["job"])
+            info = deploy.status(self.ws,int(q["project"]),job)
+            require(info.get("bytes"), "The model package is not ready.")
+            self.file(deploy.location(self.ws,job)/"model.zip",f"cota-deployment-{job}.zip")
         elif path == "/api/model":
             job=int(q["job"])
             with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
@@ -146,6 +151,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/restore":
             require(0<length<=160*1024**2, "Backup exceeds 160 MiB.")
             return restore(self.ws, self.rfile.read(length))
+        if path == "/api/import-video":
+            require(0<length<=160*1024**2, "Video exceeds 160 MiB.")
+            return media.import_video(self.ws,int(self.query["project"]),self.rfile.read(length),
+                                      float(self.query.get("interval",1)),int(self.query.get("limit",60)))
         if path == "/api/import-zip":
             require(0<length<=160*1024**2, "ZIP exceeds 160 MiB.")
             return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])
@@ -156,6 +165,8 @@ class Handler(BaseHTTPRequestHandler):
             q = self.query
             return self.ws.add_image(int(q["project"]), q["name"], data, q.get("batch",""))
         payload = json.loads(data)
+        if path == "/api/studio":
+            return studio.dispatch(self.ws,self.queue,payload)
         if path == "/api/project":
             return {"id":self.ws.create(payload["name"],payload["labels"])}
         if path == "/api/sample":

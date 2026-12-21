@@ -11,6 +11,7 @@ import {
   Images,
   LayoutGrid,
   LoaderCircle,
+  Orbit,
   PanelLeft,
   Plus,
   Scan,
@@ -59,7 +60,9 @@ import {
   readPreferences,
 } from "./preferences";
 
-const tabs = ["Label", "Dataset", "Activity"] as const;
+import { Studio } from "./studio";
+
+const tabs = ["Label", "Dataset", "Studio", "Activity"] as const;
 const titles = {
   settings: "Settings",
   create: "New project",
@@ -509,7 +512,7 @@ export default function Page() {
           </div>
           <nav>
             {tabs.map((name, i) => {
-              const Icon = [Scan, Database, Activity][i];
+              const Icon = [Scan, Database, Orbit, Activity][i];
               return (
                 <button
                   type="button"
@@ -525,7 +528,7 @@ export default function Page() {
                 >
                   <Icon />
                   {name}
-                  {i === 2 && !!active.length && <span className="dot" />}
+                  {name === "Activity" && !!active.length && <span className="dot" />}
                 </button>
               );
             })}
@@ -719,6 +722,7 @@ export default function Page() {
             </div>
           ) : detail && detail.image.id === id ? (
             <Editor
+              project={project.id}
               key={`${id}.${detail.image.version}`}
               detail={detail}
               labels={labels}
@@ -738,6 +742,16 @@ export default function Page() {
             </div>
           )}
         </main>
+      ) : tab === "Studio" ? (
+        <Studio
+          key={project.id}
+          project={project}
+          listing={listing}
+          cloud={session.cloud}
+          choose={choosePhoto}
+          refresh={finish}
+          activity={() => setTab("Activity")}
+        />
       ) : tab === "Dataset" ? (
         <Dataset
           key={pid}
@@ -780,7 +794,12 @@ export default function Page() {
               <div className="row wrap">
                 <small>#{j.id}</small>
                 <strong>
-                  {j.kind === "train" ? "Training" : "Detection"} · {j.source}
+                  {
+                    { train: "Training", predict: "Detection", export: "Export", benchmark: "Benchmark" }[
+                      j.kind
+                    ]
+                  }{" "}
+                  · {j.source}
                 </strong>
                 <div className="grow" />
                 <small>
@@ -800,6 +819,12 @@ export default function Page() {
                     <Square />
                     Cancel
                   </button>
+                )}
+                {j.kind === "export" && j.status === "done" && (
+                  <a className="outline" href={`/api/deployment?project=${project.id}&job=${j.id}`}>
+                    <Download />
+                    Download package
+                  </a>
                 )}
                 {j.kind === "train" && j.status === "done" && (
                   <a className="outline" href={`/api/weights?job=${j.id}`}>

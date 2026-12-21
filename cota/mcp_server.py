@@ -1,4 +1,4 @@
-"""Dependency-free MCP stdio server for a running Cota instance."""
+"""MCP stdio server for a running Cota instance."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import __version__
+from . import __version__, mcp_extra
 from .store import Invalid, require
 
 PROTOCOL = "2025-11-25"
@@ -24,13 +24,13 @@ EXPORT_DIR = Path(
 
 
 def api(path, body=None, *, raw=False):
-    data = body if raw else (None if body is None else json.dumps(body).encode())
+    data = body if raw or isinstance(body,bytes) else (None if body is None else json.dumps(body).encode())
     headers = {"X-Cota": "1"}
-    if not raw and body is not None:
+    if not raw and body is not None and not isinstance(body,bytes):
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(f"{BASE}/api/{path}", data=data, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(request, timeout=600 if path=="studio" else 120) as response:
             if not raw:
                 return json.load(response)
             size = int(response.headers.get("Content-Length", 0))
@@ -90,7 +90,7 @@ def export(arguments):
     project = int(arguments["project"])
     backup = arguments.get("backup") is True
     kind = arguments.get("format", "all")
-    require(kind in ("all", "yolo", "coco", "voc", "csv"), "Unsupported format.")
+    require(kind in ("all", "yolo", "coco", "voc", "csv","segment","obb","classify"), "Unsupported format.")
     data = api(
         f"backup?project={project}"
         if backup
@@ -206,7 +206,7 @@ TOOLS = [
         "Save an approved dataset or project backup to a local ZIP. Requires confirm:true.",
         dict(
             project={"type": "integer"},
-            format={"type": "string", "enum": ["all", "yolo", "coco", "voc", "csv"]},
+            format={"type": "string", "enum": ["all", "yolo", "coco", "voc", "csv","segment","obb","classify"]},
             backup={"type": "boolean"},
             confirm={"type": "boolean"},
         ),
@@ -236,10 +236,26 @@ TOOLS = [
 ]
 
 
+PERMISSIONS = {"create_project":"review", "review":"review", "auto_label":"jobs", "train":"train",
+               "export":"export", "library_import":"import"}
+for operation, (description, fields, _, permission) in mcp_extra.SPECS.items():
+    TOOLS.append((operation,description,fields))
+    PERMISSIONS[operation] = permission
+    if permission != "read":
+        WRITE_TOOLS.add(operation)
+
+
+def enabled(name):
+    if READ_ONLY and name in WRITE_TOOLS:
+        return False
+    allowed = os.environ.get("COTA_MCP_PERMISSIONS")
+    return allowed is None or PERMISSIONS.get(name,"read") in {v.strip() for v in allowed.split(",")}
+
+
 def schemas():
     result = []
     for name, description, properties in TOOLS:
-        if READ_ONLY and name in WRITE_TOOLS:
+        if not enabled(name):
             continue
         required = (
             ["project"]
@@ -262,9 +278,13 @@ def schemas():
             required = ["id", "version", "boxes", "reviewed", "split", "confirm"]
         if name == "auto_label":
             required = ["project", "configs", "scope", "confirm"]
+        if name in mcp_extra.SPECS:
+            required = mcp_extra.SPECS[name][2]
         result.append(
             dict(
                 name=f"cota_{name}",
+                annotations=dict(readOnlyHint=name not in WRITE_TOOLS, destructiveHint=name in
+                                 ("review","batch_review","apply_split","cancel_job")),
                 description=description,
                 inputSchema={
                     "type": "object",
@@ -279,13 +299,25 @@ def schemas():
 
 def call(name, arguments):
     action = name.removeprefix("cota_")
-    if action not in {tool[0] for tool in TOOLS} or (
-        READ_ONLY and action in WRITE_TOOLS
-    ):
+    if action not in {tool[0] for tool in TOOLS} or not enabled(action):
         raise Invalid("Unknown tool or unavailable in read-only mode.")
     require(isinstance(arguments, dict), "Invalid arguments.")
     if action in WRITE_TOOLS:
         confirm(arguments)
+    if action in mcp_extra.SPECS:
+        _, fields, required, _ = mcp_extra.SPECS[action]
+        require(set(arguments) <= fields.keys() and set(required) <= arguments.keys(), "Check required arguments.")
+        if action=="download_model":
+            job=int(arguments["job"])
+            project=int(arguments["project"])
+            data=api(f"deployment?project={project}&job={job}",raw=True)
+            EXPORT_DIR.mkdir(mode=0o700,parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=EXPORT_DIR,prefix=f"cota-model-{job}-",suffix=".zip",delete=False) as target:
+                target.write(data)
+            return dict(path=target.name,bytes=len(data))
+        if action.startswith("import_"):
+            return mcp_extra.ingest(api,action,arguments)
+        return api("studio", {**arguments, "action":action})
     if action == "status":
         session = api("session")
         projects = api("projects")
@@ -303,7 +335,8 @@ def call(name, arguments):
         return api(f"detail?id={int(arguments['id'])}")
     if action == "summary":
         data = api(f"summary?project={int(arguments['project'])}")
-        limit = min(100, max(1, int(arguments.get("classLimit", 30))))
+        limit = min(500, max(1, int(arguments.get("classLimit", 500))))
+        data["classTotal"] = len(data["classes"])
         data["classes"] = sorted(
             data["classes"],
             key=lambda c: c["train"] + c["val"] + c["test"],
@@ -398,15 +431,33 @@ def call(name, arguments):
     raise Invalid("Unknown tool.")
 
 
+PROMPTS={
+    "review-dataset":"Inspect cota_audit_dataset, cota_find_label_errors, cota_find_duplicates and cota_suggest_split. Summarize evidence by image ID. Do not edit.",
+    "prepare-training":"Use cota_active_learning and cota_plan_pipeline to propose an experiment. Show coverage, missing reviews and compute. Ask before running anything.",
+    "inspect-predictions":"Compare approved validation images with cota_evaluate_model. Identify missed objects and false positives by class. Ask before sharing pixels.",
+}
+
+
 def handle(message):
     method = message.get("method")
     if method == "initialize":
         return dict(
             protocolVersion=PROTOCOL,
-            capabilities={"tools": {"listChanged": False}},
+            capabilities={"tools": {"listChanged": False},"prompts":{"listChanged":False}},
             serverInfo={"name": "cota", "version": __version__},
             instructions="Self-hosted Cota. Get approval before using confirm:true for changes, exports, labeling or training. Never send keys via MCP.",
         )
+    if method=="prompts/list":
+        return dict(prompts=[dict(name=k,description=v,arguments=[dict(name="project",required=True)])
+                             for k,v in PROMPTS.items()] if enabled("projects") else [])
+    if method=="prompts/get":
+        params=message.get("params")
+        require(enabled("projects") and isinstance(params,dict) and isinstance(params.get("name"),str)
+                and params["name"] in PROMPTS and isinstance(params.get("arguments"),dict),"Unknown prompt.")
+        pid=str(params["arguments"].get("project",""))
+        require(pid.isdecimal() and len(pid)<=16,"Provide a project ID.")
+        return dict(messages=[dict(role="user",content=dict(type="text",
+                    text=f'For Cota project {pid}, '+PROMPTS[params["name"]]))])
     if method == "ping":
         return {}
     if method == "tools/list":
@@ -416,12 +467,11 @@ def handle(message):
             params = message.get("params", {})
             require(isinstance(params, dict) and isinstance(params.get("name"), str), "Invalid tool call.")
             data = call(params["name"], params.get("arguments", {}))
-            return {
-                "content": [
-                    {"type": "text", "text": json.dumps(data, ensure_ascii=False)}
-                ],
-                "structuredContent": data,
-            }
+            image = data.pop("jpeg",None) if params["name"] in ("cota_view_image","cota_contact_sheet") else None
+            content = [{"type":"text","text":json.dumps(data,ensure_ascii=False)}]
+            if image:
+                content.append({"type":"image","mimeType":"image/jpeg","data":image})
+            return {"content":content,"structuredContent":data}
         except (Invalid, KeyError, TypeError, ValueError, OSError, OverflowError) as exc:
             text = str(exc) if isinstance(exc, Invalid) else "Invalid parameters."
             return {"content": [{"type": "text", "text": text}], "isError": True}

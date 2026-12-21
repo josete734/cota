@@ -47,7 +47,17 @@ def valid_box(box, labels):
     require(all(type(v) in (float, int) and 0 <= v <= 1 and math.isfinite(v) for v in coords)
             and min(w, h) >= 1e-6 and x+w <= 1.00000001 and y+h <= 1.00000001,
             "Box is invalid or outside the image.")
-    return dict(label=box["label"], x=x, y=y, w=w, h=h)
+    result = dict(label=box["label"], x=x, y=y, w=w, h=h)
+    for field, minimum, maximum in (("polygon",3,512), ("keypoints",1,128)):
+        if field in box:
+            points = box[field]
+            require(isinstance(points,list) and minimum <= len(points) <= maximum and all(
+                isinstance(p,list) and len(p)==2 and all(type(v) in (float,int) and 0<=v<=1 for v in p)
+                for p in points), "Invalid shape. Points must lie inside the box.")
+            if field == "polygon":
+                require(len(set(map(tuple,points)))>=3, "A polygon needs three distinct points.")
+            result[field] = points
+    return result
 
 
 def serialize(row, *fields):
@@ -61,6 +71,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, labels TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS embeddings (
+ digest TEXT NOT NULL, model TEXT NOT NULL, vector BLOB NOT NULL, PRIMARY KEY(digest,model)
+);
+CREATE TABLE IF NOT EXISTS versions (
+ id INTEGER PRIMARY KEY, project INTEGER NOT NULL REFERENCES projects(id), name TEXT NOT NULL,
+ created TEXT DEFAULT CURRENT_TIMESTAMP, revision TEXT NOT NULL, images INTEGER NOT NULL, payload BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS versions_by_project ON versions(project,id);
 CREATE TABLE IF NOT EXISTS project_settings (
  project INTEGER PRIMARY KEY REFERENCES projects(id), description TEXT NOT NULL DEFAULT '',
  favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
@@ -78,6 +96,9 @@ CREATE TABLE IF NOT EXISTS jobs (
  id INTEGER PRIMARY KEY, project INTEGER REFERENCES projects(id), kind TEXT, source TEXT,
  status TEXT DEFAULT 'queued', done INTEGER DEFAULT 0, total INTEGER, errors INTEGER DEFAULT 0,
  message TEXT DEFAULT '', created TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS prediction_requests (
+ job INTEGER PRIMARY KEY REFERENCES jobs(id), config TEXT NOT NULL, selection TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS predictions (
  job INTEGER REFERENCES jobs(id), image INTEGER REFERENCES images(id),
@@ -171,7 +192,7 @@ class Workspace:
     def models(self):
         return sorted({"yolo26n.pt", "yolo11n.pt"} |
                       {f.name for f in (self.root/"models").glob("*.pt")
-                       if f.is_file() and not f.is_symlink() and not f.name.startswith(".")})
+                       if f.name != "yoloe-26n-seg.pt" and f.is_file() and not f.is_symlink() and not f.name.startswith(".")})
 
     def path(self, digest, thumb=False):
         return self.root/"images"/(digest + (".thumb.jpg" if thumb else ".jpg"))
