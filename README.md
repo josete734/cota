@@ -24,7 +24,9 @@
 
 [Sign in with Cometa](https://entrena.cometapp.org) using Google or GitHub. Start with **Create sample** to try 60 labeled images. Open **Dataset** to check the split and **Train YOLO** to download a package for Google Colab.
 
-Use **Link host** for a [private workspace](cloud/README.md#link-a-private-host) of self-hosted projects and training runs. The [web edition](cloud/README.md) keeps each account’s projects in the current browser. Download a backup before clearing site data or changing devices. Bring your own provider keys for AI suggestions. The [self-hosted edition](https://github.com/josete734/cota) adds local training, shared host credentials, private network access and MCP.
+With [Cometa remote access](cloud/README.md#cometa-remote-access) enabled, sign in from any browser to open your computer’s projects, run jobs and see **AI usage**. Changes go straight to the computer. Keep it online. The web service relays requests through Cloudflare. You can also use a [direct private connection](cloud/README.md#link-a-private-host).
+
+Choose **This browser** for separate browser storage. Download a backup before clearing site data or changing devices. The [self-hosted edition](https://github.com/josete734/cota) adds local training, shared host credentials, private network access and MCP.
 
 Use **Studio → Drone mode** to tile an orthophoto locally and save approved detections as GeoJSON. The browser workspace supports explicit geographic bounds. See the [web guide](cloud/README.md) for storage details.
 

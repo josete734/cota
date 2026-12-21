@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.9.3");
+  assert.equal((await health.json()).version, "0.9.4");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });
@@ -442,4 +442,107 @@ test("Studio tickets require a matching active account and carry a separate sign
   assert.equal(view.scope, "overview");
   assert.equal(edit.account, view.account);
   assert.notEqual(edit.account, account);
+});
+
+test("Only the linked Cometa account can use the computer, with fresh scoped credentials", async () => {
+  const Cookie = await studioCookie();
+  const { account } = await (await request(`${studio}/api/session`, { headers: { Cookie } })).json();
+  const peer = "v".repeat(32);
+  const hash = (value) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const alias = Buffer.from(await hash(`peer-v1/${peer}/${account}`)).toString("base64url");
+  const owner = Buffer.from(await hash(alias)).toString("hex");
+  const headers = { Cookie, Origin: studio, "X-Cota-Account": account, "X-Cota-Workspace": "host" };
+  const received = [];
+  const remote = {
+    ...env,
+    COTA_REMOTE: { peer, owner },
+    COTA_MACHINE: {
+      fetch: async (r) => {
+        const token = r.headers.get("X-Cota-Ticket");
+        const checked = await request(`${studio}/api/peer/verify`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        received.push({ r, scope: await checked.json(), body: await r.text() });
+        return r.url.endsWith("/check")
+          ? new Response(null, { status: 204 })
+          : Response.json(
+              { ok: true },
+              { headers: { "Set-Cookie": "no", "Content-Disposition": "attachment; filename=test.zip" } },
+            );
+      },
+    },
+  };
+  const call = (path, init = {}, bindings = remote) =>
+    worker.fetch(new Request(`${studio}/api/${path}`, { headers, ...init }), bindings);
+  assert.equal((await (await call("session")).json()).computer, "Mac mini");
+  vi.spyOn(env.COMETA, "fetch").mockResolvedValueOnce(
+    Response.json({
+      authenticated: true,
+      user: { id: "another-user", name: "Other" },
+      providers: ["google"],
+    }),
+  );
+  const secondCookie = await studioCookie();
+  const second = await (await call("session", { headers: { Cookie: secondCookie } })).json();
+  assert.ok(second.authenticated);
+  assert.notEqual(second.account, account);
+  assert.equal(second.computer, undefined);
+  const secondHeaders = { ...headers, Cookie: secondCookie, "X-Cota-Account": second.account };
+  assert.equal((await call("host/projects", { headers: secondHeaders })).status, 403);
+  assert.equal((await call("host/provider-usage", { headers: secondHeaders })).status, 403);
+  const foreign = { ...remote, COTA_REMOTE: { peer, owner: "0".repeat(64) } };
+  assert.equal((await (await call("session", {}, foreign)).json()).computer, undefined);
+  assert.equal((await call("host/projects", {}, foreign)).status, 403);
+  assert.equal((await call("host/projects", { headers: { ...headers, Cookie: "" } })).status, 401);
+  assert.equal(
+    (await call("host/projects", { headers: { ...headers, "X-Cota-Account": "other" } })).status,
+    403,
+  );
+  assert.equal((await call("host/lan")).status, 403);
+  assert.equal(
+    (
+      await call("host/project", {
+        method: "POST",
+        body: "{}",
+        headers: { ...headers, Origin: "https://other.invalid" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(received.length, 0);
+  const response = await call("host/upload?project=1", {
+    method: "POST",
+    body: "img",
+    headers: { ...headers, Authorization: "not-forwarded", "Content-Length": "3" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Set-Cookie"), null);
+  assert.ok(response.headers.get("Content-Disposition"));
+  const { r, body, scope } = received[0];
+  assert.equal(scope.account, alias);
+  assert.equal(scope.scope, "remote");
+  assert.equal(new URL(r.url).host, "cota.internal");
+  for (const name of ["Cookie", "Authorization", "Origin", "X-Cota-Account"])
+    assert.equal(r.headers.has(name), false);
+  assert.equal(body, "img");
+  assert.equal((await call("peer/check", { method: "POST", headers: { "X-Cota-Peer": peer } })).status, 204);
+  assert.equal(received.at(-1).scope.scope, "probe");
+  assert.equal(
+    (
+      await call(
+        "host/projects",
+        {},
+        {
+          ...remote,
+          COTA_MACHINE: {
+            fetch: () => {
+              throw new Error("offline");
+            },
+          },
+        },
+      )
+    ).status,
+    503,
+  );
 });

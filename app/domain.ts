@@ -61,6 +61,8 @@ export type ProviderAccount = { configured: boolean; models: string[] };
 export type Session = {
   cloud: boolean;
   linkedHost?: string;
+  computer?: string;
+  remote?: boolean;
   webAccount?: string;
   authenticated: boolean;
   account: string;

@@ -1,4 +1,4 @@
-"""Private Cota bridge for Tailscale Serve. Python 3.12+, no packages."""
+"""Cota bridge for private connections and Cometa web access. Python 3.12+, no packages."""
 
 import argparse
 import base64
@@ -17,6 +17,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+if __package__:
+    from . import usage
+else:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("usage", Path(__file__).with_name("usage.py"))
+    usage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(usage)
+
 WEB = "https://entrena.cometapp.org"
 PORT = 4919
 HOST = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.ts\.net")
@@ -25,7 +34,7 @@ CONFIG = "model version device batch seed patience mosaic flip boxes images size
 SCORES = "precision recall map50 map"
 PAGE = 12
 STUDIO_GET = frozenset(
-    "session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup".split()
+    "session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split()
 )
 STUDIO_POST = frozenset(
     "project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
@@ -52,7 +61,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.3 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.4 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -88,6 +97,32 @@ class Peer:
         self.tickets = {}
         self.owner = folder / "linked-account"
         self.editor = folder / "studio-account"
+        self.remote = folder / "remote-account"
+
+    def remote_enabled(self):
+        return (
+            self.studio_enabled()
+            and self.remote.is_file()
+            and hmac.compare_digest(self.remote.read_text(), self.owner.read_text())
+        )
+
+    def check(self, ticket):
+        if (
+            not self.remote_enabled()
+            or len(ticket) > 2048
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+", ticket)
+        ):
+            return False
+        try:
+            proof = verify(ticket)
+            return (
+                proof.get("scope") == "probe"
+                and proof.get("peer") == self.settings["peer"]
+                and proof.get("exp", 0) > time.time() * 1000
+                and self.local("session").get("authenticated") is True
+            )
+        except (OSError, ValueError):
+            return False
 
     def studio_enabled(self):
         return (
@@ -129,7 +164,7 @@ class Peer:
             if len(self.tickets) < 32:
                 self.tickets[key] = data
             account = data["account"]
-            expected_scope = "studio" if action == "studio" else "overview"
+            expected_scope = action if action in ("studio", "remote") else "overview"
             if data.get("scope", "overview") != expected_scope:
                 return 403
             if not self.owner.exists():
@@ -141,7 +176,10 @@ class Peer:
                 return 403
             if action == "studio" and not self.studio_enabled():
                 return 403
+            if action == "remote" and not self.remote_enabled():
+                return 403
             if action == "unlink":
+                self.remote.unlink(missing_ok=True)
                 self.editor.unlink(missing_ok=True)
                 self.owner.unlink()
                 self.tickets.clear()
@@ -219,15 +257,48 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Access-Control-Max-Age", "300")
 
-    def studio(self, peer, url):
+    def body(self, size):
+        encoded = self.headers.get("Transfer-Encoding", "").lower()
+        if encoded and encoded != "chunked":
+            raise ValueError("Invalid transfer encoding")
+        while size:
+            if encoded:
+                line = self.rfile.readline(24)
+                if not re.fullmatch(rb"[0-9a-fA-F]{1,10}\r\n", line):
+                    raise ValueError("Invalid chunk")
+                n = int(line, 16)
+                if not 0 < n <= size:
+                    raise ValueError("Invalid chunk length")
+            else:
+                n = size
+            size -= n
+            while n:
+                data = self.rfile.read(min(128 * 1024, n))
+                if not data:
+                    raise ValueError("Incomplete upload")
+                n -= len(data)
+                yield data
+            if encoded and self.rfile.read(2) != b"\r\n":
+                raise ValueError("Invalid chunk terminator")
+        if encoded and self.rfile.read(5) != b"0\r\n\r\n":
+            raise ValueError("Missing terminator")
+
+    def studio(self, peer, url, remote=False):
         # The client selects a Cota operation, never an upstream URL, port or HTTP headers.
         operation = url.path.removeprefix("/v1/studio/")
         allowed = STUDIO_GET if self.command == "GET" else STUDIO_POST
         if operation not in allowed or url.netloc or url.scheme or url.fragment or len(url.query) > 8192:
             return self.respond(404)
-        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
+        if len(self.headers.get_all("Content-Length", [])) > 1 or (
+            self.headers.get("Transfer-Encoding") and (not remote or "Content-Length" in self.headers)
+        ):
             return self.respond(400)
         size = self.headers.get("Content-Length", "0")
+        if remote:
+            declared = self.headers.get("X-Cota-Length", "0")
+            if "Content-Length" in self.headers and declared != size:
+                return self.respond(400)
+            size = declared
         if not re.fullmatch(r"[0-9]{1,10}", size):
             return self.respond(400)
         size = int(size)
@@ -238,9 +309,16 @@ class Handler(BaseHTTPRequestHandler):
         )
         if size > limit:
             return self.respond(413, {"error": "File exceeds the Cota upload limit."})
-        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "studio")
+        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote" if remote else "studio")
         if status != 200:
             return self.respond(status)
+        if operation in ("usage", "provider-usage"):
+            try:
+                if operation == "provider-usage":
+                    return self.respond(200, usage.provider(peer.home))
+                return self.respond(200, usage.activity(peer.home))
+            except Exception:
+                return self.respond(503, {"error": "Usage data is unavailable on this host."})
         upstream = HTTPConnection("127.0.0.1", peer.port, timeout=300)
         started = False
         try:
@@ -256,12 +334,9 @@ class Handler(BaseHTTPRequestHandler):
                     else "application/json",
                 )
             upstream.endheaders()
-            while size:
-                chunk = self.rfile.read(min(128 * 1024, size))
-                if not chunk:
-                    return
-                upstream.send(chunk)
-                size -= len(chunk)
+            if size:
+                for chunk in self.body(size):
+                    upstream.send(chunk)
             with upstream.getresponse() as result:
                 if result.status not in (200, 400, 404, 500) or result.length is None:
                     return self.respond(502)
@@ -289,6 +364,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve(self):
         peer = self.server.peer
+        if self.headers.get("X-Cota-Transport") == "vpc":
+            if (
+                self.headers.get("Host") != "cota.internal"
+                or self.headers.get("Cookie")
+                or self.headers.get("Origin")
+            ):
+                return self.respond(403)
+            if self.command == "POST" and self.path == "/v1/check":
+                try:
+                    valid = (
+                        peer.check(self.headers.get("X-Cota-Ticket", ""))
+                        and b"".join(self.body(5)) == b"check"
+                    )
+                except (ValueError, OSError):
+                    valid = False
+                return self.respond(204 if valid else 403)
+            url = urlsplit(self.path)
+            if not url.path.startswith("/v1/studio/"):
+                return self.respond(404)
+            return self.studio(peer, url, True)
         if not peer.trusted(self.headers):
             return self.respond(403)
         if self.command == "OPTIONS":
@@ -369,15 +464,31 @@ def main():
         help="Allow the currently linked account to use the full studio.",
     )
     actions.add_argument("--disable-studio", action="store_true", help="Make this host read-only again.")
+    actions.add_argument(
+        "--enable-remote",
+        action="store_true",
+        help="Allow Cometa access via a configured private Worker binding.",
+    )
+    actions.add_argument("--disable-remote", action="store_true", help="Disable Cometa remote access.")
     parser.add_argument("--tailscale", default="tailscale")
     parser.add_argument("--port", type=int, default=4918, help="Local Cota HTTP port")
     args = parser.parse_args()
     os.umask(0o077)
     if args.init:
         return setup(args.data, args.tailscale)
+    if args.enable_remote or args.disable_remote:
+        peer = Peer(args.data, args.port)
+        if args.disable_remote:
+            peer.remote.unlink(missing_ok=True)
+        elif peer.studio_enabled():
+            peer.remote.write_text(peer.owner.read_text())
+        else:
+            raise SystemExit("Enable studio access for the linked user first.")
+        return
     if args.enable_studio or args.disable_studio:
         peer = Peer(args.data, args.port)
         if args.disable_studio:
+            peer.remote.unlink(missing_ok=True)
             peer.editor.unlink(missing_ok=True)
             return
         if not peer.owner.exists():

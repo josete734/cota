@@ -92,6 +92,114 @@ async function bridge(req, env, path) {
     },
   );
 }
+const hostReads = new Set(
+  "session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split(
+    " ",
+  ),
+);
+const hostWrites = new Set(
+  "project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split(
+    " ",
+  ),
+);
+
+const accountAlias = async (peer, account) =>
+  encode(await crypto.subtle.digest("SHA-256", encoder.encode(`peer-v1/${peer}/${account}`)));
+async function pairedAccount(env, user) {
+  if (!user || !env.COTA_MACHINE || !env.COTA_REMOTE) return null;
+  const { peer, owner } = env.COTA_REMOTE;
+  const alias = await accountAlias(peer, user.account);
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(alias)));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") === owner ? alias : null;
+}
+
+const unavailable = () =>
+  Response.json(
+    { error: "Your computer is offline. Check Cota and the connector before trying again." },
+    { status: 503 },
+  );
+
+async function hostRoute(req, env, operation) {
+  const url = new URL(req.url);
+  const write = req.method === "POST";
+  if (
+    !(write ? hostWrites.has(operation) : req.method === "GET" && hostReads.has(operation)) ||
+    url.search.length > 8192
+  )
+    return deny();
+  if (
+    req.headers.get("X-Cota-Workspace") !== "host" ||
+    ((write || req.headers.has("Origin")) && req.headers.get("Origin") !== STUDIO)
+  )
+    return deny();
+  const user = await verify(env, cookie(req, sessionCookie), "studio");
+  if (!user) return new Response(null, { status: 401 });
+  if (user.account !== req.headers.get("X-Cota-Account")) return deny();
+  const account = await pairedAccount(env, user);
+  if (!account) return deny();
+  const size = Number(req.headers.get("Content-Length"));
+  if (write && (!req.body || !Number.isSafeInteger(size) || size <= 0 || size > 160 * 1024 ** 2))
+    return Response.json({ error: "Invalid or oversized upload." }, { status: 413 });
+  // Stable for one minute so the connector can cache verification across thumbnail requests.
+  const exp = Math.min(user.exp, (Math.floor(Date.now() / 60000) + 2) * 60000);
+  const ticket = await sign(env, { kind: "peer", peer: env.COTA_REMOTE.peer, account, scope: "remote", exp });
+  const headers = { "X-Cota-Ticket": ticket, "X-Cota-Transport": "vpc", "X-Cota-Length": String(size) };
+  if (write) headers["Content-Type"] = "application/octet-stream";
+  try {
+    const upstream = await env.COTA_MACHINE.fetch(
+      new Request(`http://cota.internal/v1/studio/${operation}${url.search}`, {
+        method: req.method,
+        headers,
+        body: req.body,
+        duplex: "half",
+        redirect: "manual",
+      }),
+    );
+    if (upstream.status >= 500 || (upstream.status >= 300 && upstream.status < 400)) return unavailable();
+    const clean = new Headers();
+    for (const k of ["Content-Type", "Content-Disposition", "Content-Length"]) {
+      const v = upstream.headers.get(k);
+      if (v) clean.set(k, v);
+    }
+    clean.set("Cross-Origin-Resource-Policy", "same-origin");
+    clean.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    return new Response(upstream.body, { status: upstream.status, headers: clean });
+  } catch {
+    return unavailable();
+  }
+}
+
+// Installation probe. No user session, workspace operation or response body is exposed.
+async function checkConnector(req, env) {
+  if (
+    req.method !== "POST" ||
+    !env.COTA_REMOTE ||
+    !env.COTA_MACHINE ||
+    req.headers.get("X-Cota-Peer") !== env.COTA_REMOTE.peer
+  )
+    return deny();
+  const ticket = await sign(env, {
+    kind: "peer",
+    peer: env.COTA_REMOTE.peer,
+    account: "diagnostic",
+    scope: "probe",
+    exp: Date.now() + 20000,
+  });
+  try {
+    const result = await env.COTA_MACHINE.fetch(
+      new Request("http://cota.internal/v1/check", {
+        method: "POST",
+        headers: { "X-Cota-Transport": "vpc", "X-Cota-Ticket": ticket, "X-Cota-Length": "5" },
+        body: "check",
+        redirect: "manual",
+      }),
+    );
+    return new Response(null, { status: result.status === 204 ? 204 : 503 });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+}
+
 async function route(req, env) {
   const { origin, pathname: path, searchParams } = new URL(req.url);
   if (origin === APP) return bridge(req, env, path);
@@ -123,6 +231,8 @@ async function route(req, env) {
     if (req.method !== "POST" || req.headers.get("Origin") !== STUDIO) return deny();
     return go(`${STUDIO}/`, set(sessionCookie, "", 0), set(stateCookie, "", 0));
   }
+  if (path === "/api/peer/check") return checkConnector(req, env);
+  if (path.startsWith("/api/host/")) return hostRoute(req, env, path.slice("/api/host/".length));
   if (path === "/api/peer/ticket") {
     const peer = req.headers.get("X-Cota-Peer");
     if (
@@ -139,9 +249,7 @@ async function route(req, env) {
     if (scope !== "overview" && scope !== "studio") return deny();
     if (scope === "studio" && req.headers.get("X-Cota-Account") !== session.account) return deny();
     // The host sees an account alias scoped to its own random identifier.
-    const account = encode(
-      await crypto.subtle.digest("SHA-256", encoder.encode(`peer-v1/${peer}/${session.account}`)),
-    );
+    const account = await accountAlias(peer, session.account);
     const exp = Math.min(session.exp, Date.now() + 120000);
     return Response.json({ ticket: await sign(env, { kind: "peer", peer, account, scope, exp }), exp });
   }
@@ -172,7 +280,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.3" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.4" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")
@@ -181,6 +289,7 @@ async function route(req, env) {
         authenticated: !!user,
         account: user?.account || "",
         name: user?.name || "",
+        ...((await pairedAccount(env, user)) ? { computer: "Mac mini" } : {}),
       });
     if (!user) return Response.json({ error: "Sign in with Cometa." }, { status: 401 });
     if (path === "/api/catalog") return catalog(searchParams);

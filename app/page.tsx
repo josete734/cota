@@ -172,11 +172,14 @@ export default function Page() {
   useEffect(() => {
     api<Session>("session")
       .then(async (login) => {
+        const workspace = new URLSearchParams(location.search).get("workspace");
         const useStudio =
           login.cloud &&
           login.authenticated &&
-          new URLSearchParams(location.search).get("workspace") === "host";
-        const s = useStudio ? await openStudio(login) : login;
+          (workspace === "host" ||
+            workspace === "private" ||
+            (!!login.computer && workspace !== "browser" && !location.hash.startsWith("#peer=")));
+        const s = useStudio ? await openStudio(login, workspace === "private") : login;
         if (s.authenticated && s.cloud) await activateBrowser(s.account);
         identify(s);
         if (!s.authenticated) {
@@ -194,6 +197,7 @@ export default function Page() {
           if (all.some((p) => p.id === selected)) {
             setPid(selected);
             showHome(false);
+            if (new URLSearchParams(location.hash.slice(1)).get("tab") === "activity") setTab("Activity");
           }
         }
       })
@@ -225,9 +229,9 @@ export default function Page() {
   }, [session.linkedHost]);
   useEffect(() => {
     if (!session.linkedHost || !ready) return;
-    const hash = pid && !home ? `#project=${pid}` : "";
+    const hash = pid && !home ? `#project=${pid}${tab === "Activity" ? "&tab=activity" : ""}` : "";
     if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
-  }, [pid, home, session.linkedHost, ready]);
+  }, [pid, home, session.linkedHost, ready, tab]);
   useEffect(() => {
     if (!pid) return;
     let alive = true;
@@ -525,9 +529,12 @@ export default function Page() {
         <button className="primary" type="button" onClick={() => location.reload()}>
           Retry
         </button>
-        <a className="outline" href="/">
-          Back to Cota
+        <a className="outline" href="/?workspace=browser">
+          Open browser workspace
         </a>
+        <form action="/auth/logout" method="post">
+          <button type="submit">Sign out</button>
+        </form>
       </main>
     );
   return (
@@ -536,7 +543,9 @@ export default function Page() {
         <header className="top">
           <button type="button" className="backHome" title="All projects" onClick={goHome}>
             <LayoutGrid />
-            <span>{session.linkedHost ? "Host projects" : "Projects"}</span>
+            <span>
+              {session.remote ? session.computer : session.linkedHost ? "Host projects" : "Projects"}
+            </span>
           </button>
           <div className="switch">
             <select
@@ -923,8 +932,8 @@ export default function Page() {
             <>
               <PreferencesForm value={prefs} session={session} save={saveSettings} />
               {session.linkedHost && (
-                <a href="/" className="outline">
-                  Back to Linked host
+                <a href="/?workspace=browser" className="outline">
+                  Open browser workspace
                 </a>
               )}
               {(session.cloud || session.linkedHost) && (

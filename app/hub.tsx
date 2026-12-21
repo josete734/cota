@@ -1,4 +1,5 @@
 import {
+  Activity,
   Archive,
   ArrowUpRight,
   Boxes,
@@ -32,6 +33,7 @@ import { Modal } from "./forms";
 import { linkedPeer, PeerPanel, rememberLink, requestedPeer } from "./peer";
 import { HostDownload, PhotoImage } from "./photo";
 import { defaults, type Preferences } from "./preferences";
+import { HostSummary, Usage } from "./usage";
 import { download } from "./zip";
 
 export function Brand() {
@@ -69,7 +71,7 @@ export function SignIn({ error }: { error: string }) {
             <br />
             Train YOLO.
           </h1>
-          <p>Compare AI suggestions, draw bounding boxes and prepare a dataset for Google Colab.</p>
+          <p>Sign in with Cometa to work on your connected computer or keep a project in this browser.</p>
           <a className="primary" href="/auth/continue">
             Continue with Cometa <ArrowUpRight />
           </a>
@@ -88,7 +90,7 @@ export function SignIn({ error }: { error: string }) {
           )}
         </div>
         <footer>
-          <small>Projects stay in this browser. Download a backup before switching devices.</small>
+          <small>Your computer runs Cota. Your account connects you to it.</small>
           <a href={webSource}>
             <CodeXml /> Source code <ArrowUpRight />
           </a>
@@ -277,8 +279,19 @@ export function Hub({
 }: Props) {
   const [linked, setLinked] = useState(() => (session.cloud ? linkedPeer(session.account) : ""));
   const [section, view] = useState(() =>
-    session.cloud && (linked || requestedPeer()) ? "Linked host" : "Projects",
+    session.linkedHost && new URLSearchParams(location.search).get("view") === "usage"
+      ? "AI usage"
+      : session.cloud && ((linked && !session.computer) || requestedPeer())
+        ? "Linked host"
+        : "Projects",
   );
+  useEffect(() => {
+    if (!session.linkedHost) return;
+    const url = new URL(location.href);
+    if (section === "AI usage") url.searchParams.set("view", "usage");
+    else url.searchParams.delete("view");
+    if (url.href !== location.href) history.replaceState(null, "", url);
+  }, [section, session.linkedHost]);
   const [target, setTarget] = useState(() => (session.cloud ? requestedPeer() : ""));
   useEffect(() => {
     if (!session.cloud) return;
@@ -333,19 +346,34 @@ export function Hub({
     ["Archived", Archive, archived.length],
   ] as const;
   const bannerKey = `cota.hide-sample.${session.account}`;
-  const [hidden, hide] = useState(() => localStorage.getItem(bannerKey) === "yes");
+  const [hidden, hide] = useState(
+    () =>
+      localStorage.getItem(bannerKey) === "yes" || (!!session.linkedHost && !localStorage.getItem(bannerKey)),
+  );
   const objects = active.reduce((count, p) => count + p.boxes, 0);
   const cards = prefs.layout === "cards";
   return (
     <div className="hub">
       <aside className="side">
         <Brand />
-        {session.linkedHost && (
-          <a className="hostBadge" href="/" title="Return to the web overview">
-            <Monitor />
+        {(session.linkedHost || session.computer) && (
+          <a
+            className="hostBadge"
+            href={session.linkedHost ? "/?workspace=browser" : "/?workspace=host"}
+            title={session.linkedHost ? "Switch to this browser" : "Open your computer"}
+          >
+            {session.linkedHost ? <Monitor /> : <Cloud />}
             <span>
-              <b>Linked host</b>
-              <small>{session.linkedHost.split(".")[0]} · Live editing</small>
+              <b>
+                {session.cloud ? "This browser" : session.remote ? session.computer : "Private connection"}
+              </b>
+              <small>
+                {session.cloud
+                  ? "Local storage"
+                  : session.remote
+                    ? "Cometa · Connected"
+                    : "Direct · Connected"}
+              </small>
             </span>
             <ArrowUpRight />
           </a>
@@ -377,12 +405,25 @@ export function Hub({
             </button>
           ))}
           {session.linkedHost && (
-            <button type="button" onClick={() => location.assign("/")}>
-              <Cloud />
-              Web overview
+            <button
+              type="button"
+              aria-pressed={section === "AI usage"}
+              onClick={() => {
+                view("AI usage");
+                search("");
+              }}
+            >
+              <Activity />
+              AI usage
             </button>
           )}
-          {session.cloud && (
+          {session.cloud && session.computer && (
+            <button type="button" onClick={() => location.assign("/?workspace=host")}>
+              <Monitor />
+              {session.computer}
+            </button>
+          )}
+          {session.cloud && !session.computer && (
             <button
               type="button"
               aria-pressed={section === "Linked host"}
@@ -451,13 +492,21 @@ export function Hub({
           <span className="truncate">
             {session.name}
             <small>
-              {session.cloud ? "Cometa · Web" : session.linkedHost ? "Cometa · Linked host" : "Local mode"}
+              {session.cloud
+                ? "Cometa · Browser"
+                : session.remote
+                  ? `Cometa · ${session.computer}`
+                  : session.linkedHost
+                    ? "Cometa · Private"
+                    : "Local mode"}
             </small>
           </span>
           <ChevronRight />
         </button>
       </aside>
-      {session.cloud && section === "Linked host" ? (
+      {session.linkedHost && section === "AI usage" ? (
+        <Usage host={session.linkedHost} query={query} />
+      ) : session.cloud && section === "Linked host" ? (
         <PeerPanel
           key={session.account + target}
           account={session.account}
@@ -514,6 +563,9 @@ export function Hub({
               New project
             </button>
           </div>
+          {section === "Projects" && !query && session.linkedHost && !!active.length && (
+            <HostSummary onUsage={() => view("AI usage")} />
+          )}
           {section === "Projects" && !query && (!active.length || !hidden) && (
             <div className={active.length ? "feature compact" : "feature"}>
               {!!active.length && (

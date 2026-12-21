@@ -1103,3 +1103,300 @@ kbd,
     display: none;
   }
 }
+/* Account totals and computer activity */
+.quotaTable {
+  margin: 12px 0 24px;
+}
+.quotaTable summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+.machineStrip,
+.tokenBoard {
+  background: var(--night);
+  color: white;
+  border-radius: 16px;
+  overflow: hidden;
+}
+.machineStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  margin: 12px 0 27px;
+  gap: 1px;
+}
+.machineStrip button,
+.machineStrip a {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: center;
+  text-align: left;
+  background: #191a1e;
+  border-radius: 0;
+  color: white;
+  gap: 10px;
+  padding: 24px 28px;
+  height: auto;
+  white-space: normal;
+}
+.machineStrip a {
+  border-left: 1px solid #393a43;
+}
+.machineStrip button:hover,
+.machineStrip a:hover {
+  color: white;
+  background: #24262e;
+}
+.meterLabel {
+  font: 12px var(--mono);
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--mint);
+  width: 100%;
+  text-transform: uppercase;
+}
+.meterLabel svg:last-child {
+  margin-left: auto;
+}
+.machineStrip strong {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: clamp(22px, 2.1vw, 34px);
+  line-height: 1.04;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.machineStrip strong span {
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  color: #d4d7e2;
+}
+.machineStrip small,
+.tokenBoard small {
+  font-size: 12px;
+  font-weight: 400;
+  color: #b9bdc6;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.machineStrip progress,
+.meterTable progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border: none;
+  accent-color: var(--blue);
+}
+.machineStrip progress::-webkit-progress-value {
+  background: var(--mint);
+}
+.machineStrip progress::-webkit-progress-bar {
+  background: #363943;
+}
+.usage .deskHead {
+  padding-bottom: 0;
+  gap: 10px;
+  margin-bottom: 26px;
+}
+.usage .deskHead p {
+  position: static;
+}
+.usage h2 {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+  margin: 32px 0 6px;
+}
+.usage p {
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 4px 0 16px;
+}
+.meterTabs {
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+}
+.meterTabs button {
+  border-radius: 8px;
+  font-size: 14px;
+  padding: 9px 14px;
+}
+.meterTabs button[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--tint);
+}
+.meterFilters select {
+  max-width: 100%;
+  min-width: 0;
+}
+.meterStats,
+.tokenTotals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 24px 0;
+}
+.meterStats {
+  border-block: 1px solid var(--rule);
+  margin-top: 22px;
+}
+.meterStats strong,
+.tokenTotals strong {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: -0.05em;
+  font-size: clamp(26px, 3vw, 44px);
+  line-height: 1.15;
+  margin-top: 8px;
+}
+.meterStats small,
+.tokenTotals small {
+  font: 12px var(--mono);
+  text-transform: uppercase;
+}
+.meterTable {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  margin: 18px 0;
+}
+.meterTable table {
+  border-collapse: collapse;
+  min-width: 100%;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.meterTable th,
+.meterTable td {
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--rule);
+  padding: 14px 18px;
+  font-weight: 400;
+}
+.meterTable th:first-child {
+  text-align: left;
+  font-weight: 550;
+}
+.meterTable thead th,
+.meterTable .meterTotal {
+  background: var(--paper);
+  font: 12px var(--mono);
+  color: var(--faint);
+}
+.meterTable tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.meterTable small,
+.runItem small {
+  display: block;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+.meterTable progress {
+  margin-top: 5px;
+}
+.tokenBoard {
+  padding: 0 28px 20px;
+}
+.meterBars {
+  display: flex;
+  height: 88px;
+  gap: 5px;
+  align-items: end;
+  margin: 10px 0;
+}
+.meterBars div {
+  flex: 1;
+  background: var(--mint);
+  border-radius: 3px;
+}
+.meterBars div:hover {
+  background: white;
+}
+.accountMeter h2 {
+  margin: 0;
+}
+.usage .runItem {
+  display: grid;
+  grid-template-columns: 24px 1fr auto 20px;
+  align-items: center;
+  gap: 12px;
+  color: inherit;
+  padding: 15px 4px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14px;
+}
+.runItem:hover {
+  background: var(--tint);
+}
+.runItem div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.runItem div:last-of-type {
+  text-align: right;
+}
+@media (max-width: 820px) {
+  .side .hostBadge {
+    display: flex;
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 8px 12px;
+  }
+  .side .hostBadge span {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .side .hostBadge small {
+    margin-top: 0;
+  }
+  .meterStats,
+  .tokenTotals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .machineStrip button,
+  .machineStrip a {
+    padding: 18px;
+  }
+  .machineStrip a {
+    border-top: 1px solid #393a43;
+  }
+  .usage .deskHead .grow {
+    display: none;
+  }
+  .usage .deskHead > div:first-child {
+    width: 100%;
+  }
+  .usage .deskHead p {
+    margin-bottom: 0;
+  }
+  .meterTabs button {
+    font-size: 12px;
+    padding: 9px 6px;
+    gap: 5px;
+  }
+  .meterTable th,
+  .meterTable td {
+    padding: 12px;
+  }
+  .tokenBoard {
+    padding-inline: 16px;
+  }
+}

@@ -155,22 +155,58 @@ export class Connection {
   }
 }
 
-export async function openStudio(web: Session): Promise<Session> {
-  const host = linkedPeer(web.account);
+export function remoteTransport(account: string) {
+  return async (path: string, init: RequestInit = {}) => {
+    if (!/^[a-z-]+(?:\?[^#]*)?$/.test(path)) throw new Error("Invalid operation.");
+    const headers: Record<string, string> = { "X-Cota-Account": account, "X-Cota-Workspace": "host" };
+    if (init.body)
+      headers["Content-Type"] =
+        typeof init.body === "string" ? "application/json" : "application/octet-stream";
+    const response = await fetch(`/api/host/${path}`, {
+      headers,
+      method: init.method ?? "GET",
+      body: init.body,
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "same-origin",
+      signal: init.signal ?? AbortSignal.timeout(320000),
+    });
+    if ([401, 403, 409].includes(response.status))
+      throw new Error("Your session or device access changed. Sign in again with the linked Cometa account.");
+    if (response.status === 413)
+      throw new Error("Upload too large. Try a smaller file or use the private connection.");
+    if (!response.ok && !response.headers.get("Content-Type")?.includes("application/json"))
+      throw new Error("The connection to the computer was interrupted. Check Activity before resubmitting.");
+    return response;
+  };
+}
+
+export async function openStudio(web: Session, direct = false): Promise<Session> {
+  const remote = Boolean(web.computer && !direct);
+  const host = remote ? web.computer : linkedPeer(web.account);
   if (!web.cloud || !web.authenticated || !web.account || !host)
     throw new Error("Link a host using this Cometa account first.");
-  const connection = new Connection(host, web.account);
-  const result = await connection.studio("session", { signal: AbortSignal.timeout(15000) });
-  if (!result.ok) throw new Error("Check that Cota and Tailscale are running on your host.");
+  const connection = remote ? null : new Connection(host, web.account);
+  const transport = connection ? connection.studio.bind(connection) : remoteTransport(web.account);
+  const result = await transport("session", { signal: AbortSignal.timeout(18000) });
+  if (!result.ok)
+    throw new Error(
+      remote
+        ? `${host} is offline. Check that Cota is running on the computer.`
+        : "Check Cota and Tailscale on your host.",
+    );
   const session: Session = await result.json();
   if (session.cloud !== false || !session.authenticated)
     throw new Error("The linked host could not start a studio session.");
-  setHostTransport((path, init) => connection.studio(path, init));
+  setHostTransport(transport);
   return {
     ...session,
     linkedHost: host,
+    remote,
+    computer: web.computer,
     webAccount: web.account,
-    account: `peer.${web.account}.${host}`,
+    account: `peer.${web.account}.${remote ? linkedPeer(web.account) || host : host}`,
     name: web.name,
     lan: false,
   };

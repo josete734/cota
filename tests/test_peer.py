@@ -232,3 +232,94 @@ class TestPeer(unittest.TestCase):
             link.peer.editor.unlink()
             call("project", dict(name="No access", labels=["Car"]), 403)
             self.assertEqual(len(local.workspace.projects()), 2)
+
+    def test_remote_authorization_and_transfer(self):
+        import io
+
+        self.bridge.owner.write_text(self.grant["account"])
+        self.bridge.editor.write_text(self.grant["account"])
+        with patch.object(peer, "verify", return_value=dict(self.grant, scope="remote")) as check:
+            self.assertEqual(self.bridge.access("remote.a", "remote"), 403)
+            self.bridge.remote.write_text(self.grant["account"])
+            self.assertEqual(self.bridge.access("remote.a", "remote"), 200)
+            self.assertEqual(self.bridge.access("remote.a", "studio"), 403)
+            check.return_value = dict(self.grant, scope="studio")
+            self.assertEqual(self.bridge.access("studio.a", "remote"), 403)
+            check.return_value = dict(self.grant, scope="probe")
+            self.assertEqual(self.bridge.access("check.a", "remote"), 403)
+            self.bridge.remote.unlink()
+            self.assertEqual(self.bridge.access("remote.a", "remote"), 403)
+            self.assertEqual(self.bridge.access("studio.a", "studio"), 200)
+        handler = object.__new__(peer.Handler)
+        handler.headers = {"Transfer-Encoding": "chunked"}
+        handler.rfile = io.BytesIO(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
+        self.assertEqual(b"".join(handler.body(5)), b"abcde")
+        handler.rfile = io.BytesIO(b"3\r\nabc\r\n0\r\n\r\n")
+        with self.assertRaises(ValueError):
+            list(handler.body(2))
+
+    def test_usage_counts_real_rows_and_removes_duplicate_epochs(self):
+        from cloud import usage
+        import sqlite3
+
+        folder = self.bridge.home
+        with sqlite3.connect(folder / "test.db") as db:
+            db.executescript("""
+            CREATE TABLE projects(id,name); INSERT INTO projects VALUES(1,'Orchard');
+            CREATE TABLE jobs(id,project,kind,source,status,created,done,total);
+            INSERT INTO jobs VALUES(1,1,'predict','nan · test','partial','2026-01-01',6,10);
+            INSERT INTO jobs VALUES(2,1,'train','yolo.pt · cpu','done','2026-01-01',2,2);
+            CREATE TABLE predictions(job,image,boxes,error);
+            INSERT INTO predictions VALUES(1,1,'[{},{}]',''),(1,2,'[]','provider error');
+            """)
+        (folder / "usage.json").write_text(json.dumps({"database": str(folder / "test.db")}))
+        header = "epoch,metrics/precision(B),metrics/recall(B),metrics/mAP50(B),metrics/mAP50-95(B)\n"
+        for n in (1, 2):
+            run = folder / "runs" / str(n)
+            run.mkdir(parents=True)
+            (run / "config.json").write_text(json.dumps(dict(device="cpu", resume=1)))
+            (run / "live.csv").write_text(header + "1,.2,.3,.2,.1\n" + ("2,.2,.3,.4,.1\n" if n == 2 else ""))
+        train, predict = usage.activity(folder)["jobs"]
+        self.assertEqual((train["epoch"], train["fresh"]), (2, 1))
+        self.assertEqual((predict["attempts"], predict["boxes"], predict["errors"]), (2, 2, 1))
+        self.assertNotIn("provider error", json.dumps(predict))
+
+    def test_provider_usage_is_aggregate_and_separate(self):
+        from cloud import usage
+        from datetime import date
+
+        row = dict(
+            model="model-1",
+            date="2026-03-01",
+            total_tokens=101,
+            prompt_tokens=80,
+            cached_tokens=20,
+            completion_tokens=21,
+            credits=3,
+            api_requests=1,
+            private="not-for-web",
+        )
+        with patch.object(
+            usage,
+            "fetch_usage",
+            side_effect=[
+                dict(data=[row], has_more=True, next_cursor="next"),
+                dict(
+                    data=[row],
+                    credits={
+                        "allowance": 10,
+                        "used": 6,
+                        "remaining": 4,
+                        "model_limits": [
+                            {"model": "model-1", "limit_credits": None, "used_credits": 6},
+                            {"model": "model-2", "limit_credits": 4, "used_credits": 0},
+                        ],
+                    },
+                ),
+            ],
+        ):
+            report = usage.month("test", date(2026, 3, 14))
+            self.assertEqual(report["models"][0]["total_tokens"], 202)
+            self.assertEqual(report["quota"]["remaining"], 4)
+            self.assertEqual([x["limit"] for x in report["quota"]["limits"]], [None, 4])
+            self.assertNotIn("not-for-web", json.dumps(report))
