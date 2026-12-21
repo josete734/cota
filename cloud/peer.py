@@ -1,4 +1,4 @@
-"""Private, read-only Cota bridge for Tailscale Serve. Python 3.12+, no packages."""
+"""Private Cota bridge for Tailscale Serve. Python 3.12+, no packages."""
 
 import argparse
 import base64
@@ -12,6 +12,7 @@ import secrets
 import subprocess
 import threading
 import time
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -23,6 +24,13 @@ POINT = "epoch precision recall map50 map loss valLoss"
 CONFIG = "model version device batch seed patience mosaic flip boxes images size epochs"
 SCORES = "precision recall map50 map"
 PAGE = 12
+STUDIO_GET = frozenset(
+    "session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup".split()
+)
+STUDIO_POST = frozenset(
+    "project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
+)
+UPLOADS = {"restore", "import-zip", "import-video", "import-raster"}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -44,7 +52,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.2 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.3 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -74,10 +82,19 @@ class Peer:
     def __init__(self, folder, port):
         self.home = folder
         self.settings = json.loads((folder / "host.json").read_text())
+        self.port = port
         self.base = f"http://127.0.0.1:{port}/api/"
         self.lock = threading.Lock()
         self.tickets = {}
         self.owner = folder / "linked-account"
+        self.editor = folder / "studio-account"
+
+    def studio_enabled(self):
+        return (
+            self.editor.is_file()
+            and self.owner.is_file()
+            and hmac.compare_digest(self.editor.read_text(), self.owner.read_text())
+        )
 
     def local(self, path):
         return json.loads(read(self.base + path))
@@ -112,6 +129,9 @@ class Peer:
             if len(self.tickets) < 32:
                 self.tickets[key] = data
             account = data["account"]
+            expected_scope = "studio" if action == "studio" else "overview"
+            if data.get("scope", "overview") != expected_scope:
+                return 403
             if not self.owner.exists():
                 if action != "link":
                     return 409
@@ -119,7 +139,10 @@ class Peer:
                     f.write(account)
             if not hmac.compare_digest(self.owner.read_text(), account):
                 return 403
+            if action == "studio" and not self.studio_enabled():
+                return 403
             if action == "unlink":
+                self.editor.unlink(missing_ok=True)
                 self.owner.unlink()
                 self.tickets.clear()
             return 200
@@ -132,7 +155,13 @@ class Peer:
         if not current:
             current = next((p for p in projects if not p["archived"]), projects[0] if projects else None)
         out = dict(
-            projects=projects, project=None, jobs=[], job=None, run=None, updated=int(time.time() * 1000)
+            projects=projects,
+            project=None,
+            jobs=[],
+            job=None,
+            run=None,
+            updated=int(time.time() * 1000),
+            studio=self.studio_enabled(),
         )
         if not current:
             return out
@@ -173,18 +202,90 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.private_headers()
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def private_headers(self):
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
         if self.headers.get("Origin") == WEB:
             self.send_header("Access-Control-Allow-Origin", WEB)
-            self.send_header("Access-Control-Allow-Headers", "X-Cota-Ticket")
+            self.send_header("Access-Control-Allow-Headers", "X-Cota-Ticket, Content-Type")
+            self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Access-Control-Max-Age", "300")
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
+
+    def studio(self, peer, url):
+        # The client selects a Cota operation, never an upstream URL, port or HTTP headers.
+        operation = url.path.removeprefix("/v1/studio/")
+        allowed = STUDIO_GET if self.command == "GET" else STUDIO_POST
+        if operation not in allowed or url.netloc or url.scheme or url.fragment or len(url.query) > 8192:
+            return self.respond(404)
+        if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) > 1:
+            return self.respond(400)
+        size = self.headers.get("Content-Length", "0")
+        if not re.fullmatch(r"[0-9]{1,10}", size):
+            return self.respond(400)
+        size = int(size)
+        if (self.command == "POST") != (size > 0):
+            return self.respond(400)
+        limit = (
+            160 * 1024**2 if operation in UPLOADS else 32 * 1024**2 if operation == "upload" else 2_000_000
+        )
+        if size > limit:
+            return self.respond(413, {"error": "File exceeds the Cota upload limit."})
+        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "studio")
+        if status != 200:
+            return self.respond(status)
+        upstream = HTTPConnection("127.0.0.1", peer.port, timeout=300)
+        started = False
+        try:
+            path = "/api/" + operation + ("?" + url.query if url.query else "")
+            upstream.putrequest(self.command, path)
+            if size:
+                upstream.putheader("Content-Length", str(size))
+                upstream.putheader("X-Cota", "1")
+                upstream.putheader(
+                    "Content-Type",
+                    "application/octet-stream"
+                    if operation in UPLOADS or operation == "upload"
+                    else "application/json",
+                )
+            upstream.endheaders()
+            while size:
+                chunk = self.rfile.read(min(128 * 1024, size))
+                if not chunk:
+                    return
+                upstream.send(chunk)
+                size -= len(chunk)
+            with upstream.getresponse() as result:
+                if result.status not in (200, 400, 404, 500) or result.length is None:
+                    return self.respond(502)
+                if operation == "agent-setup" and result.status == 200:
+                    profile = json.loads(result.read(512 * 1024))
+                    profile.pop("host", None)
+                    return self.respond(200, profile)
+                self.send_response(result.status)
+                self.private_headers()
+                for key in ("Content-Type", "Content-Length", "Content-Disposition"):
+                    if key in result.headers:
+                        self.send_header(key, result.headers[key])
+                started = True
+                self.end_headers()
+                while chunk := result.read(128 * 1024):
+                    self.wfile.write(chunk)
+        except (OSError, HTTPException, ValueError):
+            if not started:
+                self.respond(
+                    503,
+                    {"error": "Cota on the linked host did not respond. Check the host before resubmitting."},
+                )
+        finally:
+            upstream.close()
 
     def serve(self):
         peer = self.server.peer
@@ -193,6 +294,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "OPTIONS":
             return self.respond(204)
         url = urlsplit(self.path)
+        if url.path.startswith("/v1/studio/"):
+            return self.studio(peer, url)
         if self.command == "GET" and self.path == "/v1/info":
             return self.respond(200, dict(peer=peer.settings["peer"], paired=peer.owner.exists()))
         paths = {
@@ -258,13 +361,30 @@ def setup(folder, cli):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path.home() / ".cota-peer")
-    parser.add_argument("--init", action="store_true")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--init", action="store_true")
+    actions.add_argument(
+        "--enable-studio",
+        action="store_true",
+        help="Allow the currently linked account to use the full studio.",
+    )
+    actions.add_argument("--disable-studio", action="store_true", help="Make this host read-only again.")
     parser.add_argument("--tailscale", default="tailscale")
     parser.add_argument("--port", type=int, default=4918, help="Local Cota HTTP port")
     args = parser.parse_args()
     os.umask(0o077)
     if args.init:
         return setup(args.data, args.tailscale)
+    if args.enable_studio or args.disable_studio:
+        peer = Peer(args.data, args.port)
+        if args.disable_studio:
+            peer.editor.unlink(missing_ok=True)
+            return
+        if not peer.owner.exists():
+            raise SystemExit("Link your Cometa account first.")
+        with peer.lock:
+            peer.editor.write_text(peer.owner.read_text())
+        return
     with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
         server.peer = Peer(args.data, args.port)
         server.serve_forever()

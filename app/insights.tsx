@@ -13,8 +13,8 @@ import {
   Upload,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, browserOnly, datasetFile, type Listing, type Split, splits } from "./domain";
-import { PhotoImage } from "./photo";
+import { api, browserOnly, datasetFile, inStudio, type Listing, type Split, splits } from "./domain";
+import { HostDownload, PhotoImage } from "./photo";
 import { download } from "./zip";
 
 type Part = { images: number; boxes: number; negative: number };
@@ -372,7 +372,12 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <option value="voc">Pascal VOC · XML</option>
           <option value="csv">CSV · pixels</option>
         </select>
-        {data.reviewed ? (
+        {data.reviewed && inStudio() ? (
+          <HostDownload className="outline" href={`/api/export?project=${pid}&format=${format}`}>
+            <Download />
+            Download ZIP
+          </HostDownload>
+        ) : data.reviewed ? (
           <a
             className="outline"
             href={`/api/export?project=${pid}&format=${format}`}

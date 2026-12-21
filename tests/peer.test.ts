@@ -65,3 +65,31 @@ test("Only a random ID reaches the Worker and only the host receives the short-l
   await conn.get("/snapshot");
   expect(calls.filter((c) => c.url === "/api/peer/ticket")).toHaveLength(2);
 });
+
+test("Parallel studio requests share a separate grant and never forward browser cookies, URL credentials or automatic writes", async () => {
+  const calls: { url: string; options: RequestInit }[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    calls.push({ url, options });
+    if (url.endsWith("/info")) return Response.json({ peer: "p".repeat(32) });
+    if (url === "/api/peer/ticket") return Response.json({ ticket: "studio.test", exp: Date.now() + 120000 });
+    if (options.method === "POST") return new Response(null, { status: 403 });
+    return Response.json({ ok: true });
+  });
+  const c = new Connection(host, "owner");
+  await Promise.all([c.studio("projects"), c.studio("list?project=1")]);
+  expect(calls.filter((c) => c.url === "/api/peer/ticket")).toHaveLength(1);
+  expect(calls[1].options.headers).toMatchObject({ "X-Cota-Access": "studio", "X-Cota-Account": "owner" });
+  await expect(
+    c.studio("project", { method: "POST", body: "{}", headers: { Cookie: "forbidden" } }),
+  ).rejects.toThrow("expired");
+  await expect(c.studio("https://other.invalid")).rejects.toThrow();
+  await expect(new Connection(host).studio("projects")).rejects.toThrow();
+  expect(calls).toHaveLength(5);
+  const write = calls[4];
+  expect(write.url).toBe(`https://${host}:4919/v1/studio/project`);
+  expect(write.options.credentials).toBe("omit");
+  expect(write.options.headers).toEqual({
+    "X-Cota-Ticket": "studio.test",
+    "Content-Type": "application/json",
+  });
+});

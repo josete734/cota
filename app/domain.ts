@@ -60,6 +60,8 @@ export type Project = {
 export type ProviderAccount = { configured: boolean; models: string[] };
 export type Session = {
   cloud: boolean;
+  linkedHost?: string;
+  webAccount?: string;
   authenticated: boolean;
   account: string;
   name: string;
@@ -174,10 +176,22 @@ export function color(labels: string[], label: string) {
     Math.max(0, labels.indexOf(label)) % 6
   ];
 }
+type StudioTransport = (path: string, init?: RequestInit) => Promise<Response>;
+let remote: StudioTransport | undefined;
+export const inStudio = () => !!remote;
+export function setHostTransport(transport: StudioTransport) {
+  if (offlineStore) throw new Error("Open the host in a separate workspace.");
+  remote = transport;
+}
+export async function studioFile(path: string, signal?: AbortSignal) {
+  if (!remote) throw new Error("Open the linked host first.");
+  const response = await remote(path, { signal });
+  if (!response.ok) throw new Error((await response.json()).error || "Download failed.");
+  return response;
+}
 export async function api<T>(url: string, body?: unknown): Promise<T> {
   if (offlineStore && url !== "session") return (await import("./browser")).request(url, body) as Promise<T>;
-  const response = await fetch(
-    `/api/${url}`,
+  const init: RequestInit =
     body === undefined
       ? { cache: "no-store" }
       : {
@@ -187,8 +201,9 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
             "Content-Type": body instanceof File ? "application/octet-stream" : "application/json",
           },
           body: body instanceof File ? body : JSON.stringify(body),
-        },
-  );
+        };
+  // Session checks always go to the original web login. Project traffic never falls back to it.
+  const response = remote && url !== "session" ? await remote(url, init) : await fetch(`/api/${url}`, init);
   const value = await response.json();
   if (!response.ok) throw new Error(value.error || "Operation failed.");
   return value;
@@ -196,7 +211,9 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
 
 export async function datasetFile(pid: number, kind: string) {
   if (browserOnly()) return (await import("./browser")).exportData(pid, kind);
-  const result = await fetch(`/api/export?project=${pid}&format=${kind}`);
+  const path = `export?project=${pid}&format=${kind}`;
+  if (remote) return (await studioFile(path)).blob();
+  const result = await fetch(`/api/${path}`);
   if (!result.ok) throw new Error((await result.json()).error || "Could not prepare the dataset.");
   return result.blob();
 }
@@ -205,6 +222,7 @@ export function browserOnly() {
   return offlineStore;
 }
 export async function activateBrowser(account: string) {
+  if (remote) throw new Error("Open browser projects in a separate workspace.");
   await (await import("./browser")).connect(account);
   offlineStore = true;
 }

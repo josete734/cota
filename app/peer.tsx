@@ -12,7 +12,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Job, Project } from "./domain";
+import { type Job, type Project, type Session, setHostTransport } from "./domain";
 import { type Run, RunDetails } from "./metrics";
 
 const hostKey = (account: string) => `cota.host.${account}`;
@@ -37,6 +37,7 @@ export function linkedPeer(account: string) {
   return normalizePeer(localStorage.getItem(hostKey(account)) || "");
 }
 type Snapshot = {
+  studio?: boolean;
   projects: Pick<Project, "id" | "name" | "total" | "approved" | "boxes" | "archived">[];
   project: number | null;
   jobs: Pick<Job, "id" | "status" | "done" | "total" | "created">[];
@@ -82,26 +83,70 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 export class Connection {
   readonly url: string;
   private token?: { ticket: string; exp: number };
-  constructor(host: string) {
+  private issuing?: Promise<{ ticket: string; exp: number }>;
+  constructor(
+    host: string,
+    private readonly account?: string,
+  ) {
     if (!normalizePeer(host) || host !== normalizePeer(host))
       throw new Error("Enter the full Tailscale DNS name.");
     this.url = `https://${host}:4919/v1`;
   }
-  async get<T>(path: string, method = "GET") {
-    if (!this.token || this.token.exp <= Date.now() + 15000) {
-      const { peer } = await request<{ peer: string }>(`${this.url}/info`, { credentials: "omit" });
-      if (!/^[a-zA-Z0-9_-]{32}$/.test(peer))
-        throw new PeerError(400, "This address does not identify a Cota host.");
-      this.token = await request<{ ticket: string; exp: number }>("/api/peer/ticket", {
-        method: "POST",
-        headers: { "X-Cota-Peer": peer },
-      });
+  private async issue() {
+    const { peer } = await request<{ peer: string }>(`${this.url}/info`, { credentials: "omit" });
+    if (!/^[a-zA-Z0-9_-]{32}$/.test(peer))
+      throw new PeerError(400, "This address does not identify a Cota host.");
+    const headers: Record<string, string> = { "X-Cota-Peer": peer };
+    if (this.account) {
+      headers["X-Cota-Access"] = "studio";
+      headers["X-Cota-Account"] = this.account;
     }
+    return request<{ ticket: string; exp: number }>("/api/peer/ticket", { method: "POST", headers });
+  }
+  private async grant() {
+    if (!this.token || this.token.exp <= Date.now() + 15000) {
+      this.issuing ??= this.issue().finally(() => {
+        this.issuing = undefined;
+      });
+      this.token = await this.issuing;
+    }
+    return this.token.ticket;
+  }
+  async studio(path: string, init: RequestInit = {}) {
+    if (!this.account || !/^[a-z-]+(?:\?[^#]*)?$/.test(path)) throw new Error("Invalid studio request.");
+    const ticket = await this.grant();
+    const headers: Record<string, string> = { "X-Cota-Ticket": ticket };
+    if (init.body)
+      headers["Content-Type"] =
+        typeof init.body === "string" ? "application/json" : "application/octet-stream";
+    const response = await fetch(`${this.url}/studio/${path}`, {
+      credentials: "omit",
+      referrerPolicy: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      method: init.method ?? "GET",
+      body: init.body,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(320000),
+    });
+    if ([401, 403, 409].includes(response.status)) {
+      this.token = undefined;
+      throw new PeerError(
+        response.status,
+        "Studio access expired or was disabled. Return to Linked host and check your connection.",
+      );
+    }
+    if (!response.ok && !response.headers.get("Content-Type")?.includes("application/json"))
+      throw new Error("Host request failed.");
+    return response;
+  }
+  async get<T>(path: string, method = "GET") {
+    const ticket = await this.grant();
     try {
       return await request<T>(this.url + path, {
         method,
         credentials: "omit",
-        headers: { "X-Cota-Ticket": this.token.ticket },
+        headers: { "X-Cota-Ticket": ticket },
       });
     } catch (error) {
       this.token = undefined;
@@ -110,6 +155,26 @@ export class Connection {
   }
 }
 
+export async function openStudio(web: Session): Promise<Session> {
+  const host = linkedPeer(web.account);
+  if (!web.cloud || !web.authenticated || !web.account || !host)
+    throw new Error("Link a host using this Cometa account first.");
+  const connection = new Connection(host, web.account);
+  const result = await connection.studio("session", { signal: AbortSignal.timeout(15000) });
+  if (!result.ok) throw new Error("Check that Cota and Tailscale are running on your host.");
+  const session: Session = await result.json();
+  if (session.cloud !== false || !session.authenticated)
+    throw new Error("The linked host could not start a studio session.");
+  setHostTransport((path, init) => connection.studio(path, init));
+  return {
+    ...session,
+    linkedHost: host,
+    webAccount: web.account,
+    account: `peer.${web.account}.${host}`,
+    name: web.name,
+    lan: false,
+  };
+}
 const reason = (error: unknown) =>
   error instanceof PeerError
     ? error.message
@@ -266,6 +331,12 @@ export function PeerPanel({
         <div className="grow" />
         {host && (
           <>
+            {snapshot?.studio && (
+              <a className="primary" href="/?workspace=host">
+                <Monitor />
+                Open studio
+              </a>
+            )}
             <button
               type="button"
               className="outline"
@@ -322,8 +393,8 @@ export function PeerPanel({
             </div>
           </form>
           <small>
-            Only connect a computer you trust. Your first connection binds this host to your account. All
-            access here is read-only.
+            Only connect a computer you trust. Your first connection binds this host to your account. The host
+            owner can enable editing separately.
           </small>
           {saved && (
             <button
@@ -367,7 +438,8 @@ export function PeerPanel({
               {error ? "Sync paused" : "Synced"}
             </span>
             <small>
-              {new Date(snapshot.updated).toLocaleTimeString("en-GB")} · Read-only · Refreshes every 12 s
+              {new Date(snapshot.updated).toLocaleTimeString("en-GB")} ·{" "}
+              {snapshot.studio ? "Editing enabled" : "Read-only"} · Refreshes every 12 s
             </small>
           </div>
           <div className="peerBody">
@@ -388,7 +460,9 @@ export function PeerPanel({
                   <div>
                     <b>{p.name}</b>
                     <small>
-                      {n(p.total)} images · {n(p.boxes)} boxes{p.archived ? " · Archived" : ""}
+                      {n(p.total)} {p.total === 1 ? "image" : "images"} · {n(p.boxes)}{" "}
+                      {p.boxes === 1 ? "box" : "boxes"}
+                      {p.archived ? " · Archived" : ""}
                     </small>
                   </div>
                   <ArrowRight />
@@ -402,9 +476,16 @@ export function PeerPanel({
                 <h2>{project.name}</h2>
                 <div className="row wrap">
                   <small>
-                    {n(project.approved)} of {n(project.total)} approved · {n(project.boxes)} objects
+                    {n(project.approved)} of {n(project.total)} approved · {n(project.boxes)}{" "}
+                    {project.boxes === 1 ? "object" : "objects"}
                   </small>
                   <div className="grow" />
+                  {snapshot.studio && (
+                    <a className="outline editHost" href={`/?workspace=host#project=${project.id}`}>
+                      <ArrowRight />
+                      Edit project
+                    </a>
+                  )}
                   {!!project.total && (
                     <button
                       className="outline"
@@ -424,7 +505,7 @@ export function PeerPanel({
                         <figure key={p.id}>
                           <img alt={`#${p.id} · ${p.split}`} src={`data:image/jpeg;base64,${p.jpeg}`} />
                           <figcaption>
-                            #{p.id} · {p.count} boxes
+                            #{p.id} · {p.count} {p.count === 1 ? "box" : "boxes"}
                           </figcaption>
                         </figure>
                       ))}

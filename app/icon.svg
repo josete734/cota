@@ -1,0 +1,7 @@
+<svg role="img" aria-label="Cota" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <rect width="36" height="36" rx="8" fill="#203ce1"/>
+  <g stroke="white" fill="none" stroke-width="3.3">
+    <path d="M13 5H5v8m18-8h8v8M5 23v8h8m10 0h8v-8"/>
+    <path d="M23 13a7 7 0 1 0 0 10"/>
+  </g>
+</svg>

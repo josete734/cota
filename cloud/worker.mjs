@@ -135,12 +135,15 @@ async function route(req, env) {
       return deny();
     const session = await verify(env, cookie(req, sessionCookie), "studio");
     if (!session) return new Response(null, { status: 401 });
+    const scope = req.headers.get("X-Cota-Access") ?? "overview";
+    if (scope !== "overview" && scope !== "studio") return deny();
+    if (scope === "studio" && req.headers.get("X-Cota-Account") !== session.account) return deny();
     // The host sees an account alias scoped to its own random identifier.
     const account = encode(
       await crypto.subtle.digest("SHA-256", encoder.encode(`peer-v1/${peer}/${session.account}`)),
     );
     const exp = Math.min(session.exp, Date.now() + 120000);
-    return Response.json({ ticket: await sign(env, { kind: "peer", peer, account, exp }), exp });
+    return Response.json({ ticket: await sign(env, { kind: "peer", peer, account, scope, exp }), exp });
   }
   if (path === "/api/peer/verify") {
     if (req.method !== "POST" || searchParams.size || req.headers.has("Origin") || req.headers.has("Cookie"))
@@ -149,7 +152,12 @@ async function route(req, env) {
     if (!token?.startsWith("Bearer ")) return deny();
     const data = await verify(env, token.slice(7), "peer");
     if (!data) return new Response(null, { status: 401 });
-    return Response.json({ account: data.account, peer: data.peer, exp: data.exp });
+    return Response.json({
+      account: data.account,
+      peer: data.peer,
+      scope: data.scope ?? "overview",
+      exp: data.exp,
+    });
   }
   if (path === "/api/qdivzero") {
     if (
@@ -164,7 +172,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.2" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.3" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")

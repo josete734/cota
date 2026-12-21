@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.9.2");
+  assert.equal((await health.json()).version, "0.9.3");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });
@@ -410,4 +410,36 @@ test("Linked hosts receive an expiring account alias for just that peer", async 
   assert.equal((await cookieAlias.json()).authenticated, false);
   vi.spyOn(Date, "now").mockReturnValue(exp + 1);
   assert.equal((await check(ticket)).status, 401);
+});
+
+test("Studio tickets require a matching active account and carry a separate signed scope", async () => {
+  const Cookie = await studioCookie();
+  const { account } = await (await request(`${studio}/api/session`, { headers: { Cookie } })).json();
+  const issue = (scope, expected) =>
+    request(`${studio}/api/peer/ticket`, {
+      method: "POST",
+      headers: {
+        Cookie,
+        Origin: studio,
+        "X-Cota-Peer": "p".repeat(32),
+        "X-Cota-Account": expected,
+        "X-Cota-Access": scope,
+      },
+    });
+  assert.equal((await issue("studio", "other-account")).status, 403);
+  assert.equal((await issue("admin", account)).status, 403);
+  const check = async (scope) => {
+    const { ticket } = await (await issue(scope, account)).json();
+    const response = await request(`${studio}/api/peer/verify`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ticket}` },
+    });
+    return response.json();
+  };
+  const edit = await check("studio"),
+    view = await check("overview");
+  assert.equal(edit.scope, "studio");
+  assert.equal(view.scope, "overview");
+  assert.equal(edit.account, view.account);
+  assert.notEqual(edit.account, account);
 });

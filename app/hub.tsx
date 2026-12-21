@@ -30,7 +30,7 @@ import { Coast } from "./coast";
 import { api, type Project, type Session } from "./domain";
 import { Modal } from "./forms";
 import { linkedPeer, PeerPanel, rememberLink, requestedPeer } from "./peer";
-import { PhotoImage } from "./photo";
+import { HostDownload, PhotoImage } from "./photo";
 import { defaults, type Preferences } from "./preferences";
 import { download } from "./zip";
 
@@ -139,7 +139,9 @@ export function PreferencesForm({
           <p>
             {session.cloud
               ? "Data lives in this browser. Download a backup before clearing site data."
-              : "Files and models live in the Cota data directory."}
+              : session.linkedHost
+                ? `Edits are saved on ${session.linkedHost}.`
+                : "Files and models live in the Cota data directory."}
           </p>
           {used && <small>{used}</small>}
         </div>
@@ -332,11 +334,22 @@ export function Hub({
   ] as const;
   const bannerKey = `cota.hide-sample.${session.account}`;
   const [hidden, hide] = useState(() => localStorage.getItem(bannerKey) === "yes");
+  const objects = active.reduce((count, p) => count + p.boxes, 0);
   const cards = prefs.layout === "cards";
   return (
     <div className="hub">
       <aside className="side">
         <Brand />
+        {session.linkedHost && (
+          <a className="hostBadge" href="/" title="Return to the web overview">
+            <Monitor />
+            <span>
+              <b>Linked host</b>
+              <small>{session.linkedHost.split(".")[0]} · Live editing</small>
+            </span>
+            <ArrowUpRight />
+          </a>
+        )}
         <div className="find sideSearch">
           <Search />
           <input
@@ -363,6 +376,12 @@ export function Hub({
               <span>{count}</span>
             </button>
           ))}
+          {session.linkedHost && (
+            <button type="button" onClick={() => location.assign("/")}>
+              <Cloud />
+              Web overview
+            </button>
+          )}
           {session.cloud && (
             <button
               type="button"
@@ -415,7 +434,7 @@ export function Hub({
         <div className="grow" />
         <div className="sideFoot">
           <a
-            href={session.cloud ? webSource : "https://github.com/josete734/cota"}
+            href={session.cloud || session.linkedHost ? webSource : "https://github.com/josete734/cota"}
             target="_blank"
             rel="noreferrer"
           >
@@ -431,7 +450,9 @@ export function Hub({
           <span className="avatar">{session.cloud ? <Cloud /> : <Cpu />}</span>
           <span className="truncate">
             {session.name}
-            <small>{session.cloud ? "Cometa · Web" : "Local mode"}</small>
+            <small>
+              {session.cloud ? "Cometa · Web" : session.linkedHost ? "Cometa · Linked host" : "Local mode"}
+            </small>
           </span>
           <ChevronRight />
         </button>
@@ -451,8 +472,9 @@ export function Hub({
               <p>
                 {active.length ? (
                   <>
-                    {total.toLocaleString("en-US")} images · {approved.toLocaleString("en-US")} approved ·{" "}
-                    {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("en-US")} objects
+                    {total.toLocaleString("en-US")} {total === 1 ? "image" : "images"} ·{" "}
+                    {approved.toLocaleString("en-US")} approved · {objects.toLocaleString("en-US")}{" "}
+                    {objects === 1 ? "object" : "objects"}
                   </>
                 ) : (
                   "Computer vision studio"
@@ -649,8 +671,12 @@ export function Hub({
                           {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
                         </small>
                         <span className="projectStats">
-                          <span>{p.total} images</span>
-                          <span>{p.boxes} objects</span>
+                          <span>
+                            {p.total} {p.total === 1 ? "image" : "images"}
+                          </span>
+                          <span>
+                            {p.boxes} {p.boxes === 1 ? "object" : "objects"}
+                          </span>
                         </span>
                         <progress max={Math.max(1, p.total)} value={p.approved} />
                         <small>
@@ -756,10 +782,10 @@ export function Hub({
                 {copying ? "Preparing…" : "Download project backup"}
               </button>
             ) : (
-              <a className="outline" href={`/api/backup?project=${editing.id}`}>
+              <HostDownload className="outline" href={`/api/backup?project=${editing.id}`}>
                 <FileDown />
                 Download project backup
-              </a>
+              </HostDownload>
             )}
             <small>
               Includes images, classes, groups, boxes, splits and drafts. Excludes keys, prediction jobs and

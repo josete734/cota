@@ -51,7 +51,8 @@ import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
-import { PhotoImage } from "./photo";
+import { openStudio } from "./peer";
+import { HostDownload, PhotoImage } from "./photo";
 import {
   defaultModel,
   defaults,
@@ -166,10 +167,16 @@ export default function Page() {
     setProjects(all);
     if (target) setPid(target);
     setReady(true);
+    return all;
   }, []);
   useEffect(() => {
     api<Session>("session")
-      .then(async (s) => {
+      .then(async (login) => {
+        const useStudio =
+          login.cloud &&
+          login.authenticated &&
+          new URLSearchParams(location.search).get("workspace") === "host";
+        const s = useStudio ? await openStudio(login) : login;
         if (s.authenticated && s.cloud) await activateBrowser(s.account);
         identify(s);
         if (!s.authenticated) {
@@ -181,13 +188,46 @@ export default function Page() {
         const preferences = readPreferences(`cota.preferences.${s.account}`, s.cloud);
         update(preferences);
         setConfigs(readModelConfigs(`cota.models.${s.account}`, defaultModel(preferences, s.cloud)));
-        await loadProjects();
+        const selected = Number(new URLSearchParams(location.hash.slice(1)).get("project"));
+        const all = await loadProjects();
+        if (s.linkedHost) {
+          if (all.some((p) => p.id === selected)) {
+            setPid(selected);
+            showHome(false);
+          }
+        }
       })
       .catch((e) => {
         report(e.message);
         setReady(true);
       });
   }, [loadProjects]);
+  useEffect(() => {
+    if (!session.linkedHost) return;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const items = await api<Project[]>("projects");
+        if (alive)
+          setProjects((previous) => (JSON.stringify(items) === JSON.stringify(previous) ? previous : items));
+      } catch (e) {
+        if (alive) report((e as Error).message);
+      }
+    };
+    let alive = true;
+    const timer = setInterval(refresh, 8000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [session.linkedHost]);
+  useEffect(() => {
+    if (!session.linkedHost || !ready) return;
+    const hash = pid && !home ? `#project=${pid}` : "";
+    if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
+  }, [pid, home, session.linkedHost, ready]);
   useEffect(() => {
     if (!pid) return;
     let alive = true;
@@ -201,9 +241,13 @@ export default function Page() {
         const latest = data.jobs[0];
         if (latest?.status === "error" && latest.message) setNotice(`Job error · ${latest.message}`);
         setId((old) => (data.images.some((i) => i.id === old) ? old : data.images[0]?.id));
-        if (data.jobs.some(pending)) timer = setTimeout(refresh, 1000);
+        if (data.jobs.some(pending)) timer = setTimeout(refresh, 1500);
+        else if (session.linkedHost) timer = setTimeout(refresh, tab === "Activity" ? 4000 : 6000);
       } catch (e) {
-        if (alive) report((e as Error).message);
+        if (alive) {
+          report((e as Error).message);
+          if (session.linkedHost) timer = setTimeout(refresh, 6000);
+        }
       }
     }
     void refresh();
@@ -211,7 +255,7 @@ export default function Page() {
       alive = false;
       clearTimeout(timer);
     };
-  }, [pid, revision]);
+  }, [pid, revision, session.linkedHost, tab]);
   const detailUrl = id ? `detail?id=${id}&v=${current?.version}-${current?.predictions}-${revision}` : "";
   useEffect(() => {
     if (!detailUrl) return;
@@ -259,11 +303,12 @@ export default function Page() {
     return () => clearTimeout(timeout);
   }, [notice]);
   useEffect(() => {
-    if (!session.cloud || !session.authenticated) return;
+    if ((!session.cloud && !session.linkedHost) || !session.authenticated) return;
     const check = async () => {
       try {
         const current = await api<Session>("session");
-        if (!current.authenticated || current.account !== session.account) location.reload();
+        if (!current.authenticated || current.account !== (session.webAccount ?? session.account))
+          location.reload();
       } catch {
         /* The current workspace stays available during brief network outages. */
       }
@@ -480,6 +525,9 @@ export default function Page() {
         <button className="primary" type="button" onClick={() => location.reload()}>
           Retry
         </button>
+        <a className="outline" href="/">
+          Back to Cota
+        </a>
       </main>
     );
   return (
@@ -488,7 +536,7 @@ export default function Page() {
         <header className="top">
           <button type="button" className="backHome" title="All projects" onClick={goHome}>
             <LayoutGrid />
-            <span>Projects</span>
+            <span>{session.linkedHost ? "Host projects" : "Projects"}</span>
           </button>
           <div className="switch">
             <select
@@ -578,7 +626,9 @@ export default function Page() {
           session={session}
           save={saveSettings}
           report={report}
-          refresh={loadProjects}
+          refresh={async () => {
+            await loadProjects();
+          }}
           settings={() => open("settings")}
           create={() => open("create")}
           demo={demo}
@@ -832,16 +882,19 @@ export default function Page() {
                   </button>
                 )}
                 {j.kind === "export" && j.status === "done" && (
-                  <a className="outline" href={`/api/deployment?project=${project.id}&job=${j.id}`}>
+                  <HostDownload
+                    className="outline"
+                    href={`/api/deployment?project=${project.id}&job=${j.id}`}
+                  >
                     <Download />
                     Download package
-                  </a>
+                  </HostDownload>
                 )}
                 {j.kind === "train" && j.status === "done" && (
-                  <a className="outline" href={`/api/weights?job=${j.id}`}>
+                  <HostDownload className="outline" href={`/api/weights?job=${j.id}`}>
                     <Download />
                     best.pt
-                  </a>
+                  </HostDownload>
                 )}
               </div>
               <progress max={j.total} value={j.done} />
@@ -869,12 +922,22 @@ export default function Page() {
           {modal === "settings" && (
             <>
               <PreferencesForm value={prefs} session={session} save={saveSettings} />
-              {session.cloud && (
+              {session.linkedHost && (
+                <a href="/" className="outline">
+                  Back to Linked host
+                </a>
+              )}
+              {(session.cloud || session.linkedHost) && (
                 <form action="/auth/logout" method="post" className="webLogout">
                   <button type="submit" className="outline">
                     Sign out of Cota
                   </button>
-                  <small>Your projects stay in this browser. Cometa stays signed in.</small>
+                  <small>
+                    {session.linkedHost
+                      ? "Your projects stay on the linked host."
+                      : "Your projects stay in this browser."}{" "}
+                    Cometa stays signed in.
+                  </small>
                 </form>
               )}
             </>

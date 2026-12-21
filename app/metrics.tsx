@@ -1,6 +1,7 @@
 import { ChartNoAxesCombined, Download, GitCompareArrows } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type Job, pending } from "./domain";
+import { HostDownload } from "./photo";
 
 const fields = { map: "mAP50–95", map50: "mAP50", precision: "Precision", recall: "Recall" };
 type Key = keyof typeof fields;
@@ -169,12 +170,15 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
 export function Metrics({ pid, job }: { pid: number; job: Job }) {
   const [run, setRun] = useState<Run>();
   const [error, setError] = useState("");
-  const url = `run?project=${pid}&job=${job.id}&v=${job.done}-${job.status}`;
+  const url = `run?project=${pid}&job=${job.id}&v=${job.done}-${job.status}-${job.message.includes("mAP50") ? 1 : 0}`;
   useEffect(() => {
     let alive = true;
     api<Run>(url)
       .then((r) => {
-        if (alive) setRun(r);
+        if (alive) {
+          setRun(r);
+          setError("");
+        }
       })
       .catch((e) => {
         if (alive) setError(e.message);
@@ -208,15 +212,15 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
         </small>
         <div className="grow" />
         {job?.status === "done" && (
-          <a href={`/api/model?job=${job.id}`}>
+          <HostDownload href={`/api/model?job=${job.id}`}>
             <Download />
             Model and metrics
-          </a>
+          </HostDownload>
         )}
         {job && series.length > 0 && (
-          <a href={`/api/curve?job=${job.id}`}>
+          <HostDownload href={`/api/curve?job=${job.id}`}>
             <Download /> CSV
-          </a>
+          </HostDownload>
         )}
       </div>
       <small>

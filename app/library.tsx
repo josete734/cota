@@ -10,7 +10,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
-import { api, browserOnly } from "./domain";
+import { api, browserOnly, inStudio } from "./domain";
+import { HostImage } from "./photo";
 
 type Source = {
   provider: string;
@@ -190,15 +191,19 @@ export function Library({ pid, finish, report }: Props) {
                       setProgress("");
                     }}
                   >
-                    <img
-                      alt=""
-                      loading="lazy"
-                      src={
-                        browserOnly()
-                          ? `/api/catalog?provider=${s.provider}&id=${s.id}&thumb=1`
-                          : `/api/library-thumb?provider=${s.provider}&id=${s.id}`
-                      }
-                    />
+                    {inStudio() ? (
+                      <HostImage path={`library-thumb?provider=${s.provider}&id=${s.id}`} alt="" />
+                    ) : (
+                      <img
+                        alt=""
+                        loading="lazy"
+                        src={
+                          browserOnly()
+                            ? `/api/catalog?provider=${s.provider}&id=${s.id}&thumb=1`
+                            : `/api/library-thumb?provider=${s.provider}&id=${s.id}`
+                        }
+                      />
+                    )}
                     <span>{checked && <Check />}</span>
                     <strong className="truncate" title={s.title}>
                       {s.title}

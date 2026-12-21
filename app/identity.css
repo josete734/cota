@@ -998,3 +998,108 @@ kbd,
     min-width: 0;
   }
 }
+.agentScopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.labMain .agentScopes label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--rule);
+  padding: 9px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.agentScopes label:has(:checked) {
+  background: var(--tint);
+  color: var(--accentText);
+}
+.agentScopes input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.agentCode {
+  background: var(--night);
+  color: var(--mint);
+  padding: 18px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font: 12px / 1.6 var(--mono);
+  margin: 0;
+}
+.agentItem {
+  border-bottom: 1px solid var(--rule);
+  padding: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.labBlock summary {
+  cursor: pointer;
+  font-size: 14px;
+}
+.agentItem small {
+  float: right;
+}
+@media (max-width: 640px) {
+  .agentItem small {
+    float: none;
+    display: block;
+    margin-left: 12px;
+  }
+}
+.side .hostBadge {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 12px;
+  background: var(--night);
+  color: white;
+  border-radius: 12px;
+  margin: 0 0 16px;
+}
+.side .hostBadge:hover {
+  color: white;
+  background: #2c2d35;
+}
+.side .hostBadge small {
+  font: 11px var(--mono);
+  display: block;
+  color: var(--mint);
+  margin-top: 5px;
+}
+.hostBadge span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+.peer .deskHead a.primary,
+.peer .editHost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.peer .deskHead a.primary {
+  color: white;
+  background: var(--accent);
+  border-radius: 8px;
+  padding: 10px 15px;
+}
+.peer .deskHead a.primary:hover {
+  filter: brightness(0.91);
+}
+.peer .editHost {
+  color: var(--blue);
+}
+@media (max-width: 820px) {
+  .side .hostBadge {
+    display: none;
+  }
+}

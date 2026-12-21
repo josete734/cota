@@ -134,3 +134,101 @@ class TestPeer(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_studio_scope_is_opt_in_and_bound_to_one_account(self):
+        with patch.object(peer, "verify", return_value=self.grant) as check:
+            self.assertEqual(self.bridge.access("r.a", "link"), 200)
+            self.assertEqual(self.bridge.access("r.a", "studio"), 403)
+            check.return_value = dict(self.grant, scope="studio")
+            self.assertEqual(self.bridge.access("w.a", "studio"), 403)
+            self.bridge.editor.write_text(self.grant["account"])
+            self.assertEqual(self.bridge.access("w.a", "studio"), 200)
+            self.assertEqual(self.bridge.access("r.a", "studio"), 403)
+            self.assertEqual(self.bridge.access("w.a", "link"), 403)
+            self.assertEqual(self.bridge.access("w.a", "unlink"), 403)
+            check.return_value = dict(self.grant, scope="studio", account="b" * 43)
+            self.assertEqual(self.bridge.access("w.b", "studio"), 403)
+            self.assertEqual(self.bridge.access("r.a", "unlink"), 200)
+            self.assertFalse(self.bridge.editor.exists())
+            self.assertEqual(self.bridge.access("w.a", "studio"), 409)
+
+    def test_studio_roundtrip(self):
+        import io
+        import zipfile
+        from PIL import Image
+        from cota import __main__ as cota
+        from cota.store import Workspace
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+
+            def serve(handler):
+                server = stack.enter_context(peer.ThreadingHTTPServer(("127.0.0.1", 0), handler))
+                thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+                thread.start()
+                stack.callback(thread.join)
+                stack.callback(server.shutdown)
+                return server
+
+            local = serve(cota.Handler)
+            local.workspace = Workspace(self.bridge.home / "local")
+            local.queue = None
+            local.lan = None
+            link = serve(peer.Handler)
+            link.peer = peer.Peer(self.bridge.home, local.server_port)
+            link.peer.owner.write_text(self.grant["account"])
+            link.peer.editor.write_text(self.grant["account"])
+            stack.enter_context(patch.object(peer, "verify", return_value=dict(self.grant, scope="studio")))
+
+            def call(path, body=None, status=200, **extra):
+                conn = HTTPConnection(*link.server_address, timeout=5)
+                try:
+                    if isinstance(body, dict):
+                        body = json.dumps(body).encode()
+                    conn.request(
+                        "GET" if body is None else "POST",
+                        "/v1/studio/" + path,
+                        body,
+                        {**self.headers, "X-Cota-Ticket": "w.a", **extra},
+                    )
+                    r = conn.getresponse()
+                    raw = r.read()
+                    self.assertEqual(r.status, status, raw[:100])
+                    if status == 200 and path.startswith("backup?"):
+                        self.assertIn("attachment", r.headers["Content-Disposition"])
+                        self.assertIn("Content-Disposition", r.headers["Access-Control-Expose-Headers"])
+                    return json.loads(raw) if raw and r.headers["Content-Type"] == "application/json" else raw
+                finally:
+                    conn.close()
+
+            call("lan/issue", {}, 404)
+            call("restore", status=404)
+            call("project?path=http://other.invalid", status=404)
+            call("projects", {}, 404)
+            call("stop", b"", 413, **{"Content-Length": "2000001"})
+            pid = call("project", dict(name="Roads", labels=["Car"]))["id"]
+            self.assertEqual(local.workspace.project(pid)["name"], "Roads")
+            item = io.BytesIO()
+            Image.new("RGB", (80, 64), "orange").save(item, format="PNG")
+            iid = call(f"upload?project={pid}&name=one.png", item.getvalue())["id"]
+            self.assertTrue(call(f"image?id={iid}&thumb=1").startswith(b"\xff\xd8"))
+            edit = dict(
+                id=iid,
+                version=0,
+                reviewed=True,
+                boxes=[dict(label="Car", x=0.1, y=0.2, w=0.3, h=0.4)],
+                split="train",
+            )
+            call("review", edit)
+            self.assertTrue(local.workspace.image(iid)["reviewed"])
+            local.workspace.review(iid, 1, [], False, "val")
+            self.assertEqual(call(f"detail?id={iid}")["image"]["split"], "val")
+            self.assertIn("changed", call("review", edit, 400)["error"])
+            self.assertFalse(local.workspace.image(iid)["reviewed"])
+            backup = call(f"backup?project={pid}")
+            self.assertTrue(zipfile.is_zipfile(io.BytesIO(backup)))
+            call("restore", backup)
+            self.assertEqual(len(call("projects")), 2)
+            link.peer.editor.unlink()
+            call("project", dict(name="No access", labels=["Car"]), 403)
+            self.assertEqual(len(local.workspace.projects()), 2)
