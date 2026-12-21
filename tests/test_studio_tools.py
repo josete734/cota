@@ -229,5 +229,154 @@ class StudioTools(unittest.TestCase):
         params["arguments"]["project"] = "1. extra instructions"
         self.assertRaises(Invalid, mcp_server.handle, dict(method="prompts/get", params=params))
         with patch("cota.mcp_server.READ_ONLY", True):
-            self.assertEqual(len(mcp_server.schemas()), 27)
+            self.assertEqual(len(mcp_server.schemas()), 32)
             self.assertRaises(Invalid, mcp_server.call, "cota_start_inference", dict(project=1, confirm=True))
+
+    def test_geotiff_has_real_tile_coordinates_and_roundtrips(self):
+        from cota import aerial
+        from PIL.TiffImagePlugin import ImageFileDirectory_v2
+
+        meta = ImageFileDirectory_v2()
+        meta[34735] = (1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326)
+        meta[33550] = (0.0001, 0.0001, 0.0)
+        meta[33922] = (0.0, 0.0, 0.0, -2.0, 43.0, 0.0)
+        data = io.BytesIO()
+        Image.new("RGB", (1280, 640), "white").save(data, "TIFF", tiffinfo=meta)
+        pid = self.ws.create("Overhead", ["Car"])
+        report = aerial.raster(self.ws, pid, data.getvalue(), 640)
+        self.assertEqual(report["added"], 2)
+        self.assertEqual(aerial.raster(self.ws, pid, data.getvalue(), 640)["duplicates"], 2)
+        self.assertRaises(Invalid, aerial.raster, self.ws, pid, data.getvalue(), 1280)
+        self.assertRaises(Invalid, aerial.raster, self.ws, pid, data.getvalue(), 640, [4, 5, 6, 7])
+        rows = self.ws.listing(pid)["images"]
+        self.assertEqual(rows[0]["batch"], rows[1]["batch"])
+        self.ws.review(rows[1]["id"], 0, [self.box], True, "train")
+        result = aerial.geojson(self.ws, pid)
+        self.assertEqual(len(result["features"]), 1)
+        ring = result["features"][0]["geometry"]["coordinates"][0]
+        self.assertEqual(ring[0], ring[-1])
+        self.assertAlmostEqual(ring[0][0], -2 + 0.064 + 0.0064)
+        self.assertAlmostEqual(ring[0][1], 43 - 0.0064)
+        target = self.root / "backup.zip"
+        dataset.backup(self.ws, pid, target)
+        copy = dataset.restore(self.ws, target.read_bytes())["id"]
+        self.assertEqual(
+            aerial.geojson(self.ws, copy)["features"][0]["geometry"], result["features"][0]["geometry"]
+        )
+
+    def test_unlocated_images_cannot_claim_geographic_coordinates(self):
+        from cota import aerial
+
+        data = io.BytesIO()
+        Image.new("RGB", (65, 40), "blue").save(data, "PNG")
+        self.assertRaises(Invalid, aerial.raster, self.ws, self.pid, data.getvalue(), 640)
+        self.assertRaises(Invalid, aerial.raster, self.ws, self.pid, data.getvalue(), 640, [4, 5, 3, 6])
+        self.assertRaises(Invalid, aerial.geojson, self.ws, self.pid)
+
+    def test_arena_compares_only_frozen_validation_and_keeps_predictions_separate(self):
+        names = ["yolo26n.pt", "yolo11n.pt"]
+        for name in names:
+            (self.root / "models" / name).write_bytes(name.encode())
+        self.assertRaises(Invalid, self.call, "run_arena", models=names)
+        self.assertRaises(Invalid, self.call, "run_arena", models=names[:1] * 2, confirm=True)
+
+        def detector(ws, cfg, labels):
+            self.assertEqual(cfg["device"], "cpu")
+            return lambda path: [self.box] if cfg["model"] == names[1] else []
+
+        with patch("cota.providers.predictor", side_effect=detector):
+            job = self.call("run_arena", models=names, confirm=True)["job"]
+            self.queue.trainer.shutdown(wait=True)
+        state = self.call("job_status", job=job)
+        self.assertEqual(state["status"], "done", state)
+        report = self.call("arena_report", job=job)
+        self.assertEqual(set(report["ids"]), set(self.ids[3:6]))
+        self.assertEqual(report["challenger"], names[1])
+        self.assertEqual([m["f1"] for m in report["models"]], [0, 1])
+        self.assertEqual(self.call("evaluate_model")["models"], [])
+        next_round = self.call("improvement_plan", job=job)
+        self.assertEqual(next_round["classes"][0]["fn"], 3)
+        self.assertTrue(all(i["id"] == self.ids[7] for i in next_round["items"]))
+        iid = report["ids"][0]
+        self.ws.review(iid, 1, [], True, "val")
+        self.assertRaises(Invalid, self.call, "improvement_plan", job=job)
+        view = self.call("inspect_failures", job=job, id=iid, confirm=True)
+        self.assertEqual([v["boxes"] for v in view["images"]], [1, 0, 1])
+        self.assertEqual(view["images"][0]["version"], 1)
+        self.assertRaises(Invalid, self.call, "inspect_failures", job=job, id=self.ids[-1], confirm=True)
+        self.assertRaises(
+            Invalid,
+            studio.dispatch,
+            self.ws,
+            self.queue,
+            dict(action="arena_report", project=self.ws.create("Other", ["Car"]), job=job),
+        )
+
+    def test_agent_policy_and_meter_enforce_the_same_selection(self):
+        from cota import agent
+
+        configs = [
+            dict(kind="compatible", url="http://localhost", model="external"),
+            dict(kind="yolo", model="yolo26n.pt"),
+        ]
+        args = dict(configs=configs, scope="all", project=self.pid, confirm=True, maxRemoteCalls=999)
+        with patch.dict(
+            "os.environ",
+            {
+                "COTA_MCP_PERMISSIONS": "read,train,jobs",
+                "COTA_MCP_MAX_REMOTE_CALLS": "8",
+                "COTA_MCP_REMOTE_CENTS": "2",
+                "COTA_MCP_MAX_COST_CENTS": "17",
+            },
+        ):
+            self.assertRaises(Invalid, mcp_server.call, "cota_auto_label", args)
+            self.assertRaises(
+                Invalid, mcp_server.call, "cota_train", dict(device="colab-t4", consent=True, confirm=True)
+            )
+            budget = agent.limits(args)
+            self.assertEqual(budget["maxRemoteCalls"], 8)
+            estimate = self.call("estimate_cost", configs=configs, scope="all", budget=budget)
+            self.assertEqual(estimate["estimatedCostCents"], 18)
+            self.assertFalse(estimate["withinBudget"])
+            with patch.object(self.queue, "submit") as submit:
+                self.assertRaises(Invalid, self.queue.predict, self.pid, configs, "all", budget=budget)
+                submit.assert_not_called()
+            self.assertFalse(self.ws.listing(self.pid)["jobs"])
+            self.assertEqual(
+                self.call("estimate_cost", configs=configs, scope="pending", budget=budget)["remoteCalls"], 2
+            )
+            self.assertFalse(agent.estimate(configs, 1, dict(maxCostCents=500))["withinBudget"])
+            self.assertTrue(agent.estimate(configs[1:], 1, dict(maxCostCents=0))["withinBudget"])
+
+    def test_app_resource_and_history_are_private(self):
+        uri = mcp_server.handle({"method": "resources/list"})["resources"][0]["uri"]
+        page = mcp_server.handle(dict(method="resources/read", params=dict(uri=uri)))["contents"][0]
+        self.assertIn("ui/initialize", page["text"])
+        self.assertNotIn("__VERSION__", page["text"])
+        self.assertEqual(page["mimeType"], "text/html;profile=mcp-app")
+        self.assertRaises(
+            Invalid, mcp_server.handle, dict(method="resources/read", params={"uri": "file:///etc/hosts"})
+        )
+        path = self.root / "journal.jsonl"
+        with patch.dict("os.environ", {"COTA_MCP_LOG": str(path), "COTA_MCP_PERMISSIONS": "read,pixels"}):
+            schema = next(s for s in mcp_server.schemas() if s["name"] == "cota_view_image")
+            self.assertEqual(schema["_meta"]["ui"]["resourceUri"], uri)
+
+            def request(tool, **kwargs):
+                return mcp_server.handle(dict(method="tools/call", params=dict(name=tool, arguments=kwargs)))
+
+            with patch("cota.mcp_server.api", return_value=dict(jpeg="encoded", images=[])):
+                result = request("cota_view_image", project=self.pid, id=2, confirm=True)
+                self.assertEqual(result["content"][1]["type"], "image")
+                self.assertFalse(result["structuredContent"]["canReview"])
+            self.assertTrue(
+                request("cota_batch_review", project=self.pid, confirm=True, edits=["private text"])[
+                    "isError"
+                ]
+            )
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("private text", path.read_text())
+            self.assertNotIn("encoded", path.read_text())
+            history = mcp_server.call("cota_operation_history", dict(project=self.pid))["items"]
+            self.assertEqual([r["accepted"] for r in history], [False, True])
+            self.assertFalse(mcp_server.call("cota_operation_history", dict(project=2))["items"])

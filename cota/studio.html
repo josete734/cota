@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cota · Studio</title>
+<style>
+:root {color-scheme:light dark; font:14px/1.5 system-ui,sans-serif; --blue:light-dark(#203ce1,#9ac7ff); --line:light-dark(#dadde4,#40434b)}
+body {margin:0; color:CanvasText; background:Canvas}
+main {display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:14px}
+h1 {margin:0; font:26px Georgia,serif;letter-spacing:-.03em}
+h1::after {content:".";color:#ff501c}
+img {width:100%;max-height:62vh;min-height:180px;object-fit:contain;background:#14161c;border-radius:10px}
+nav {display:flex;flex-wrap:wrap;gap:6px}
+button {border:1px solid var(--line);border-radius:8px;color:CanvasText;background:Canvas;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover,button:focus-visible {border-color:var(--blue)}
+button[data-confirm] {background:#203ce1;color:white}
+p,small {margin:0;overflow-wrap:anywhere}
+meter {display:block;width:100%;height:16px}
+#curve {display:flex;align-items:end;gap:2px;height:110px;border-bottom:1px solid var(--line)}
+#curve span {flex:1;background:var(--blue);min-height:1px}
+#status {padding:0 14px 10px}
+</style>
+<main><h1>Cota</h1><p>Waiting for results…</p></main>
+<div id="status" role="status"></div>
+<script>
+const main=document.querySelector("main"), statusNode=document.getElementById("status");
+let request=0, pending, last;
+function node(tag,text,parent=main){
+  const element=document.createElement(tag);
+  if(text!=null) element.textContent=text;
+  parent.append(element);
+  return element;
+}
+function send(method,params,id){
+  window.parent.postMessage({jsonrpc:"2.0",method,params,...(id?{id}:{})},"*");
+}
+function invoke(name,args){
+  if(pending)return;
+  statusNode.textContent="Waiting for host…";
+  pending=++request;
+  send("tools/call",{name:"cota_"+name,arguments:{...args,confirm:true}},pending);
+}
+function button(nav,label,action){
+  const item=node("button",label,nav);
+  item.addEventListener("click",action);
+  return item;
+}
+const pct=n=>Number.isFinite(n)?(n*100).toFixed(1)+"%":"—";
+function display(result){
+  statusNode.textContent="";
+  if(result.isError){statusNode.textContent=result.content?.[0]?.text||"Request rejected.";return}
+  const data=result.structuredContent||{};
+  const photo=result.content?.find(item=>item.type==="image"&&item.mimeType==="image/jpeg");
+  main.replaceChildren();
+  if(photo&&Array.isArray(data.images)){
+    const many=data.images.length>1, frozen=data.overlay==="comparison";
+    node("h1",frozen?"Validation comparison":many?"Contact sheet":"Image #"+data.images[0].id);
+    const img=node("img");
+    img.alt=data.legend;
+    img.src="data:image/jpeg;base64,"+photo.data;
+    node("small",data.legend);
+    const nav=node("nav");
+    if(many&&!frozen){
+      last=result;
+      for(const row of data.images)button(nav,"Open #"+row.id,()=>invoke("view_image",{project:data.project,id:row.id,overlay:"review"}));
+    }
+    if(!many&&!frozen){
+      const row=data.images[0];
+      if(last&&last.structuredContent.project===data.project)button(nav,"Back to sheet",()=>display(last));
+      node("p",row.boxes+" saved boxes · v"+row.version+(row.reviewed?" · approved":" · draft"));
+      if(data.canReview&&!row.reviewed&&!row.truncated&&data.overlay==="review"){
+        const approve=button(nav,"Approve saved boxes",()=>{
+          nav.replaceChildren();
+          node("p",row.boxes?"Approve "+row.boxes+" saved boxes and create a checkpoint?":"Approve this as a negative example with no objects?",nav);
+          button(nav,"Cancel",()=>display(result));
+          button(nav,"Confirm approval",()=>invoke("batch_review",{project:data.project,edits:[{id:row.id,version:row.version,reviewed:true}]})).dataset.confirm="true";
+        });
+        approve.dataset.confirm="true";
+      }
+    }
+  }else if(data.checkpoint){
+    node("h1","Approval saved");
+    node("p","Checkpoint #"+data.checkpoint+" was saved before the edit.");
+    last=null;
+  }else if(Array.isArray(data.models)){
+    node("h1","Model arena");
+    node("p",data.approved+" validation images · "+data.size+" px · CPU");
+    for(const m of data.models){
+      node("strong",m.source+" · F1 "+pct(m.f1));
+      const meter=node("meter"); meter.value=m.f1; meter.setAttribute("aria-label",m.source+" F1");
+      node("small","Precision "+pct(m.precision)+" · recall "+pct(m.recall)+" · p95 "+m.p95+" ms · "+m.fn+" missed · "+m.fp+" extra");
+    }
+    node("p",data.challenger?"Review "+data.challenger:"Keep the baseline");
+    if(data.canInspect){
+      const nav=node("nav");
+      for(const id of new Set(data.errors.map(e=>e.id)))button(nav,"Inspect #"+id,()=>invoke("inspect_failures",{project:data.project,job:data.job,id}));
+    }
+  }else if(Array.isArray(data.series)){
+    node("h1","Training · mAP 50–95");
+    const rows=data.series.filter(r=>Number.isFinite(r.map));
+    if(!rows.length){node("p","No validation metrics yet.");return}
+    const curve=node("div");curve.id="curve";curve.setAttribute("role","img");curve.setAttribute("aria-label","Validation mAP by epoch");
+    const label=node("p");
+    const read=r=>label.textContent="Epoch "+r.epoch+" · mAP "+pct(r.map)+" · precision "+pct(r.precision)+" · recall "+pct(r.recall);
+    for(const row of rows){
+      const bar=node("span",null,curve);bar.style.height=pct(row.map);bar.addEventListener("pointerenter",()=>read(row));
+    }
+    const slider=node("input");slider.type="range";slider.min=0;slider.max=rows.length-1;slider.value=slider.max;
+    slider.setAttribute("aria-label","Epoch");slider.oninput=()=>read(rows[slider.value]);read(rows.at(-1));
+  }else node("p","No preview available.");
+}
+window.addEventListener("message",event=>{
+  if(event.source!==window.parent||event.data?.jsonrpc!=="2.0")return;
+  const msg=event.data;
+  if(msg.id===1&&msg.result)send("ui/notifications/initialized",{});
+  else if(msg.method==="ui/notifications/tool-result") {last=null;display(msg.params)}
+  else if(pending&&msg.id===pending){
+    pending=null;
+    if(msg.error)statusNode.textContent="The host declined the request.";
+    else if(msg.result)display(msg.result);
+  }else if(msg.method==="ui/resource-teardown"){
+    window.parent.postMessage({jsonrpc:"2.0",id:msg.id,result:{}},"*");
+    main.replaceChildren();last=null;
+  }
+});
+send("ui/initialize",{appInfo:{name:"Cota",version:"__VERSION__"},appCapabilities:{},protocolVersion:"2026-01-26"},++request);
+</script>
+</html>

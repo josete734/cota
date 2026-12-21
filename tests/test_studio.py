@@ -5,7 +5,6 @@ import json
 import tempfile
 import unittest
 import zipfile
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -180,7 +179,7 @@ class StudioTests(unittest.TestCase):
     def test_project_backup_round_trip(self):
         self.approved()
         self.w.configure(self.pid, {"description": "Escenas de campo"})
-        draft = self.w.add_image(self.pid, "draft.png", png("white"), boxes=[self.box])
+        self.w.add_image(self.pid, "draft.png", png("white"), boxes=[self.box])
         target = self.w.root / "project.zip"
         backup(self.w, self.pid, target)
         result = restore(self.w, target.read_bytes())

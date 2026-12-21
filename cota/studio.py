@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from . import doctor, insights, vision, media, deploy, search
+from . import agent, arena, doctor, insights, vision, media, deploy, search
 from .store import Invalid, clean, require
 
 
@@ -67,6 +67,8 @@ def dispatch(ws, queue, args):
     require(type(pid) is int and pid > 0, "Invalid project.")
     confirmed = args.get("confirm") is True
     if action in (
+        "run_arena",
+        "inspect_failures",
         "apply_split",
         "batch_review",
         "restore_version",
@@ -97,6 +99,34 @@ def dispatch(ws, queue, args):
         return vision.render(ws, pid, {**args, "ids": [args["id"]]})
     if action == "contact_sheet":
         return vision.render(ws, pid, args)
+    if action == "estimate_cost":
+        selected = queue.selection(pid, args["scope"], args.get("id"))
+        return agent.estimate(args["configs"], len(selected), args.get("budget", {}))
+    if action == "get_progress":
+        ids = args["jobs"]
+        require(
+            isinstance(ids, list)
+            and 1 <= len(ids) <= 32
+            and all(type(i) is int for i in ids)
+            and len(set(ids)) == len(ids),
+            "Choose up to 32 distinct jobs.",
+        )
+        with ws.db() as db:
+            rows = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT id,kind,status,done,total,errors FROM jobs WHERE project=? ORDER BY id", (pid,)
+                )
+                if row["id"] in ids
+            ]
+        require(len(rows) == len(ids), "Unknown jobs in this project.")
+        terminal = {"stopped", "error", "partial", "done"}
+        return dict(
+            jobs=rows,
+            finished=sum(r["status"] in terminal for r in rows),
+            successful=sum(r["status"] == "done" for r in rows),
+            total=len(rows),
+        )
     if action in ("job_status", "cancel_job"):
         with ws.db() as db:
             row = db.execute("SELECT * FROM jobs WHERE project=? AND id=?", (pid, args["job"])).fetchone()
@@ -113,6 +143,8 @@ def dispatch(ws, queue, args):
         return deploy.schedule(queue, pid, args)
     if action == "deployment_status":
         return deploy.status(ws, pid, args["job"])
+    if action in ("arena_report", "inspect_failures"):
+        return arena.report(ws, pid, args)
     if action == "run_metrics":
         return insights.read_run(ws, pid, args["job"])
     if action == "compare_runs":
@@ -161,6 +193,10 @@ def dispatch(ws, queue, args):
         state = doctor.load(db, pid)
     if action in ("label_by_example", "propagate_labels"):
         return media.prompt_job(queue, state, action, args)
+    if action == "improvement_plan":
+        return arena.improvement(ws, state, args)
+    if action == "run_arena":
+        return arena.schedule(queue, state, args)
     if action == "segment":
         return media.segment(ws, state, args)
     if action == "audit_dataset":

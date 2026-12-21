@@ -1,4 +1,5 @@
 import type { Box, Config, Job, Photo, Project, Split } from "./domain";
+import { bounds, geographicObjects, tileRaster } from "./geo";
 import { catalog, check, exportRows, type ImageRow, normalized, readDataset, summarize } from "./web-data";
 import { askModel, getSource, search, validateService } from "./web-services";
 import { type Entry, hash, unzip, zip } from "./zip";
@@ -177,6 +178,22 @@ async function add(
     for (const entry of prepared) {
       const { digest, name, width, height, batch = "", provenance } = entry;
       check(!groupConflict(groups, batch, entry.split), "All images in a group must use the same split.");
+      if (provenance?.provider === "orthophoto") {
+        const prior = existing.find((i) => i.batch === batch);
+        check(
+          !prior || JSON.stringify(prior.provenance?.grid) === JSON.stringify(provenance.grid),
+          "This orthophoto already has different bounds or tile size. Use a new project.",
+        );
+        if (
+          existing.some(
+            (i) =>
+              i.batch === batch && JSON.stringify(i.provenance?.offset) === JSON.stringify(provenance.offset),
+          )
+        ) {
+          duplicates++;
+          continue;
+        }
+      }
       if (known.has(digest)) {
         duplicates++;
         continue;
@@ -269,8 +286,19 @@ export async function restore(file: File) {
     check((await hash(blob)) === row.digest, "Image does not match the backup.");
     if (row.provenance) {
       const src = row.provenance;
+      if (src.provider === "orthophoto") {
+        bounds(src.bounds);
+        check(
+          src.offset?.length === 2 &&
+            src.offset.every((v) => Number.isSafeInteger(v) && v >= 0) &&
+            src.grid?.length === 5 &&
+            /^[a-f0-9]{64}$/.test(src.originalSha256 || ""),
+          "Invalid tile metadata.",
+        );
+        bounds(src.grid.slice(1));
+      }
       check(
-        ["commons", "met", "synthetic"].includes(src.provider) &&
+        ["commons", "met", "synthetic", "orthophoto"].includes(src.provider) &&
           typeof src.source === "string" &&
           (!src.source ||
             /^https:\/\/(commons[.]wikimedia[.]org|www[.]metmuseum[.]org)\//.test(src.source)) &&
@@ -588,7 +616,7 @@ async function studio(
   });
 }
 
-async function sampleVideo(pid: number, file: File, interval: number, limit: number) {
+async function sampleVideo(pid: number, file: File, interval: number, limit: number, change: number) {
   check(
     file.size <= 160 * 1024 ** 2 &&
       interval >= 0.1 &&
@@ -632,12 +660,32 @@ async function sampleVideo(pid: number, file: File, interval: number, limit: num
     canvas.height = video.videoHeight;
     check(canvas.width * canvas.height <= 36000000 && Number.isFinite(video.duration));
     const batch = `video-${(await hash(file)).slice(0, 20)}`;
-    let added = 0;
+    const preview = document.createElement("canvas");
+    preview.width = 48;
+    preview.height = 32;
+    const small = preview.getContext("2d", { willReadFrequently: true });
+    check(small && change >= 0 && change <= 1);
+    let last: Uint8ClampedArray | undefined;
+    let added = 0,
+      skipped = 0;
     for (let n = 0; n < limit && n * interval < video.duration; n++) {
       if (n) {
         const seek = wait("seeked");
         video.currentTime = n * interval;
         await seek;
+      }
+      if (change) {
+        small.drawImage(video, 0, 0, 48, 32);
+        const frame = small.getImageData(0, 0, 48, 32).data;
+        if (last) {
+          let total = 0;
+          for (let k = 0; k < frame.length; k++) if (k % 4 !== 3) total += Math.abs(frame[k] - last[k]);
+          if (total / (48 * 32 * 3 * 255) < change) {
+            skipped++;
+            continue;
+          }
+        }
+        last = frame;
       }
       ctx.drawImage(video, 0, 0);
       const blob = await new Promise<Blob>((resolve, reject) =>
@@ -652,7 +700,7 @@ async function sampleVideo(pid: number, file: File, interval: number, limit: num
       ]);
       added += result.added;
     }
-    return { added };
+    return { added, skipped };
   } finally {
     video.removeAttribute("src");
     video.load();
@@ -667,8 +715,21 @@ export async function request(url: string, body: unknown) {
   const pid = Number(q.get("project") || args?.project),
     id = Number(q.get("id") || args?.id);
   if (action === "studio") return studio(body as Parameters<typeof studio>[0]);
+  if (action === "geojson")
+    return geographicObjects((await metadata()).images.filter((i) => i.project === pid));
+  if (action === "import-raster")
+    return add(
+      pid,
+      await tileRaster(body as File, Number(q.get("size")), JSON.parse(q.get("bounds") || "null")),
+    );
   if (action === "import-video")
-    return sampleVideo(pid, body as File, Number(q.get("interval")), Number(q.get("limit")));
+    return sampleVideo(
+      pid,
+      body as File,
+      Number(q.get("interval")),
+      Number(q.get("limit")),
+      Number(q.get("change")),
+    );
   if (action === "project") return create(args.name, args.labels);
   if (action === "sample") return sample();
   if (action === "upload")

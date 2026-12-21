@@ -159,6 +159,7 @@ def predictor(workspace, cfg, labels):
             "No classes match YOLO. Add aliases such as Pedestrian=person.")
     def detect(path):
         result = model.predict(str(path), conf=cfg["confidence"], verbose=False, save=False,
+                               **({"device":cfg["device"], "imgsz":cfg["size"]} if "device" in cfg else {}),
                                **({"tile": cfg["tile"]} if cfg.get("tile") else {}))[0]
         boxes = []
         for det in result.boxes:

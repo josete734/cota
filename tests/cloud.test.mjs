@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.8.0");
+  assert.equal((await health.json()).version, "0.9.0");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });

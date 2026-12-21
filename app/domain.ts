@@ -21,11 +21,21 @@ export type Photo = {
   version: number;
   count: number;
   predictions: number;
-  provenance?: { provider: string; author: string; source: string; license: string; title: string };
+  provenance?: {
+    provider: string;
+    author: string;
+    source: string;
+    license: string;
+    title: string;
+    bounds?: number[];
+    grid?: number[];
+    offset?: number[];
+    originalSha256?: string;
+  };
 };
 export type Job = {
   id: number;
-  kind: "train" | "predict" | "export" | "benchmark";
+  kind: "train" | "predict" | "export" | "benchmark" | "arena";
   source: string;
   status: "done" | "queued" | "running" | "stopping" | "stopped" | "partial" | "error";
   done: number;

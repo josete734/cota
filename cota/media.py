@@ -10,10 +10,13 @@ from pathlib import Path
 from .store import require, valid_box
 
 
-def import_video(ws, pid, data, interval, limit):
+def import_video(ws, pid, data, interval, limit, change=0):
     import cv2
 
     ws.project(pid)
+    require(0 <= change <= 1, "Use a change threshold from 0 to 1.")
+    last = None
+    skipped = 0
     require(0.1 <= interval <= 600 and 1 <= limit <= 300, "Sample 1 to 300 frames, 0.1 to 600 seconds apart.")
     require(
         data[4:8] == b"ftyp" or data[:4] == b"RIFF" and data[8:12] == b"AVI ",
@@ -47,6 +50,12 @@ def import_video(ws, pid, data, interval, limit):
                 if not ok:
                     break
                 previous = number
+                if change:
+                    small = cv2.resize(frame, (48, 32), interpolation=cv2.INTER_AREA)
+                    if last is not None and float(cv2.absdiff(last, small).mean()) / 255 < change:
+                        skipped += 1
+                        continue
+                    last = small
                 ok, blob = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 96])
                 require(ok, "Could not encode a frame.")
                 item = ws.add_image(pid, f"{group}-{number:09d}.jpg", blob.tobytes(), batch=group)
@@ -55,7 +64,7 @@ def import_video(ws, pid, data, interval, limit):
         finally:
             reader.release()
     require(ids, "No readable video frames.")
-    return dict(batch=group, added=added, duplicates=len(ids) - added, ids=ids, fps=fps)
+    return dict(batch=group, added=added, duplicates=len(ids) - added, ids=ids, fps=fps, skipped=skipped)
 
 
 def selection(state, args):
