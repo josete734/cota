@@ -218,7 +218,7 @@ class TestPeer(unittest.TestCase):
             call("connections", {**payload, "key":"nan_pat_test"}, 400)
             call("connections", {**payload, "models":["../test"]}, 400)
             call("connections?key=forbidden", payload, 400)
-            call("connections", b"x"*20001, 400)
+            call("connections", b"x"*512001, 400)
             saved = call("connections", payload)
             self.assertEqual(providers.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("fake-secret", json.dumps(saved))

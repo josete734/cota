@@ -85,7 +85,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path):
         q = self.query
-        if path == "/api/session":
+        if path == "/api/connections":
+            from cloud.peer import connections
+            require(not isinstance(self.server,lan.LanServer), "Use the host to manage keys.")
+            self.send_json(connections(accounts.PATH.parent,None,accounts.PATH)[1])
+        elif path == "/api/session":
             remote = isinstance(self.server, lan.LanServer)
             self.send_json(dict(cloud=False, version=__version__,authenticated=True, account="local",
                                 name="Network host" if remote else "Local computer",
@@ -153,6 +157,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path):
         length = int(self.headers["Content-Length"])
+        if path == "/api/connections":
+            from cloud.peer import connections
+            require(not isinstance(self.server,lan.LanServer) and 0 < length <= 512000, "Use the host to manage keys.")
+            status,result=connections(accounts.PATH.parent,self.rfile.read(length),accounts.PATH)
+            require(status==200,result.get("error","Could not update connection."))
+            return result
         if path == "/api/colab-account":
             from . import colab_account
             require(not isinstance(self.server, lan.LanServer) and "?" not in self.path,

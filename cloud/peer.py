@@ -62,7 +62,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.7 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/1.0.0 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -92,18 +92,59 @@ PROVIDERS = {"qdivzero", "nan", "openai", "anthropic", "gemini"}
 account_lock = threading.Lock()
 
 
-def connections(folder, body):
+def discover(kind,key):
+    from urllib.parse import urlencode
+    urls = {"openai":"https://api.openai.com/v1/models","nan":"https://api.nan.builders/v1/models",
+            "qdivzero":"https://api.qdiv0.com/v1/models","anthropic":"https://api.anthropic.com/v1/models",
+            "gemini":"https://generativelanguage.googleapis.com/v1beta/models"}
+    headers={"Accept":"application/json","User-Agent":"Cota/1.0"}
+    if kind=="anthropic":
+        headers.update({"x-api-key":key,"anthropic-version":"2023-06-01"})
+    elif kind=="gemini":
+        headers["x-goog-api-key"]=key
+    else:
+        headers["Authorization"]="Bearer "+key
+    params={}
+    ids=[]
+    for _ in range(50):
+        url=urls[kind]+("?" + urlencode(params) if params else "")
+        data=json.loads(read(Request(url,headers=headers),4_000_000))
+        rows=data.get("data",data.get("models",[]))
+        for row in rows:
+            model=row if isinstance(row,str) else row.get("id") or row.get("name")
+            if not isinstance(model,str):
+                continue
+            if kind=="gemini":
+                model=model.removeprefix("models/")
+            if (re.fullmatch(r"[a-zA-Z0-9._:/-]{1,150}",model) and ".." not in model
+                    and key not in model and not model.startswith(("sk-","nan_pat_","AIza"))):
+                ids.append(model)
+        if kind=="gemini" and data.get("nextPageToken"):
+            params["pageToken"]=data["nextPageToken"]
+        elif data.get("has_more") and rows:
+            params["after_id" if kind=="anthropic" else "after"]=data.get("last_id") or rows[-1]["id"]
+        else:
+            if not ids:
+                raise ValueError()
+            return sorted(set(ids),key=str.casefold)
+    raise ValueError()
+
+
+def connections(folder, body, local_path=None):
     # The path is operator-owned. Never accept a path, endpoint or URL from a browser.
-    settings = usage.config(folder)
+    settings = {"providers":str(local_path),"manageProviders":True} if local_path else usage.config(folder)
     if settings.get("manageProviders") is not True:
         return 403, {"error": "Provider management is disabled."}
     path = Path(settings["providers"])
+    if local_path:
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    warning = None
     with account_lock:
         if path.is_symlink() or not path.is_absolute():
             raise ValueError()
         if path.exists():
             st = path.stat()
-            if not path.is_file() or st.st_mode & 0o077 or st.st_size > 16000 or st.st_uid != os.getuid():
+            if not path.is_file() or st.st_size > 512000 or (os.name != "nt" and (st.st_mode & 0o077 or st.st_uid != os.getuid())):
                 raise ValueError()
             accounts = json.loads(path.read_bytes())
             revision = f"{st.st_ino}-{st.st_mtime_ns}"
@@ -128,6 +169,13 @@ def connections(folder, body):
                     return 400, {"error": "Enter a valid API key without whitespace."}
                 if kind == "nan" and key.startswith("nan_pat_"):
                     return 400, {"error": "Use a NaN inference key, not a platform token."}
+                if data.get("discover") is True:
+                    try:
+                        models = list(dict.fromkeys((models or []) + discover(kind,key)))
+                    except (ValueError,TypeError,KeyError,AttributeError,OSError,IndexError):
+                        if not models:
+                            return 400, {"error":"Could not fetch models. Check the key or enter model IDs manually."}
+                        warning = "Catalog unavailable. Saved only the model IDs shown."
                 if not isinstance(models, list) or not models or any(
                     not isinstance(m, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,150}", m)
                     or ".." in m or m == key or m.startswith(("sk-", "nan_pat_", "AIza"))
@@ -144,7 +192,7 @@ def connections(folder, body):
             public[provider] = {"configured": True, "models": entry["models"]}
         if body:
             encoded = json.dumps(accounts, indent=2).encode()
-            if len(encoded) > 16000:
+            if len(encoded) > 512000:
                 return 400, {"error": "Too many saved models. Shorten the model list."}
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
                 temp = Path(out.name)
@@ -161,7 +209,7 @@ def connections(folder, body):
             if kind == "nan":
                 with usage.lock:
                     usage.cache.pop(folder, None)
-        return 200, {"accounts": public, "revision": revision}
+        return 200, {"accounts": public, "revision": revision, "warning":warning}
 
 
 class Peer:
@@ -395,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
             if usage.config(peer.home).get("manageProviders") is not True:
                 return self.respond(403)
         if operation == "connections":
-            if size > 20000 or url.query:
+            if size > 512000 or url.query:
                 return self.respond(400)
             try:
                 status, result = connections(peer.home, b"".join(self.body(size)) if size else None)

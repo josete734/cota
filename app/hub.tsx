@@ -110,7 +110,7 @@ const providers = {
   gemini: "Gemini",
 };
 type Provider = keyof typeof providers;
-type Snapshot = { revision: string; accounts: NonNullable<Session["accounts"]> };
+type Snapshot = { warning?: string; revision: string; accounts: NonNullable<Session["accounts"]> };
 
 export function Connections({
   session,
@@ -169,15 +169,18 @@ export function Connections({
         provider: kind,
         revision,
         action,
-        ...(remove ? { confirm: true } : { models, ...(key ? { key } : {}) }),
+        ...(remove
+          ? { confirm: true }
+          : { discover: fields.has("discover"), models, ...(key ? { key } : {}) }),
       });
       version(data.revision);
       changed(data.accounts);
       choose();
       notify(
-        remove
-          ? `${providers[kind]} disconnected from this computer.`
-          : `${providers[kind]} saved. Choose it in Auto-label.`,
+        data.warning ||
+          (remove
+            ? `${providers[kind]} disconnected from this computer.`
+            : `${providers[kind]} saved · ${data.accounts[kind]?.models.length} models. Choose one in Auto-label.`),
       );
     } catch (e) {
       fail(e instanceof Error ? e.message : "Could not save this connection.");
@@ -259,14 +262,22 @@ export function Connections({
                         placeholder={account ? "Leave blank to keep saved key" : "Paste an inference key"}
                       />
                     </label>
+                    <label className="row">
+                      <input type="checkbox" name="discover" defaultChecked />
+                      Fetch all available models on save
+                    </label>
+                    <small>
+                      Catalogs may include text-only models. Turn off discovery to restrict the list for
+                      agents and labeling.
+                    </small>
                     <label>
                       Model IDs
                       <textarea
                         rows={3}
                         name="models"
                         spellCheck={false}
-                        required
-                        defaultValue={account?.models.join("\n") ?? examples[kind]}
+                        placeholder={examples[kind]}
+                        defaultValue={account?.models.join("\n") ?? ""}
                       />
                     </label>
                     <small>
@@ -274,8 +285,7 @@ export function Connections({
                       {session.remote
                         ? "New keys pass through the Cometa relay over HTTPS."
                         : "New keys use your private connection."}{" "}
-                      Keys are saved on {session.linkedHost}. Saving does not test the provider or spend
-                      credits.
+                      Keys are saved on {session.linkedHost}. Discovery requests only model names.
                     </small>
                   </>
                 )}

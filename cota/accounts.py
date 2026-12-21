@@ -1,6 +1,7 @@
 """Server-owned provider accounts. Public metadata never includes credentials."""
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -14,10 +15,10 @@ def _read():
     if not PATH.exists():
         return {}
     require(
-        PATH.is_file() and not PATH.is_symlink() and PATH.stat().st_mode & 0o077 == 0,
+        PATH.is_file() and not PATH.is_symlink() and (os.name=="nt" or PATH.stat().st_mode & 0o077 == 0),
         "Keep the accounts file private (chmod 600).",
     )
-    require(PATH.stat().st_size <= 16_000, "Accounts file is too large.")
+    require(PATH.stat().st_size <= 512_000, "Accounts file is too large.")
     try:
         data = json.loads(PATH.read_text())
     except (OSError, json.JSONDecodeError):

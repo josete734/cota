@@ -35,6 +35,7 @@ import {
   Models,
   PartitionForm,
   ProjectForm,
+  ProjectSetup,
   ShortcutGuide,
   Training,
 } from "./forms";
@@ -58,6 +59,7 @@ const tabs = ["Label", "Dataset", "Studio", "Activity"] as const;
 const titles = {
   settings: "Settings",
   create: "New project",
+  guide: "Project guide",
   library: "Image library",
   zip: "Import dataset",
   labels: "Classes and aliases",
@@ -627,6 +629,9 @@ export default function Page() {
             })}
           </nav>
           <div className="grow" />
+          <button type="button" className="outline" title="Project guide" onClick={() => open("guide")}>
+            Guide
+          </button>
           <button type="button" title="Tools and commands (⌘K)" onClick={() => open("commands")}>
             <CommandIcon />
             <span className="wide">Tools</span>
@@ -986,9 +991,78 @@ export default function Page() {
               )}
             </>
           )}
-          {(modal === "create" || modal === "labels") && (
-            <ProjectForm {...feedback} project={modal === "labels" ? project : undefined} />
+          {modal === "guide" && (
+            <div className="setupWizard">
+              <h3>{project?.name}</h3>
+              {(
+                [
+                  [
+                    "Collect images",
+                    listing.images.length > 0,
+                    "Import photos, a video or an existing dataset.",
+                    () => open("upload"),
+                  ],
+                  [
+                    "Label objects",
+                    listing.images.some((i) => i.count),
+                    "Draw boxes or compare AI predictions.",
+                    () => open("models"),
+                  ],
+                  [
+                    "Review images",
+                    !!listing.images.length && listing.images.every((i) => i.reviewed),
+                    "Check missed objects and approve each image.",
+                    () => {
+                      finish();
+                      setTab("Label");
+                      const next = listing.images.find((i) => !i.reviewed);
+                      if (next) choosePhoto(next.id, true);
+                    },
+                  ],
+                  [
+                    "Split dataset",
+                    ["train", "val"].every((s) =>
+                      listing.images.some((i) => i.split === s && i.reviewed && i.count),
+                    ),
+                    "Keep related images together. Include labeled train and validation sets.",
+                    () => open("partition"),
+                  ],
+                  [
+                    "Train YOLO",
+                    listing.jobs.some((j) => j.kind === "train" && j.status === "done"),
+                    "Choose local compute or Google Colab.",
+                    () => open("train"),
+                  ],
+                  [
+                    "Evaluate results",
+                    false,
+                    "Inspect validation metrics and errors in Activity before exporting weights.",
+                    () => {
+                      finish();
+                      setTab("Activity");
+                    },
+                  ],
+                ] as const
+              ).map(([label, done, hint, action], i) => (
+                <button className="guideItem" type="button" key={label} onClick={action}>
+                  <b>
+                    {done ? "✓" : i + 1} · {label}
+                  </b>
+                  <small>{hint}</small>
+                </button>
+              ))}
+            </div>
           )}
+          {modal === "create" && (
+            <ProjectSetup
+              {...feedback}
+              start={(source) => {
+                if (source === "studio") setTab("Studio");
+                else if (source !== "blank") open(source);
+              }}
+            />
+          )}
+          {modal === "labels" && <ProjectForm {...feedback} project={project} />}
           {modal === "library" && pid && <Library {...feedback} pid={pid} />}
           {modal === "zip" && pid && <ZipForm {...feedback} pid={pid} />}
           {modal === "upload" && pid && (

@@ -141,7 +141,7 @@ async function hostRoute(req, env, operation) {
   if (write && (!req.body || !Number.isSafeInteger(size) || size <= 0 || size > 160 * 1024 ** 2))
     return Response.json({ error: "Invalid or oversized upload." }, { status: 413 });
   if (operation === "colab-account" && (url.search || size > 4096)) return deny();
-  if (operation === "connections" && (url.search || size > 20000)) return deny();
+  if (operation === "connections" && (url.search || size > 512000)) return deny();
   // Stable for one minute so the connector can cache verification across thumbnail requests.
   const exp = Math.min(user.exp, (Math.floor(Date.now() / 60000) + 2) * 60000);
   const ticket = await sign(env, { kind: "peer", peer: env.COTA_REMOTE.peer, account, scope: "remote", exp });
@@ -282,7 +282,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.7" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "1.0.0" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")

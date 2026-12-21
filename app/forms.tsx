@@ -172,6 +172,160 @@ export function ShortcutGuide() {
     </div>
   );
 }
+const goals = [
+  ["Blank project", "Define your own classes and workflow.", ""],
+  ["Wildlife surveys", "Count animals in camera-trap images.", "Deer\nFox\nWild boar"],
+  ["Drone mapping", "Find tree crowns in aerial imagery.", "Pine\nSpruce\nBroadleaf"],
+  ["Traffic monitoring", "Locate people and vehicles.", "Person\nCar\nTruck\nBicycle"],
+  ["Quality inspection", "Mark visible defects for review.", "Scratch\nCrack\nDent"],
+  ["Existing dataset", "Bring labeled images from YOLO or COCO.", ""],
+];
+export function ProjectSetup({
+  finish,
+  report,
+  start,
+}: Feedback & { start: (source: "upload" | "library" | "zip" | "studio" | "blank") => void }) {
+  const [step, go] = useState(0),
+    [goal, pick] = useState(0),
+    [name, setName] = useState(""),
+    [labels, setLabels] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [source, choose] = useState<Parameters<typeof start>[0]>("upload");
+  const classes = labels
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const paths = [
+    ["upload", "Upload images"],
+    ["library", "Browse image library"],
+    ["zip", "Import labeled ZIP"],
+    ["studio", "Open video or drone tools"],
+    ["blank", "Add images later"],
+  ] as const;
+  return (
+    <form
+      className="setupWizard"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        if (step === 1) {
+          go(2);
+          return;
+        }
+        if (step !== 2) return;
+        setBusy(true);
+        try {
+          const row = await api<{ id: number }>("project", { name: name.trim(), labels: classes });
+          finish(row.id);
+          start(source);
+        } catch (e) {
+          report((e as Error).message);
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="wizardTrack">
+        {["Goal", "Classes", "Start"].map((label, i) => (
+          <span key={label} aria-current={i === step ? "step" : undefined}>
+            {i + 1} · {label}
+          </span>
+        ))}
+      </div>
+      {step === 0 ? (
+        <>
+          <h3>What do you want to detect?</h3>
+          <div className="goalGrid">
+            {goals.map(([title, hint, defaults], i) => (
+              <button
+                type="button"
+                key={title}
+                onClick={() => {
+                  pick(i);
+                  setName(i && i !== 5 ? title : "");
+                  setLabels(defaults);
+                  choose(i === 5 ? "zip" : i === 2 ? "studio" : i === 0 ? "blank" : "upload");
+                  go(1);
+                }}
+              >
+                <b>{title}</b>
+                <small>{hint}</small>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : step === 1 ? (
+        <>
+          <h3>{goals[goal][0]}</h3>
+          <label>
+            Project name
+            <input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label>
+            Classes
+            <textarea
+              rows={5}
+              required
+              value={labels}
+              placeholder="One object type per line"
+              onChange={(e) => setLabels(e.target.value)}
+            />
+          </label>
+          <small>
+            {goal === 5
+              ? "Match the order of the class IDs in your dataset."
+              : "Use one class per line. Add aliases with =, for example Vehicle=car=truck."}
+          </small>
+        </>
+      ) : (
+        <>
+          <h3>{name}</h3>
+          <small>{classes.join(" · ")}</small>
+          <label>
+            Where will your images come from?
+            <select value={source} onChange={(e) => choose(e.target.value as typeof source)}>
+              {paths.map(([id, text]) => (
+                <option key={id} value={id}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>
+            {goal === 2
+              ? "Tile each flight separately to prevent overlap across splits. "
+              : goal === 4
+                ? "Include clean examples and review them as negatives. "
+                : goal === 1
+                  ? "Keep frames from one camera event together. "
+                  : goal === 3
+                    ? "Keep adjacent frames in one split. "
+                    : ""}
+            Use Project guide to label, review, split, train and evaluate. Creating a project starts no paid
+            jobs.
+          </p>
+        </>
+      )}
+      {step > 0 && (
+        <div className="row">
+          <button type="button" disabled={busy} onClick={() => go(step - 1)}>
+            Back
+          </button>
+          <div className="grow" />
+          <button
+            key={step}
+            type="submit"
+            className="primary"
+            disabled={busy || !name.trim() || !classes.length}
+          >
+            {step === 1 ? "Continue" : busy ? "Creating…" : "Create project"}
+            <ArrowRight />
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 export function ProjectForm({ project, finish, report }: Feedback & { project?: Project }) {
   const [name, setName] = useState(project?.name ?? "");
   const [labels, setLabels] = useState(project?.labels.join("\n") ?? "");
@@ -344,9 +498,18 @@ export const examples = {
   compatible: "gemma3",
   detector: "my-detector",
 };
-function VisionModel({ config, change }: { config: Config; change: (id: string) => void }) {
+function VisionModel({
+  config,
+  change,
+  models,
+}: {
+  models?: string[];
+  config: Config;
+  change: (id: string) => void;
+}) {
   const { kind, model } = config;
-  const choices = kind === "qdivzero" || kind === "nan" ? visionModels[kind] : undefined;
+  const base = kind === "qdivzero" || kind === "nan" ? visionModels[kind] : undefined;
+  const choices = models?.length ? models.map((id) => [id, base?.find((v) => v[0] === id)?.[1] || id]) : base;
   const selected = choices?.find(([id]) => id === model);
   return (
     <>
@@ -378,7 +541,8 @@ function VisionModel({ config, change }: { config: Config; change: (id: string) 
           />
         </label>
       )}
-      {choices && (
+      {models?.length && <small>{models.length} account models · Check image support before running.</small>}
+      {(kind === "qdivzero" || kind === "nan") && (
         <small>
           {kind === "nan"
             ? "Use a NaN inference key (sk-)."
@@ -527,7 +691,11 @@ export function Models({
               </>
             ) : (
               <>
-                <VisionModel config={c} change={(model) => update(c.id, { model })} />
+                <VisionModel
+                  models={accounts[c.kind]?.models}
+                  config={c}
+                  change={(model) => update(c.id, { model })}
+                />
                 {["compatible", "detector"].includes(c.kind) && (
                   <label>
                     Full service URL

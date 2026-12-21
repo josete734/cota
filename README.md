@@ -32,14 +32,28 @@ Use **Studio → Drone mode** to tile an orthophoto locally and save approved de
 
 ## Quick start
 
-Download **`cota-studio-0.9.7.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.7). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download a [1.0 launcher](https://github.com/josete734/cota/releases/tag/v1.0.0), extract it and open Cota. No terminal or existing Python environment is required. The launcher opens setup in your browser and installs Python 3.12, PyTorch, YOLO and the optional Colab CLI under your user profile. Keep the launcher for future starts.
+
+| Platform | Download | Open |
+| --- | --- | --- |
+| macOS · Apple silicon | [Mac](https://github.com/josete734/cota/releases/download/v1.0.0/Cota-1.0.0-macOS-arm64.zip) | Cota.app |
+| Windows · x64 | [Windows](https://github.com/josete734/cota/releases/download/v1.0.0/Cota-1.0.0-windows-amd64.zip) | Cota.exe |
+| Linux desktop | [x64](https://github.com/josete734/cota/releases/download/v1.0.0/Cota-1.0.0-linux-amd64.zip) · [ARM64](https://github.com/josete734/cota/releases/download/v1.0.0/Cota-1.0.0-linux-arm64.zip) | Cota, with execution allowed in file properties |
+
+The launchers are not notarized or publisher-signed. Your OS may require approval or block execution. Check SHA256SUMS before opening. First launch requires internet, several GB of free space and a desktop browser. Linux requires xdg-open. Data lives in `~/.cota-studio/data`. Existing manual installations keep their own data folder. Close a running installation before switching versions. Setup failures are logged in `~/.cota-studio/setup.log`.
+
+Choose **New project** to start blank or follow a template. Set the classes, choose an import source and use **Guide** for review, splitting, training and evaluation. Under **Settings → Connections**, save a provider to fetch its catalog. Not every listed model supports images. Disable discovery to manage a restricted list manually. Google authorization, connecting external accounts and optional private network pairing require your consent.
+
+### Manual installation
+
+Download **`cota-studio-1.0.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v1.0.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.9.7.zip
-cd cota-studio-0.9.7
+unzip cota-studio-1.0.0.zip
+cd cota-studio-1.0.0
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open
