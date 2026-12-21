@@ -103,7 +103,7 @@ def fetch_usage(key, start, end, cursor):
         "https://api.nan.builders/v1/usage?" + urlencode(query),
         headers={
             "Authorization": "Bearer " + key,
-            "User-Agent": "Cota-Peer/0.9.7 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/1.0.0 (+https://github.com/josete734/cota)",
         },
     )
     with build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=10) as response:
@@ -197,7 +197,7 @@ def provider(folder):
         report = {"status": "unavailable"}
         try:
             path = Path(config(folder)["providers"])
-            if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 16000:
+            if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 512000:
                 raise ValueError()
             account = json.loads(path.read_text()).get("nan", {})
             key = account.get("key")

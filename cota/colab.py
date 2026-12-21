@@ -24,10 +24,44 @@ LIVE_FIELDS = ("epoch", "metrics/precision(B)", "metrics/recall(B)", "metrics/mA
 HERE = Path(__file__).resolve().parent
 
 
+class WindowsPipe:
+    """Wait on Windows subprocess pipes, which select() cannot monitor."""
+    def __init__(self, process):
+        self.process = process
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def register(self, stream, events):
+        import msvcrt
+        self.handle = msvcrt.get_osfhandle(stream.fileno())
+
+    def select(self, timeout):
+        import ctypes
+        available = ctypes.c_ulong()
+        until = time.monotonic() + timeout
+        while self.process.poll() is None:
+            ok = ctypes.windll.kernel32.PeekNamedPipe(ctypes.c_void_p(self.handle), None, 0,
+                                                       None, ctypes.byref(available), None)
+            if not ok or available.value:
+                return True
+            if time.monotonic() >= until:
+                return False
+            time.sleep(.025)
+        return True
+
+
+def pipe_selector(process):
+    return WindowsPipe(process) if os.name == "nt" else selectors.DefaultSelector()
+
+
 def executable():
     # macOS launches .command files without the PATH set by the interactive shell.
-    if os.name != "posix":
-        return None
+    if os.name == "nt":
+        return shutil.which("colab.exe")
     return shutil.which("colab") or shutil.which(str(Path.home()/".local/bin/colab"))
 
 
@@ -76,7 +110,7 @@ def command(cli, session, action, *args, event=None, timeout=300, progress=None)
     with subprocess.Popen(command_line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, env={**os.environ, "PYTHONUNBUFFERED": "1"}) as proc:
         try:
-            with selectors.DefaultSelector() as selector:
+            with pipe_selector(proc) as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)
                 tail = b""
                 while True:

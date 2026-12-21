@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 · Guided projects and desktop launchers
+
+- Launch Cota from Finder, Windows Explorer or a Linux file manager. First launch installs the core runtime. Unsigned binaries may require OS approval.
+- Choose from six project paths and follow the project guide from import to evaluation.
+- Manage AI accounts locally or remotely and discover model IDs from five providers. Review image support and access limits before running jobs.
+
 ## 0.9.7 · Google Colab accounts
 
 - Connect the official CLI from Settings, verify access before direct training and confirm before signing out.

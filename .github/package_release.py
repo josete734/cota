@@ -54,6 +54,38 @@ def check_bundle(path, prefix):
             service.wait(timeout=10)
 
 
+WHEELS = {'darwin-arm64': ('https://files.pythonhosted.org/packages/64/b9/1a4105df3afe7af99791f5b00fb037d85b2e3aaa1227e95878538d51ecf3/uv-0.10.8-py3-none-macosx_11_0_arm64.whl', 'a253e5d2cae9e02654de31918b610dfc8f1f16a33f34046603757820bc45ee1b'), 'windows-amd64': ('https://files.pythonhosted.org/packages/a4/2b/b29510efa1e6f409db105dbdafbd942ca3a2b638bef682ff2e5b9f6e4021/uv-0.10.8-py3-none-win_amd64.whl', '1e63015284ed28c2112717256c328513215fb966a57c5870788eac2e8f949f28'), 'linux-amd64': ('https://files.pythonhosted.org/packages/20/74/652129a25145732482bb0020602507f52d9a5ca0e1a40ddd6deb27402333/uv-0.10.8-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl', '11dc790f732dc5fee61f0f6bd998fc2e9c200df1082245604ac091c32c23a523'), 'linux-arm64': ('https://files.pythonhosted.org/packages/c5/72/6e98e0f8b3fe80cb881c36492dca6d932fbb05f956dfdccbdb8ebe4ceff4/uv-0.10.8-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl', '57a24e15fd9dd4a36bcec2ccbe4b26d2a172c109e954a8940f5e8a8b965dae74')}
+
+def launchers(studio,version):
+    import plistlib
+    import shutil
+    with tempfile.TemporaryDirectory() as tmp:
+        work=Path(tmp)
+        shutil.copyfile(studio,work/"studio.zip")
+        shutil.copyfile(ROOT/".github/launcher.go",work/"launcher.go")
+        for platform,(url,digest) in WHEELS.items():
+            system,arch=platform.split("-")
+            suffix=".exe" if system=="windows" else ""
+            flags=f"-s -w -X main.version={version} -X main.wheel={url} -X main.checksum={digest}"
+            if suffix:
+                flags+=" -H=windowsgui"
+            exe=work/("Cota"+suffix)
+            subprocess.run(["go","build","-trimpath","-ldflags",flags,"-o",str(exe),"launcher.go"],
+                cwd=work,env=dict(os.environ,GOOS=system,GOARCH=arch,CGO_ENABLED="0"),check=True)
+            dest=DIST/f"Cota-{version}-{platform.replace('darwin','macOS')}.zip"
+            with zipfile.ZipFile(dest,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                if system=="darwin":
+                    z.writestr("Cota.app/Contents/Info.plist",plistlib.dumps(dict(CFBundleExecutable="Cota",
+                        CFBundleIdentifier="org.cometapp.cota.launcher",CFBundleName="Cota",CFBundlePackageType="APPL",
+                        CFBundleShortVersionString=version,LSUIElement=True)))
+                    z.write(exe,"Cota.app/Contents/MacOS/Cota")
+                else:
+                    z.write(exe,exe.name)
+            with (DIST/"SHA256SUMS").open("a") as out:
+                out.write(hashlib.sha256(dest.read_bytes()).hexdigest()+"  "+dest.name+"\n")
+            print("Built",dest.name,flush=True)
+
+
 def main():
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("Commit changes before packaging a release.")
@@ -86,6 +118,8 @@ def main():
     check_bundle(target, prefix)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     (DIST / "SHA256SUMS").write_text(f"{digest}  {target.name}\n")
+    if "--launchers" in sys.argv:
+        launchers(target,version)
     print(f"Verified {target.name} · {digest}")
 
 

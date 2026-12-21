@@ -71,7 +71,7 @@ def check(cli, begin=False):
         # Keep stdin open only while the official command waits for the Google code.
         deadline = time.monotonic() + 25
         import selectors
-        with selectors.DefaultSelector() as selector:
+        with colab.pipe_selector(process) as selector:
             selector.register(process.stdout, selectors.EVENT_READ)
             output = b""
             while time.monotonic() < deadline and len(output) < 65536:
@@ -142,7 +142,7 @@ def handle(data, queue):
                                            "('done','error','stopped','partial') LIMIT 1").fetchone(),
                             "Wait for training to finish before disconnecting Colab.")
                 stop()
-                python = Path(cli).resolve().with_name("python")
+                python = Path(cli).resolve().with_name("python.exe" if os.name=="nt" else "python")
                 require(python.is_file(), "Install the Colab CLI with uv tool install google-colab-cli.")
                 result = subprocess.run([str(python), "-I", "-c", SIGN_OUT], timeout=35,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

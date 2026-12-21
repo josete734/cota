@@ -57,3 +57,32 @@ class AccountTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CatalogTests(unittest.TestCase):
+    def test_pagination_and_filter(self):
+        from cloud import peer
+        from unittest.mock import patch
+        with patch.object(peer,"read",side_effect=[
+            b'{"models":[{"name":"models/image-a"}],"nextPageToken":"two"}',
+            b'{"models":[{"name":"models/image-b"},{"name":"../invalid"}]}'
+        ]) as read:
+            self.assertEqual(peer.discover("gemini","fake-key"),["image-a","image-b"])
+            self.assertTrue(read.call_args.args[0].full_url.endswith("pageToken=two"))
+        with patch.object(peer,"read",return_value=b'{"data":[{"id":"vision"},{"id":"fake-key"}]}'):
+            self.assertEqual(peer.discover("openai","fake-key"),["vision"])
+
+    def test_catalog_merge_and_manual_mode(self):
+        from cloud import peer
+        from unittest.mock import patch
+        import tempfile,json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td, patch.object(peer,"discover",return_value=["a","b"]) as listing:
+            path=Path(td)/"providers.json"
+            def send(payload):
+                return peer.connections(path.parent,json.dumps(payload).encode(),path)[1]
+            data=send(dict(action="connect",provider="nan",key="test-only",models=["a"],discover=True,revision="empty"))
+            self.assertEqual(data["accounts"]["nan"]["models"],["a","b"])
+            self.assertNotIn("test-only",json.dumps(data))
+            data=send(dict(action="update",provider="nan",models=["b"],revision=data["revision"]))
+            self.assertEqual(data["accounts"]["nan"]["models"],["b"])
+            listing.assert_called_once()

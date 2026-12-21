@@ -87,10 +87,10 @@ def record(action, params, accepted, result):
             entry[key] = params[key]
     if type(result.get("remoteCalls")) is int:
         entry["remoteCalls"] = result["remoteCalls"]
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0), 0o600)
     with os.fdopen(fd, "ab", buffering=0) as f:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or (os.name!="nt" and info.st_mode & 0o077):
             raise OSError("Keep the agent log private.")
         f.write((json.dumps(entry) + "\n").encode())
 
@@ -101,9 +101,9 @@ def history(args):
     path = location()
     recent = deque(maxlen=limit)
     if path.exists():
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        with os.fdopen(os.open(path, os.O_RDONLY | getattr(os,"O_NOFOLLOW",0) | getattr(os,"O_NONBLOCK",0)), "rb") as f:
             info = os.fstat(f.fileno())
-            require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077, "Keep the agent log private.")
+            require(stat.S_ISREG(info.st_mode) and (os.name=="nt" or not info.st_mode & 0o077), "Keep the agent log private.")
             for line in f:
                 try:
                     row = json.loads(line)
