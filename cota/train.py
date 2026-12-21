@@ -22,7 +22,16 @@ def main():
     settings.update({"sync": False})
     run = Path(sys.argv[1])
     cfg = json.loads((run/"config.json").read_text())
-    model = YOLO(sys.argv[2])
+    resume = bool(cfg.get("resume"))
+    model = YOLO(str(run/"fit/weights/last.pt") if resume else sys.argv[2])
+    if resume:
+        with (run/"fit/results.csv").open() as stream:
+            epochs = sum(1 for _ in csv.DictReader(stream))
+        checkpoint = model.ckpt or {}
+        if (not 0 < epochs < cfg["epochs"] or checkpoint.get("epoch") != epochs - 1
+                or checkpoint.get("optimizer") is None or list(model.names.values()) != cfg["labels"]):
+            raise ValueError("The training checkpoint and history do not match.")
+
     def progress(trainer):
         temp = run/"progress.tmp"
         temp.write_text(str(min(trainer.epoch+1, cfg["epochs"])))
@@ -49,7 +58,7 @@ def main():
         common["max_det"] = 1000
     if cfg.get("tile"):
         common["tile"] = cfg["tile"]
-    model.train(**common, name="fit", epochs=cfg["epochs"], seed=cfg["seed"], patience=cfg["patience"],
+    model.train(**common, name="fit", resume=resume, epochs=cfg["epochs"], seed=cfg["seed"], patience=cfg["patience"],
                 amp=cfg.get("amp", False), mosaic=cfg["mosaic"], fliplr=cfg["flip"])
     record(run/"validation.json",model.trainer.validator.metrics,cfg["labels"])
     stats = {k:float(v) for k,v in model.trainer.metrics.items() if "mAP" in k and math.isfinite(float(v))}

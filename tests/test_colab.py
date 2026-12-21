@@ -133,6 +133,57 @@ class ColabTests(unittest.TestCase):
         cli.write_text("import time; time.sleep(20)")
         self.assertFalse(colab.command(sys.executable, "example", str(cli), event=event))
 
+    @patch("cota.colab.command")
+    def test_resume_only_trusted_checkpoints_for_the_same_project_and_recipe(self, command):
+        command.side_effect = [True, False, True]
+        failed = self.start()
+        self.assertEqual(self.wait()["status"], "error")
+        command.reset_mock(side_effect=True)
+
+        def resume(source=failed, epochs=2, project=None):
+            return self.queue.train(project or self.pid, "yolo26n.pt", epochs, 128, "colab-t4",
+                                    options={"resume":source}, consent=True)
+        for value in (0, True, "../", failed + 777):
+            with self.assertRaises(Invalid):
+                resume(value)
+        with self.assertRaisesRegex(Invalid, "checkpoint"):
+            resume()
+        previous = self.root/"runs"/str(failed)
+        folder = previous/"checkpoint"
+        folder.mkdir()
+        (folder/"best.pt").write_bytes(b"best")
+        (folder/"last.pt").symlink_to(folder/"best.pt")
+        (folder/"results.csv").write_text(",".join(colab.LIVE_FIELDS) + "\n1,0.2,0.1,0.3,0.15,2,1\n")
+        with self.assertRaisesRegex(Invalid, "checkpoint"):
+            resume()
+        (folder/"last.pt").unlink()
+        (folder/"last.pt").write_bytes(b"last")
+        with self.assertRaisesRegex(Invalid, "same dataset"):
+            resume(epochs=3)
+        snapshot = self.ws.snapshot(self.pid)
+        snapshot["id"] = self.ws.create("Other", ["Car"])
+        with self.assertRaisesRegex(Invalid, "interrupted"):
+            self.queue.recipe(snapshot, "yolo26n.pt", 2, 128, "colab-t4", {"resume":failed}, True)
+        command.assert_not_called()
+        uploads = {}
+
+        def simulate(cli, session, action, *args, **kwargs):
+            if action == "upload":
+                uploads[args[1]] = args[0].read_bytes()
+            if action == "exec":
+                self.assertEqual(self.ws.listing(self.pid)["jobs"][0]["done"], 1)
+                kwargs["progress"]([2, .4, .3, .5, .2, 1, .9])
+                return False
+            return True
+
+        command.side_effect = simulate
+        resumed = resume()
+        self.assertEqual(self.wait()["done"], 2)
+        with zipfile.ZipFile(io.BytesIO(uploads["content/resume.zip"])) as archive:
+            self.assertEqual(set(archive.namelist()), {"fit/weights/last.pt","fit/weights/best.pt","fit/results.csv"})
+        self.assertEqual([p["epoch"] for p in insights.read_run(self.ws, self.pid, resumed)["series"]], [1,2])
+        self.assertEqual(command.call_args.args[2], "stop")
+
     def test_kernel_forwards_only_progress_from_child(self):
         script = self.root/"train.py"
         script.write_text('import sys\nprint("private", file=sys.stderr)\nprint("COTA_EPOCH=1")\n'

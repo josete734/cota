@@ -171,9 +171,15 @@ class Queue:
             require(model in ("yolo26n.pt","yolo26x.pt","yolo11n.pt"), "Colab requires official weights.")
             require(colab.executable(), "Google Colab CLI not found. Use the notebook.")
         params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False, tile=False)
+        resume = None
         if options is not None:
-            require(isinstance(options,dict) and set(options)<=set(params),"Unsupported option.")
-            params.update(options)
+            require(isinstance(options,dict) and set(options)<=set(params)|{"resume"},"Unsupported option.")
+            supplied = options.copy()
+            if "resume" in supplied:
+                resume = supplied.pop("resume")
+                require(type(resume) is int and 0 < resume < 2**63 and device in colab.DEVICES,
+                        "Choose an interrupted Colab run.")
+            params.update(supplied)
         for key,lo,hi in (("batch",1,128),("seed",0,2147483647),("patience",0,1000)):
             require(type(params[key]) is int and lo<=params[key]<=hi, f"Invalid parameter {key}")
         for key in ("mosaic","flip"):
@@ -190,6 +196,18 @@ class Queue:
         version = hashlib.sha256(json.dumps([labels,data],sort_keys=True).encode()).hexdigest()[:12]
         cfg = dict(model=model,epochs=epochs,size=size,device=device,labels=labels,version=version,
                    images=len(data),boxes=sum(len(row[2]) for row in data),**params)
+        if resume is not None:
+            with self.ws.db() as db:
+                row = db.execute("""SELECT status FROM jobs WHERE id=? AND project=? AND kind='train'""",
+                                 (resume, snapshot["id"])).fetchone()
+            require(row and row["status"] in ("error","stopped"), "Choose an interrupted Colab run.")
+            previous = self.ws.root/"runs"/str(resume)
+            require((previous/"config.json").is_file(), "No previous configuration.")
+            original = json.loads((previous/"config.json").read_text())
+            original.pop("resume", None)
+            require(original == cfg, "Resume requires the same dataset and training settings.")
+            colab.checkpoint_files(previous)
+            cfg["resume"] = resume
         return cfg
 
     def fit(self, job, event, snapshot, cfg):

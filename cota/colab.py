@@ -120,6 +120,19 @@ class CleanupError(Invalid):
     """The named session may need manual cleanup, even after cancellation."""
 
 
+def checkpoint_files(previous):
+    # Only the host operator can stage trusted checkpoints. The API accepts
+    # a job ID, never a path, pickle or URL from a browser or MCP client.
+    folder = previous/"checkpoint"
+    files = ("last.pt", "best.pt", "results.csv")
+    require(not previous.is_symlink() and not folder.is_symlink() and all(
+        (folder/f).is_file() and not (folder/f).is_symlink() and (folder/f).stat().st_size > 0
+        for f in files), "No trusted checkpoint staged for this run.")
+    require(sum((folder/f).stat().st_size for f in files) <= MAX_INPUT - 1024
+            and (folder/"results.csv").stat().st_size <= 4_000_000, "Checkpoint too large.")
+    return [(folder/f, "fit/" + ("" if f.endswith(".csv") else "weights/") + f) for f in files]
+
+
 def upload_input(cli, session, upload, event, update):
     count = math.ceil(upload.stat().st_size / CHUNK)
     with upload.open("rb") as src:
@@ -128,9 +141,10 @@ def upload_input(cli, session, upload, event, update):
                 return
             part = upload
             if count > 1:
-                part = upload.with_name(f"input.zip.{index:03d}")
+                part = upload.with_name(f"{upload.name}.{index:03d}")
                 part.write_bytes(src.read(CHUNK))
-            update(message=f"Uploading approved data to Google Colab · {index+1}/{count}")
+            kind = "checkpoint" if upload.name == "resume.zip" else "approved data"
+            update(message=f"Uploading {kind} to Google Colab · {index+1}/{count}")
             for attempt in range(3 if count > 1 else 1):
                 if command(cli, session, "upload", part, f"content/{part.name}", event=event):
                     break
@@ -181,6 +195,21 @@ def train(run, cfg, event, update):
     with tempfile.TemporaryDirectory(dir=run) as tmp:
         upload, result = Path(tmp)/"input.zip", Path(tmp)/"output.zip"
         package(run, upload)
+        history = {}
+        resume_zip = Path(tmp)/"resume.zip"
+        if cfg.get("resume"):
+            previous = run.parent/str(cfg["resume"])
+            with zipfile.ZipFile(resume_zip, "x") as archive:
+                for file, target in checkpoint_files(previous):
+                    archive.write(file, target)
+            with (previous/"checkpoint/results.csv").open() as stream:
+                for epoch, row in enumerate(csv.DictReader(stream, skipinitialspace=True), 1):
+                    values = [float(row[k]) for k in LIVE_FIELDS]
+                    require(values[0] == epoch and all(math.isfinite(v) for v in values), "Invalid training history.")
+                    history[epoch] = values
+            require(0 < len(history) < cfg["epochs"], "No remaining epochs.")
+            shutil.copyfile(previous/"checkpoint/results.csv", run/"live.csv")
+            update(done=len(history))
         if event.is_set():
             return
         # Keep the CLI name on the job even when the service restarts and resets the status message.
@@ -193,9 +222,10 @@ def train(run, cfg, event, update):
             if event.is_set():
                 return
             upload_input(cli, session, upload, event, update)
+            if resume_zip.is_file() and not event.is_set():
+                upload_input(cli, session, resume_zip, event, update)
             if event.is_set():
                 return
-            history = {}
 
             def progress(marker):
                 if marker == "T4":

@@ -23,22 +23,29 @@ def run_trainer(root, model):
             raise RuntimeError("The training process failed.")
 
 
-def run_training():
-    root = Path.cwd()/"cota-run"
-    root.mkdir()
-    if not Path("input.zip").exists():
-        parts = sorted(Path.cwd().glob("input.zip.[0-9][0-9][0-9]"))
-        with open("input.zip", "xb") as packed:
+def unpack(name, root):
+    if not Path(name).exists():
+        parts = sorted(Path.cwd().glob(f"{name}.[0-9][0-9][0-9]"))
+        with open(name, "xb") as packed:
             for index, part in enumerate(parts):
-                if part.name != f"input.zip.{index:03d}":
+                if part.name != f"{name}.{index:03d}":
                     raise ValueError("Missing input part")
                 with part.open("rb") as src:
                     shutil.copyfileobj(src, packed)
                 part.unlink()
-    with zipfile.ZipFile("input.zip") as archive:
+    with zipfile.ZipFile(name) as archive:
         archive.extractall(root)
+    Path(name).unlink()
+
+
+def run_training():
+    root = Path.cwd()/"cota-run"
+    root.mkdir()
+    unpack("input.zip", root)
     config = root/"config.json"
     cfg = json.loads(config.read_text())
+    if cfg.get("resume"):
+        unpack("resume.zip", root)
     if cfg["model"] not in ("yolo26n.pt", "yolo26x.pt", "yolo11n.pt"):
         raise ValueError("Unsupported base weights")
     cfg["colab"] = True
