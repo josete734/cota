@@ -4,6 +4,7 @@ import mimetypes
 import os
 import shutil
 import signal
+import sys
 import tempfile
 import threading
 import time
@@ -91,6 +92,13 @@ class Handler(BaseHTTPRequestHandler):
                                 name="Network host" if remote else "Local computer",
                                 lan=remote or bool(getattr(self.server, "lan", None)),
                                 colabCli=bool(colab.executable()), accounts=accounts.public()))
+        elif path == "/api/agent-setup":
+            from . import mcp_server
+            profile = mcp_server.setup_profile()
+            if not isinstance(self.server,lan.LanServer):
+                profile["host"] = dict(command=sys.executable, root=str(ROOT),
+                                       url=f"http://127.0.0.1:{self.server.server_port}")
+            self.send_json(profile)
         elif path == "/api/projects":
             self.send_json(self.ws.projects())
         elif path == "/api/list":

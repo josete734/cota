@@ -319,3 +319,23 @@ describe("orthophoto export", () => {
       expect(() => bounds(extent)).toThrow();
   });
 });
+
+describe("agent profiles", () => {
+  it("generates local read-only defaults, quotes paths and allows a tighter remote cap", async () => {
+    const { connector } = await import("../app/agents");
+    const profile = {
+      version: "test",
+      protocol: "test",
+      prompts: [],
+      tools: [],
+      host: { command: "/opt/O'Brien/.venv/bin/python", root: "/opt/O'Brien", url: "http://127.0.0.1:4918" },
+    };
+    const read = JSON.parse(connector(profile, "T3 Code", ["read"], 10));
+    expect(read.server.env.COTA_MCP_READ_ONLY).toBe("1");
+    expect(read.server.env.COTA_MCP_MAX_REMOTE_CALLS).toBe("0");
+    const remote = connector(profile, "OpenCode", ["read", "jobs", "remote"], 7);
+    expect(remote).toContain("COTA_MCP_MAX_REMOTE_CALLS=7");
+    expect(remote).toContain("O'\\''Brien");
+    expect(connector({ ...profile, host: undefined }, "OpenCode", ["read"], 1)).toBe("");
+  });
+});

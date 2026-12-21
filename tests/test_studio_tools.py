@@ -292,6 +292,7 @@ class StudioTools(unittest.TestCase):
         report = self.call("arena_report", job=job)
         self.assertEqual(set(report["ids"]), set(self.ids[3:6]))
         self.assertEqual(report["challenger"], names[1])
+        self.assertTrue(all(m["cpuMsPerImage"]>=0 for m in report["models"]))
         self.assertEqual([m["f1"] for m in report["models"]], [0, 1])
         self.assertEqual(self.call("evaluate_model")["models"], [])
         next_round = self.call("improvement_plan", job=job)

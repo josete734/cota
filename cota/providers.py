@@ -169,4 +169,10 @@ def predictor(workspace, cfg, labels):
                 box = valid_box(dict(label=label,x=x,y=y,w=x2-x,h=y2-y), mapping.values())
                 boxes.append(dict(box, score=float(det.conf.item())))
         return boxes
+    # Inspect the loaded detector after warmup, when fusion and precision choices have taken effect.
+    def tensor_bytes():
+        network = model.model
+        tensors = (*network.parameters(), *network.buffers())
+        return sum(t.numel() * t.element_size() for t in tensors)
+    detect.tensor_bytes = tensor_bytes
     return detect

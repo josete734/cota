@@ -89,6 +89,7 @@ function display(result){
       node("strong",m.source+" · F1 "+pct(m.f1));
       const meter=node("meter"); meter.value=m.f1; meter.setAttribute("aria-label",m.source+" F1");
       node("small","Precision "+pct(m.precision)+" · recall "+pct(m.recall)+" · p95 "+m.p95+" ms · "+m.fn+" missed · "+m.fp+" extra");
+      if(m.tensorBytes)node("small","CPU "+m.cpuMsPerImage+" ms per image · "+(m.tensorBytes/1048576).toFixed(1)+" MiB in model tensors");
     }
     node("p",data.challenger?"Review "+data.challenger:"Keep the baseline");
     if(data.canInspect){

@@ -1,6 +1,7 @@
 import {
   ArrowUpRight,
   Boxes,
+  Cable,
   ChevronRight,
   Film,
   GitBranch,
@@ -10,6 +11,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AgentSetup } from "./agents";
 import { ArenaForm } from "./arena";
 import { api, type Listing, type Project } from "./domain";
 import { PhotoImage } from "./photo";
@@ -60,6 +62,7 @@ const views = [
   ["Experiments", SlidersHorizontal],
   ["Model delivery", Boxes],
   ["Drone mode", MapPinned],
+  ["Agents & MCP", Cable],
 ] as const;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -201,7 +204,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
       <aside className="labRail">
         <div className="caption">Studio / {cloud ? "Browser" : "Local"}</div>
         {views.map(([label, Icon], index) =>
-          cloud && (index === 4 || index === 5) ? null : (
+          cloud && index > 3 && index !== 6 ? null : (
             <button
               type="button"
               key={label}
@@ -890,6 +893,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
+          {view === 7 && !cloud && <AgentSetup project={pid} />}
           {view === 6 && (
             <>
               <h3>Import an orthophoto</h3>

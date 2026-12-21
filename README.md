@@ -21,14 +21,14 @@
 
 ## Quick start
 
-Download **`cota-studio-0.9.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download **`cota-studio-0.9.1.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.1). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.9.0.zip
-cd cota-studio-0.9.0
+unzip cota-studio-0.9.1.zip
+cd cota-studio-0.9.1
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open

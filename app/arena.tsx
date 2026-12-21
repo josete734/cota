@@ -102,6 +102,8 @@ type Scores = {
     p50: number;
     p95: number;
     bytes: number;
+    cpuMsPerImage?: number;
+    tensorBytes?: number;
     fn: number;
     fp: number;
   }[];
@@ -189,8 +191,14 @@ export function ArenaReport({
                 Precision {pct(m.precision)} · recall {pct(m.recall)} · {m.fp} extra · {m.fn} missed
               </span>
               <small>
-                p50 {m.p50} ms · p95 {m.p95} ms · {(m.bytes / 1048576).toFixed(1)} MiB
+                p50 {m.p50} ms · p95 {m.p95} ms · {(m.bytes / 1048576).toFixed(1)} MiB on disk
               </small>
+              {m.cpuMsPerImage !== undefined && (
+                <small>
+                  CPU {m.cpuMsPerImage} ms per image
+                  {m.tensorBytes ? ` · ${(m.tensorBytes / 1048576).toFixed(1)} MiB in model tensors` : ""}
+                </small>
+              )}
             </div>
           ))}
           {!!result.errors.length && (

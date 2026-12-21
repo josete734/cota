@@ -234,6 +234,12 @@ class WorkspaceTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         self.addCleanup(server.shutdown)
         base=f"http://127.0.0.1:{server.server_port}/api/"
+        with urlopen(base+"agent-setup") as response:
+            setup=json.load(response)
+            self.assertEqual(len(setup["tools"]),66)
+            self.assertEqual(sum(r["scope"]=="read" for r in setup["tools"]),32)
+            self.assertEqual(setup["host"]["url"]+"/api/",base)
+            self.assertNotIn("accounts",setup)
         for headers in [{},{"Origin":"https://example.com","X-Cota":"1"},{"Host":"evil.test","X-Cota":"1"}]:
             with self.assertRaises(HTTPError) as error:
                 urlopen(Request(base+"project",data=b"{}",headers=headers))

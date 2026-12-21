@@ -6,6 +6,8 @@ The local [Model Context Protocol](https://modelcontextprotocol.io/) server conn
 
 Start [Cota](../README.md#quick-start) first. In a separate terminal, change into the installation directory and run `pwd` to find its absolute path. Replace `/opt/cota` below with that path. The Python environment must have Cota’s requirements installed.
 
+On the host, open a project and select **Studio → Agents & MCP**. The configurator starts with read-only access. Select additional permissions to preview the available tools, then copy the client configuration. The directory describes the installed server. It cannot inspect a client's live settings. Changing this preview has no effect on existing clients. Paired browsers can search the directory without seeing the host’s filesystem paths.
+
 ### T3 Code
 
 Register a local stdio server named `cota` with the following fields. In T3 Code an agent can register it with `t3_mcp_server_update`.

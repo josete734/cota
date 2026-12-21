@@ -456,6 +456,14 @@ PROMPTS={
 }
 
 
+def setup_profile():
+    """Describe the connector shipped here, independently of any client's active settings."""
+    return dict(version=__version__,protocol=PROTOCOL,prompts=list(PROMPTS),
+                tools=[dict(name="cota_"+name,scope=PERMISSIONS.get(name,"read"),
+                            description=description,interactive=name in APP_TOOLS)
+                       for name,description,_ in TOOLS])
+
+
 def handle(message):
     method = message.get("method")
     if method == "initialize":

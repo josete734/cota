@@ -86,18 +86,23 @@ def run(queue, job, event, state, models, settings):
         detect = providers.predictor(ws, cfg, state["labels"])
         detect(ws.path(records[0]["digest"]))
         elapsed = []
+        cpu = []
         for image in records:
             if event.is_set():
                 return "stopped", ""
+            start_cpu = time.process_time()
             start = time.perf_counter()
             boxes = detect(ws.path(image["digest"]))
             elapsed.append(1000 * (time.perf_counter() - start))
+            cpu.append((time.process_time() - start_cpu) * 1000)
             layers[image["id"]][name] = dict(job=job, boxes=boxes)
             done += 1
             queue.update(job, done=done)
         performance[name] = dict(
             p50=round(statistics.median(elapsed), 2),
             p95=round(sorted(elapsed)[math.ceil(0.95 * len(elapsed)) - 1], 2),
+            cpuMsPerImage=round(statistics.mean(cpu), 2),
+            tensorBytes=detect.tensor_bytes() if hasattr(detect, "tensor_bytes") else None,
             bytes=path.stat().st_size,
             sha256=fingerprint,
         )

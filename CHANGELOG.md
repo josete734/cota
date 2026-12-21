@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.1](https://github.com/josete734/cota/compare/v0.9.0...v0.9.1) · Agent setup and model resources
+
+- Open **Studio → Agents & MCP** on the host. Explore all 66 tools, choose permissions and generate a configuration for T3 Code or OpenCode with the current installation paths. Existing clients keep their settings.
+- Compare CPU time per image and the memory used by loaded model parameters and buffers alongside validation metrics and latency. Measurements are available on new arena jobs.
+- These additions run on the self-hosted service. The isolated browser edition keeps its own tools and account storage.
+
 ## [0.9.0](https://github.com/josete734/cota/compare/v0.8.0...v0.9.0) · Model arena and mapped datasets
 
 - Compare up to four local detectors on one frozen validation set. Inspect errors side by side and find similar training images for the next round.
