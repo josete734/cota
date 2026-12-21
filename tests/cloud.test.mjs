@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.9.4");
+  assert.equal((await health.json()).version, "0.9.5");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });
@@ -455,7 +455,7 @@ test("Only the linked Cometa account can use the computer, with fresh scoped cre
   const received = [];
   const remote = {
     ...env,
-    COTA_REMOTE: { peer, owner },
+    COTA_REMOTE: { peer, owner, reset: "once" },
     COTA_MACHINE: {
       fetch: async (r) => {
         const token = r.headers.get("X-Cota-Ticket");
@@ -488,6 +488,8 @@ test("Only the linked Cometa account can use the computer, with fresh scoped cre
   assert.ok(second.authenticated);
   assert.notEqual(second.account, account);
   assert.equal(second.computer, undefined);
+  assert.equal(second.reset, undefined);
+  assert.equal((await (await call("session")).json()).reset, "once");
   const secondHeaders = { ...headers, Cookie: secondCookie, "X-Cota-Account": second.account };
   assert.equal((await call("host/projects", { headers: secondHeaders })).status, 403);
   assert.equal((await call("host/provider-usage", { headers: secondHeaders })).status, 403);

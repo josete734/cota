@@ -15,7 +15,6 @@ import {
   Grid2X2,
   Image as ImageIcon,
   Layers,
-  Link2,
   List,
   Monitor,
   PencilLine,
@@ -30,7 +29,7 @@ import { useEffect, useState } from "react";
 import { Coast } from "./coast";
 import { api, type Project, type Session } from "./domain";
 import { Modal } from "./forms";
-import { linkedPeer, PeerPanel, rememberLink, requestedPeer } from "./peer";
+import { rememberLink } from "./peer";
 import { HostDownload, PhotoImage } from "./photo";
 import { defaults, type Preferences } from "./preferences";
 import { HostSummary, Usage } from "./usage";
@@ -71,7 +70,7 @@ export function SignIn({ error }: { error: string }) {
             <br />
             Train YOLO.
           </h1>
-          <p>Sign in with Cometa to work on your connected computer or keep a project in this browser.</p>
+          <p>Sign in with Cometa to connect your computer and work on the same projects from any device.</p>
           <a className="primary" href="/auth/continue">
             Continue with Cometa <ArrowUpRight />
           </a>
@@ -113,19 +112,14 @@ export function PreferencesForm({
   save: (prefs: Preferences) => void;
 }) {
   const [p, set] = useState(value);
-  const [used, estimate] = useState("");
-  useEffect(() => {
-    if (!session.cloud || !navigator.storage?.estimate) return;
-    navigator.storage
-      .estimate()
-      .then(({ usage, quota }) => {
-        if (usage !== undefined && quota)
-          estimate(
-            `${(usage / 1024 ** 2).toFixed(1)} MB used · ${(quota / 1024 ** 3).toFixed(1)} GB site quota`,
-          );
-      })
-      .catch(() => {});
-  }, [session.cloud]);
+  const providers: Record<string, string> = {
+    qdivzero: "QDivZero",
+    nan: "NaN",
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    gemini: "Gemini",
+  };
+  const configured = Object.entries(session.accounts || {}).filter(([, a]) => a.configured);
   return (
     <form
       className="prefs"
@@ -139,13 +133,10 @@ export function PreferencesForm({
         <div>
           <strong>{session.name}</strong>
           <p>
-            {session.cloud
-              ? "Data lives in this browser. Download a backup before clearing site data."
-              : session.linkedHost
-                ? `Edits are saved on ${session.linkedHost}.`
-                : "Files and models live in the Cota data directory."}
+            {session.linkedHost
+              ? `Edits are saved on ${session.linkedHost}.`
+              : "Files and models live in the Cota data directory."}
           </p>
-          {used && <small>{used}</small>}
         </div>
       </div>
       {session.lan && (
@@ -155,6 +146,30 @@ export function PreferencesForm({
           <ArrowUpRight />
         </a>
       )}
+      <section className="connectionList">
+        <h3>Connections</h3>
+        {configured.map(([kind, account]) => (
+          <details key={kind}>
+            <summary>{providers[kind] || kind} · Configured</summary>
+            <small>{account.models.join(" · ")}</small>
+          </details>
+        ))}
+        {!configured.length && <small>No saved AI providers.</small>}
+        <p>Google Colab · {session.colabCli ? "CLI installed" : "Notebook"}</p>
+        <details>
+          <summary>Manage AI providers</summary>
+          <p>
+            Choose a saved provider in Auto-label. Add, replace or remove saved accounts on the computer
+            running Cota in <code>~/Library/Application Support/Cota/providers.json</code>. Reload after
+            changes. Saved keys stay on that computer.
+          </p>
+        </details>
+        {session.linkedHost && (
+          <a className="outline" href={session.remote ? "/?view=usage" : "/?workspace=private&view=usage"}>
+            AI usage <ArrowUpRight />
+          </a>
+        )}
+      </section>
       <h3>Appearance</h3>
       <div className="radios">
         {[
@@ -277,13 +292,10 @@ export function Hub({
   prefs,
   save,
 }: Props) {
-  const [linked, setLinked] = useState(() => (session.cloud ? linkedPeer(session.account) : ""));
   const [section, view] = useState(() =>
     session.linkedHost && new URLSearchParams(location.search).get("view") === "usage"
       ? "AI usage"
-      : session.cloud && ((linked && !session.computer) || requestedPeer())
-        ? "Linked host"
-        : "Projects",
+      : "Projects",
   );
   useEffect(() => {
     if (!session.linkedHost) return;
@@ -292,20 +304,6 @@ export function Hub({
     else url.searchParams.delete("view");
     if (url.href !== location.href) history.replaceState(null, "", url);
   }, [section, session.linkedHost]);
-  const [target, setTarget] = useState(() => (session.cloud ? requestedPeer() : ""));
-  useEffect(() => {
-    if (!session.cloud) return;
-    const onHash = () => {
-      const next = requestedPeer();
-      if (next) {
-        setTarget(next);
-        view("Linked host");
-        search("");
-      }
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, [session.cloud]);
   const [query, search] = useState("");
   const [editing, edit] = useState<Project>();
   const [copying, copy] = useState(false);
@@ -356,27 +354,15 @@ export function Hub({
     <div className="hub">
       <aside className="side">
         <Brand />
-        {(session.linkedHost || session.computer) && (
-          <a
-            className="hostBadge"
-            href={session.linkedHost ? "/?workspace=browser" : "/?workspace=host"}
-            title={session.linkedHost ? "Switch to this browser" : "Open your computer"}
-          >
-            {session.linkedHost ? <Monitor /> : <Cloud />}
+        {session.linkedHost && (
+          <button className="hostBadge" type="button" onClick={settings} title="Connection settings">
+            <Monitor />
             <span>
-              <b>
-                {session.cloud ? "This browser" : session.remote ? session.computer : "Private connection"}
-              </b>
-              <small>
-                {session.cloud
-                  ? "Local storage"
-                  : session.remote
-                    ? "Cometa · Connected"
-                    : "Direct · Connected"}
-              </small>
+              <b className="truncate">{session.computer || session.linkedHost}</b>
+              <small>{session.remote ? "Cometa" : "Private"} · Connected</small>
             </span>
-            <ArrowUpRight />
-          </a>
+            <ChevronRight />
+          </button>
         )}
         <div className="find sideSearch">
           <Search />
@@ -415,25 +401,6 @@ export function Hub({
             >
               <Activity />
               AI usage
-            </button>
-          )}
-          {session.cloud && session.computer && (
-            <button type="button" onClick={() => location.assign("/?workspace=host")}>
-              <Monitor />
-              {session.computer}
-            </button>
-          )}
-          {session.cloud && !session.computer && (
-            <button
-              type="button"
-              aria-pressed={section === "Linked host"}
-              onClick={() => {
-                view("Linked host");
-                search("");
-              }}
-            >
-              <Link2 />
-              {linked ? "Linked host" : "Link host"}
             </button>
           )}
         </div>
@@ -506,13 +473,6 @@ export function Hub({
       </aside>
       {session.linkedHost && section === "AI usage" ? (
         <Usage host={session.linkedHost} query={query} />
-      ) : session.cloud && section === "Linked host" ? (
-        <PeerPanel
-          key={session.account + target}
-          account={session.account}
-          query={query}
-          changed={setLinked}
-        />
       ) : (
         <main className="desk">
           <div className="row deskHead">
@@ -558,10 +518,12 @@ export function Hub({
                 }}
               />
             </label>
-            <button type="button" className="primary" onClick={create}>
-              <Plus />
-              New project
-            </button>
+            {(section !== "Projects" || !!active.length || !!query) && (
+              <button type="button" className="primary" onClick={create}>
+                <Plus />
+                New project
+              </button>
+            )}
           </div>
           {section === "Projects" && !query && session.linkedHost && !!active.length && (
             <HostSummary onUsage={() => view("AI usage")} />
@@ -601,19 +563,20 @@ export function Hub({
                 <p>
                   {active.length
                     ? "60 synthetic images with boxes for four classes, ready for YOLO."
-                    : "Create a project or start with 60 labeled synthetic images."}
+                    : `Create a project on ${session.linkedHost || "this computer"} or explore 60 labeled images.`}
                 </p>
                 <div className="row wrap">
+                  {!active.length && (
+                    <button type="button" disabled={busy} onClick={create}>
+                      New project
+                      <ChevronRight />
+                    </button>
+                  )}
                   <button type="button" disabled={busy} onClick={() => demo(true)}>
                     <Boxes />
                     {busy ? "Preparing…" : "Create sample"}
                     <ChevronRight />
                   </button>
-                  {!session.cloud && (
-                    <button type="button" disabled={busy} onClick={() => demo(false)}>
-                      Try two photos
-                    </button>
-                  )}
                 </div>
               </div>
               <div className="featureArt">

@@ -24,7 +24,7 @@ Select a saved box in **Label**. Click vertices or trace a polygon, place keypoi
 
 Use **Studio → Drone mode** with a single north-up orthophoto. The host reads geographic WGS84 GeoTIFFs with a scale, one tie point and pixel areas. Reproject rotated or projected imagery first. For JPEG, PNG and WebP files, enter verified outer bounds in longitude and latitude order, west, south, east, north. A GPS position from a camera cannot locate a detected object. Split antimeridian crossings first.
 
-The host accepts up to 84 MP and 160 MiB. The browser workspace accepts up to 36 MP and 64 MiB with manual bounds. Preview the grid on JPEG, PNG or WebP before importing. A source stays in one split. Use a separate project for a different grid on the same source. Tiles at the edges retain their actual footprint. Review objects crossing tile boundaries manually.
+The host accepts up to 84 MP and 160 MiB. Preview the grid on JPEG, PNG or WebP before importing. A source stays in one split. Use a separate project for a different grid on the same source. Tiles at the edges retain their actual footprint. Review objects crossing tile boundaries manually.
 
 **Download GeoJSON** writes approved boxes or outlines as polygons and reports omitted images without location metadata. Backups and manifests can contain precise coordinates. Check them before sharing.
 
@@ -44,6 +44,6 @@ Open **Activity → View comparison**. At a fixed confidence threshold, correct 
 
 Inspect the frozen reference and predictions for the worst errors, up to 100 image and model pairs. **Find training examples** ranks pending training images by visual similarity to these errors, ignoring very close matches. Review them, save another checkpoint, train and rerun the comparison. If a sampled validation image changes, Cota asks you to compare again.
 
-## Local and browser workspaces
+## Connected studio
 
-The self-hosted service stores the database and model files under its data directory. The isolated browser edition supports class counts, local video sampling, manual shapes, checkpoint copies, batch approval and dataset export in IndexedDB. Browser capabilities depend on codecs and storage limits. Back up browser projects before clearing site data. Local model execution and the MCP server require the self-hosted edition.
+The self-hosted service stores the database and model files under its data directory. Sign in with the linked Cometa account to use those same projects online.

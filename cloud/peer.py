@@ -61,7 +61,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.4 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.5 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )

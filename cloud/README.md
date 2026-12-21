@@ -1,16 +1,16 @@
 # Cota Web
 
-[Open the studio](https://entrena.cometapp.org) and sign in with Cometa, Google or GitHub. Start with **Create sample** to inspect 60 labeled images. Use **Dataset** to check class coverage, change the split or download the annotations. **Train YOLO** prepares a ZIP for the [Colab notebook](../notebooks/Cota.ipynb). Run the notebook yourself and import its results in **Activity**.
+[Sign in with Cometa](https://entrena.cometapp.org), then connect your computer. Start with **New project** or explore 60 labeled images with **Create sample**.
 
-## Studio in the browser
+## One studio
 
-Open Studio to count validation coverage, review saved boxes in batches, extract frames from a compatible video or create a checkpoint. Restore a checkpoint to a separate project. The editor supports polygons, freehand outlines and keypoints. Browser projects stay separate from projects on a linked computer. Local inference, model-assisted contours, semantic search and model conversion are available in the [self-hosted release](https://github.com/josete734/cota/releases/tag/v0.9.1).
+The web app, local app and MCP work on the same projects. Open **Settings → Connections** to see configured providers and their models. On the host, manage permanent credentials in the private providers file. Refresh after changing it.
 
-Use **Drone mode** for north-up JPEG, PNG and WebP orthophotos. Enter verified WGS84 bounds, preview tile boundaries and export approved objects to GeoJSON. Tiles and coordinates stay in your browser until you share or export them. Check for precise locations in backups and manifests. The GeoTIFF reader and model arena require self-hosting. The video importer can skip samples with little visual change.
+Use **Drone mode** to plan tiles and export approved objects to GeoJSON. Check backups and manifests for precise locations before sharing.
 
 ## Cometa remote access
 
-When the operator has connected your computer, [sign in](https://entrena.cometapp.org/) from any browser with its linked Cometa account. The computer opens automatically, including on a new device without a VPN. The badge shows the workspace you are using. Click it to switch between the computer and [this browser](https://entrena.cometapp.org/?workspace=browser). If the computer is offline, you can retry or open the independent browser workspace.
+When the operator has connected your computer, sign in with its linked Cometa account from any browser. The computer opens automatically. The connection badge opens settings. If the computer is offline, start Cota on it and retry.
 
 The computer holds the original projects and runs the jobs. Edits from the browser, the local app and MCP reach the same database. Local jobs can continue after you close the tab. Choosing Colab or an external model can send data to that provider and use its quota. The app does not replicate projects into cloud storage or queue offline edits.
 
@@ -18,7 +18,7 @@ Remote traffic, including any images, settings, edits or exports you request, pa
 
 ### AI usage
 
-Open [AI usage](https://entrena.cometapp.org/?workspace=host&view=usage) to search by project or model, filter by job date and export the selected activity as JSON.
+Open [AI usage](https://entrena.cometapp.org/?view=usage) to search by project or model, filter by job date and export the selected activity as JSON.
 
 - **Cota activity** counts stored image results by job and model, including failures. Boxes are model outputs. Deleting a project can change the totals. Network retries and provider charges cannot be inferred from these counts. Training lists recorded epochs and counts a shared prefix only once on resume.
 - **Provider account** requests the current UTC month from NaN on demand, with a five-minute cache on the computer. Tokens, requests and credits cover every application using that account. The billing period and individual limits are shown separately when available. QDivZero usage in Cota is measured from stored results. Billing totals are unavailable with the inference key.
@@ -29,13 +29,13 @@ This deployment supports one computer and one linked account. First pair it priv
 
 1. Run `python3 cloud/peer.py --enable-remote` on the computer. To enable activity reporting, create a private `usage.json` in the bridge data directory with `database` set to the absolute path to the host’s `cota.sqlite`. For NaN reporting, also set `providers` to the absolute path to the existing owner-only provider file. Never put API keys in the bridge config.
 2. Connect a dedicated outbound Cloudflare Tunnel to a private [Workers VPC service](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/) targeting HTTP on `127.0.0.1:4919`. Do not publish a hostname for the bridge or the local Cota API. Keep tunnel credentials outside the checkout.
-3. Before both build and deploy, export `COTA_VPC_SERVICE` (the service ID), `COTA_PEER_ID` (the peer ID from `host.json`) and `COTA_OWNER_HASH` (the lowercase SHA-256 hex digest of the bytes of `linked-account`). Keep these in a private environment file outside the static assets. Omitting all three builds a browser and direct-only deployment.
-4. Sign in with the linked account. A fresh browser should show the computer. Other accounts should open their own browser workspace. The Worker verifies the session for every request and forwards only permitted Cota operations using short-lived, scoped tickets. The bridge checks its local permissions on every request.
+3. Before both build and deploy, export `COTA_VPC_SERVICE` (the service ID), `COTA_PEER_ID` (the peer ID from `host.json`) and `COTA_OWNER_HASH` (the lowercase SHA-256 hex digest of the bytes of `linked-account`). Keep these in a private environment file outside the static assets. Omitting all three builds a direct-only deployment.
+4. Sign in with the linked account. A fresh browser should show the computer. Other accounts should see connection setup. The Worker verifies the session for every request and forwards only permitted Cota operations using short-lived, scoped tickets. The bridge checks its local permissions on every request.
 5. Run `python3 cloud/peer.py --disable-remote` to revoke remote access immediately. Disabling studio access or unlinking also revokes it. Jobs already submitted keep running. Stop the connector and remove the Worker bindings to decommission the service.
 
 ## Link a private host
 
-Use **Link host** to view your self-hosted projects, training status, metrics and curves. The selected project refreshes every 12 seconds while the tab is visible. **Show previews** requests up to 12 thumbnails at a time. This overview is read-only. The optional studio edits the original workspace on the host. Browser projects stay separate.
+Use **Link host** to connect over Tailscale. With editing enabled the studio opens automatically. A read-only connection shows training status, metrics and optional previews.
 
 On the computer running Cota at `127.0.0.1:4918`, use Python 3.12 or later and the Tailscale CLI. Both devices must use the same Tailscale user identity. Enable HTTPS for your tailnet. From the web branch, initialize the reader, set up private Tailscale Serve, then keep the reader running.
 
@@ -59,7 +59,7 @@ After linking, the owner can enable full studio access on the host. Run the foll
 python3 cloud/peer.py --enable-studio
 ```
 
-Choose **Open studio** to manage all host projects, or **Edit project** to jump into a project. Imports, approvals, jobs and exports use the host database. You can start local or Colab training, use configured providers and download models. These actions can use real compute or paid services. The workspace badge returns to the browser workspace.
+Open **Connection settings** to manage a direct connection. Imports, approvals, jobs and exports use the host database. Starting training or using cloud providers can incur charges.
 
 The browser requests a separate two-minute studio ticket. The bridge checks the linked account and its local editing permission on every request. It forwards only supported Cota operations to loopback. It never forwards browser cookies, private network administration or the local MCP executable path. Use [direct mode](https://entrena.cometapp.org/?workspace=private) in a paired browser to keep images, edits and downloads on the private network. Only run the bridge with a web client you trust.
 
@@ -69,10 +69,10 @@ Use `python3 cloud/peer.py --disable-studio` to revoke editing for subsequent re
 
 ## Where the data goes
 
-- The browser workspace stores images and annotations in IndexedDB for the current browser profile and account. Signing out clears the Cota session. It leaves local projects and your Cometa session in place. Use a private browser profile on shared devices.
-- Download a project backup before switching browsers or clearing site data. A backup includes images and saved annotations. It excludes model suggestions and API keys. Cota uses the same project backup format for browser and host. Check the target file size limit before importing.
+- Projects live on the connected computer. Signing out clears the Cota session. Your Cometa session and project files remain in place.
+- Older browser projects can be downloaded from the connection screen and restored from a backup. They are never uploaded automatically.
 - Commons searches go to Openverse. If it times out, returns an error or limits requests, Cota looks up filenames starting with the search term in the Wikimedia Commons CC-Zero category. The studio indicates when this narrower search is active. Openverse’s mature-content filter is unavailable in this mode. Filename and category checks cannot guarantee suitable content. Cota checks the file revision and license on Commons before importing.
-- In browser mode, auto-labeling runs while the tab is open. Enter your own inference keys. Reloading clears the keys. OpenAI, Gemini, Anthropic and NaN receive requests directly from the browser. QDivZero uses a dedicated relay after confirmation for that batch. The relay forwards the key, image, model and classes to a fixed endpoint. Do not log request or response bodies or authorization headers.
+- The host sends images and labels to the inference providers you choose. Saved API keys are excluded from session responses.
 - The Worker has no project database or object store. In remote mode it relays authenticated traffic to the computer. In direct mode the bridge contacts it only to validate tickets. Local inference, host credentials, private network pairing and MCP are features of the [self-hosted edition](https://github.com/josete734/cota).
 
 ## Deployment

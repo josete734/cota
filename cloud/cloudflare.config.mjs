@@ -22,7 +22,13 @@ export default defineConfig({
       ...(COTA_VPC_SERVICE
         ? {
             COTA_MACHINE: bindings.vpcService({ id: COTA_VPC_SERVICE }),
-            COTA_REMOTE: bindings.json({ peer: COTA_PEER_ID, owner: COTA_OWNER_HASH }),
+            COTA_REMOTE: bindings.json({
+              peer: COTA_PEER_ID,
+              owner: COTA_OWNER_HASH,
+              ...(process.env.COTA_RESET_OWNER === COTA_OWNER_HASH && process.env.COTA_RESET_ID
+                ? { reset: process.env.COTA_RESET_ID }
+                : {}),
+            }),
           }
         : {}),
     },

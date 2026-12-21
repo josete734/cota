@@ -1400,3 +1400,50 @@ kbd,
     padding-inline: 16px;
   }
 }
+
+.workspaceSetup {
+  max-width: 1240px;
+  margin: auto;
+  padding: 20px clamp(16px, 4vw, 60px);
+  height: 100dvh;
+  overflow: auto;
+}
+.workspaceSetup header {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.workspaceSetup .desk {
+  height: auto;
+  padding-inline: 0;
+  overflow: visible;
+}
+.side .hostBadge {
+  width: 100%;
+  text-align: left;
+}
+.side .hostBadge span {
+  min-width: 0;
+}
+.side .hostBadge b {
+  display: block;
+}
+
+.connectionList {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.connectionList summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.connectionList details small,
+.connectionList details p {
+  display: block;
+  margin: 8px 0;
+  line-height: 1.55;
+}
+.connectionList a {
+  justify-self: start;
+}

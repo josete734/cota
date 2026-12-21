@@ -280,7 +280,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.4" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.9.5" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")
@@ -289,7 +289,7 @@ async function route(req, env) {
         authenticated: !!user,
         account: user?.account || "",
         name: user?.name || "",
-        ...((await pairedAccount(env, user)) ? { computer: "Mac mini" } : {}),
+        ...((await pairedAccount(env, user)) ? { computer: "Mac mini", reset: env.COTA_REMOTE.reset } : {}),
       });
     if (!user) return Response.json({ error: "Sign in with Cometa." }, { status: 401 });
     if (path === "/api/catalog") return catalog(searchParams);

@@ -26,9 +26,9 @@
 
 With [Cometa remote access](cloud/README.md#cometa-remote-access) enabled, sign in from any browser to open your computer’s projects, run jobs and see **AI usage**. Changes go straight to the computer. Keep it online. The web service relays requests through Cloudflare. You can also use a [direct private connection](cloud/README.md#link-a-private-host).
 
-Choose **This browser** for separate browser storage. Download a backup before clearing site data or changing devices. The [self-hosted edition](https://github.com/josete734/cota) adds local training, shared host credentials, private network access and MCP.
+The connection badge opens **Settings → Connections**. Projects and jobs are stored on your computer. If the computer goes offline, bring it back online and retry.
 
-Use **Studio → Drone mode** to tile an orthophoto locally and save approved detections as GeoJSON. The browser workspace supports explicit geographic bounds. See the [web guide](cloud/README.md) for storage details.
+Use **Studio → Drone mode** to tile an orthophoto locally and save approved detections as GeoJSON. See the [web guide](cloud/README.md) for storage details.
 
 ## Quick start
 

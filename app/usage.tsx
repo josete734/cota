@@ -71,8 +71,9 @@ const names: Record<string, string> = {
 };
 const display = (provider: string) => names[provider] || provider;
 const activity = (id: number) => {
-  const workspace = new URLSearchParams(location.search).get("workspace") === "private" ? "private" : "host";
-  return `/?workspace=${workspace}&view=activity#project=${id}&tab=activity`;
+  const workspace =
+    new URLSearchParams(location.search).get("workspace") === "private" ? "workspace=private&" : "";
+  return `/?${workspace}view=activity#project=${id}&tab=activity`;
 };
 const plural = (n: number, noun: string) => `${number(n)} ${noun}${n === 1 ? "" : "s"}`;
 const inflight = (job: JobUse) => ["queued", "running", "stopping"].includes(job.status);

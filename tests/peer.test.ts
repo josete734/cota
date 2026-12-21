@@ -93,3 +93,40 @@ test("Parallel studio requests share a separate grant and never forward browser 
     "Content-Type": "application/json",
   });
 });
+
+test("A reset only clears the selected account's old projects and reports once", async () => {
+  const { resetLegacyData } = await import("../app/peer");
+  const storage: Record<string, string> = {
+    "cota.host.a": host,
+    "cota.colab.peer.a.Mac mini.1": "report",
+    [`cota.colab.peer.a.${host}.1`]: "report",
+    "cota.colab.ab.1": "keep",
+    "cota.models.a": "keep",
+  };
+  vi.stubGlobal(
+    "localStorage",
+    Object.assign(storage, {
+      getItem: (key: string) => storage[key],
+      setItem: (key: string, v: string) => {
+        storage[key] = v;
+      },
+      removeItem: (key: string) => {
+        delete storage[key];
+      },
+    }),
+  );
+  const deleteDatabase = vi.fn(() => {
+    const req = { onsuccess: () => {} };
+    queueMicrotask(() => req.onsuccess());
+    return req;
+  });
+  vi.stubGlobal("indexedDB", { deleteDatabase });
+  await resetLegacyData("a", "once", "Mac mini");
+  await resetLegacyData("a", "once", "Mac mini");
+  expect(deleteDatabase).toHaveBeenCalledExactlyOnceWith("cota-v1-a");
+  expect(storage["cota.host.a"]).toBe(host);
+  expect(storage["cota.models.a"]).toBe("keep");
+  expect(storage["cota.colab.ab.1"]).toBe("keep");
+  expect(storage["cota.colab.peer.a.Mac mini.1"]).toBeUndefined();
+  expect(storage[`cota.colab.peer.a.${host}.1`]).toBeUndefined();
+});

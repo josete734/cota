@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { type Job, type Project, type Session, setHostTransport } from "./domain";
 import { type Run, RunDetails } from "./metrics";
+import { download } from "./zip";
 
 const hostKey = (account: string) => `cota.host.${account}`;
 const pendingKey = "cota.pending-host";
@@ -133,7 +134,7 @@ export class Connection {
       this.token = undefined;
       throw new PeerError(
         response.status,
-        "Studio access expired or was disabled. Return to Linked host and check your connection.",
+        "Studio access expired or was disabled. Open connection settings and check your connection.",
       );
     }
     if (!response.ok && !response.headers.get("Content-Type")?.includes("application/json"))
@@ -218,15 +219,17 @@ const reason = (error: unknown) =>
 const n = (value: number) => value.toLocaleString("en-US");
 const pct = (value?: number | null) => (typeof value === "number" ? `${(value * 100).toFixed(1)}%` : "—");
 
-export function PeerPanel({
-  account,
-  query,
-  changed,
-}: {
-  account: string;
-  query: string;
-  changed: (v: string) => void;
-}) {
+export function PeerPanel({ account, query }: { account: string; query: string }) {
+  const [legacy, setLegacy] = useState<Project[]>([]);
+  useEffect(() => {
+    async function findProjects() {
+      if (!(await indexedDB.databases()).some((db) => db.name === `cota-v1-${account}`)) return;
+      const browser = await import("./browser");
+      await browser.connect(account);
+      setLegacy((await browser.request("projects", undefined)) as Project[]);
+    }
+    void findProjects().catch(() => {});
+  }, [account]);
   const saved = linkedPeer(account);
   const [address, setAddress] = useState(requestedPeer() || saved);
   const [host, setHost] = useState(requestedPeer() && requestedPeer() !== saved ? "" : saved);
@@ -250,7 +253,7 @@ export function PeerPanel({
     previews(undefined);
     ask(false);
     fail("");
-    changed("");
+
     select(undefined);
     run(undefined);
     connection.current = null;
@@ -268,7 +271,6 @@ export function PeerPanel({
       sessionStorage.removeItem(pendingKey);
       if (hint()) history.replaceState(null, "", location.pathname + location.search);
       setHost(value);
-      changed(value);
     } catch (e) {
       fail(reason(e));
     } finally {
@@ -306,6 +308,10 @@ export function PeerPanel({
         if (job) params.set("job", String(job));
         const result = await conn.get<Snapshot>(`/snapshot${params.size ? `?${params}` : ""}`);
         if (!current) return;
+        if (result.studio && !new URLSearchParams(location.search).has("setup")) {
+          location.replace("/");
+          return;
+        }
         show(result);
         previews((existing) => (existing?.project === result.project ? existing : undefined));
         fail("");
@@ -361,14 +367,14 @@ export function PeerPanel({
     <main className="desk peer">
       <div className="deskHead row wrap">
         <div>
-          <h1>Linked host</h1>
+          <h1>{host ? "Connection settings" : "Connect your computer"}</h1>
           <p>{host || "Connect your self-hosted Cota workspace"}</p>
         </div>
         <div className="grow" />
         {host && (
           <>
             {snapshot?.studio && (
-              <a className="primary" href="/?workspace=host">
+              <a className="primary" href="/">
                 <Monitor />
                 Open studio
               </a>
@@ -396,13 +402,35 @@ export function PeerPanel({
           {error}
         </p>
       )}
+      {legacy.length > 0 && (
+        <details>
+          <summary>Download previous browser projects ({legacy.length})</summary>
+          <p>Choose a project to download a backup, then restore it on your computer.</p>
+          {legacy.map((p) => (
+            <button
+              type="button"
+              className="outline"
+              key={p.id}
+              onClick={async () => {
+                try {
+                  download(await (await import("./browser")).backup(p.id), `cota-${p.id}.zip`);
+                } catch {
+                  fail("Could not export this project.");
+                }
+              }}
+            >
+              {p.name}
+            </button>
+          ))}
+        </details>
+      )}
       {!host && (
         <section className="peerConnect">
           <Monitor size={30} />
           <h2>See your training live</h2>
           <p>
             Link your Cometa account over Tailscale. View projects, training curves and optional previews
-            directly from your computer. Your browser projects stay separate.
+            directly from your computer. Enable studio access on your computer to edit projects.
           </p>
           <form
             onSubmit={(e) => {
@@ -466,7 +494,7 @@ export function PeerPanel({
         </section>
       )}
       {host && !snapshot && !error && <p role="status">Reading projects…</p>}
-      {host && snapshot && (
+      {host && snapshot && !snapshot.studio && (
         <>
           <div className="peerMeta row wrap">
             <span className={error ? "paused" : ""}>
@@ -474,8 +502,7 @@ export function PeerPanel({
               {error ? "Sync paused" : "Synced"}
             </span>
             <small>
-              {new Date(snapshot.updated).toLocaleTimeString("en-GB")} ·{" "}
-              {snapshot.studio ? "Editing enabled" : "Read-only"} · Refreshes every 12 s
+              {new Date(snapshot.updated).toLocaleTimeString("en-GB")} · Read-only · Refreshes every 12 s
             </small>
           </div>
           <div className="peerBody">
@@ -516,12 +543,6 @@ export function PeerPanel({
                     {project.boxes === 1 ? "object" : "objects"}
                   </small>
                   <div className="grow" />
-                  {snapshot.studio && (
-                    <a className="outline editHost" href={`/?workspace=host#project=${project.id}`}>
-                      <ArrowRight />
-                      Edit project
-                    </a>
-                  )}
                   {!!project.total && (
                     <button
                       className="outline"
@@ -632,4 +653,28 @@ export function PeerPanel({
       )}
     </main>
   );
+}
+
+// A reset is explicitly scoped to a verified account and applies once per browser profile.
+export async function resetLegacyData(account: string, id: string, computer: string) {
+  const marker = `cota.reset.${account}`;
+  if (!account || !id || localStorage.getItem(marker) === id) return;
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(`cota-v1-${account}`);
+    request.onsuccess = () => resolve();
+    request.onerror = () =>
+      reject(new Error("Could not clear previous browser data. Retry to finish setup."));
+    request.onblocked = () =>
+      reject(new Error("Close other Cota tabs and retry to clear previous browser data."));
+  });
+  const scopes = [
+    account,
+    ...[computer, linkedPeer(account)].filter(Boolean).map((host) => `peer.${account}.${host}`),
+  ];
+  for (const scope of scopes) {
+    localStorage.removeItem(`cota.hide-sample.${scope}`);
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith(`cota.colab.${scope}.`)) localStorage.removeItem(key);
+  }
+  localStorage.setItem(marker, id);
 }

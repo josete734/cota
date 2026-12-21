@@ -25,16 +25,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArenaReport } from "./arena";
 import { ColabResults } from "./colab";
 import type { Session } from "./domain";
-import {
-  activateBrowser,
-  api,
-  type Detail,
-  initial,
-  type Listing,
-  type Project,
-  pending,
-  states,
-} from "./domain";
+import { api, type Detail, initial, type Listing, type Project, pending, states } from "./domain";
 import { Editor } from "./editor";
 import {
   type CommandAction,
@@ -51,7 +42,7 @@ import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
-import { openStudio } from "./peer";
+import { linkedPeer, openStudio, PeerPanel, requestedPeer, resetLegacyData } from "./peer";
 import { HostDownload, PhotoImage } from "./photo";
 import {
   defaultModel,
@@ -172,17 +163,35 @@ export default function Page() {
   useEffect(() => {
     api<Session>("session")
       .then(async (login) => {
-        const workspace = new URLSearchParams(location.search).get("workspace");
-        const useStudio =
-          login.cloud &&
-          login.authenticated &&
-          (workspace === "host" ||
-            workspace === "private" ||
-            (!!login.computer && workspace !== "browser" && !location.hash.startsWith("#peer=")));
-        const s = useStudio ? await openStudio(login, workspace === "private") : login;
-        if (s.authenticated && s.cloud) await activateBrowser(s.account);
-        identify(s);
+        let s = login;
+        if (login.cloud && login.authenticated) {
+          const url = new URL(location.href);
+          const mode = url.searchParams.get("workspace");
+          if (mode && mode !== "private") {
+            url.searchParams.delete("workspace");
+            if (mode === "browser" && !url.hash.startsWith("#peer=")) url.hash = "";
+            history.replaceState(null, "", url);
+          }
+          if (login.computer && login.reset)
+            await resetLegacyData(login.account, login.reset, login.computer);
+          if (
+            !login.computer &&
+            (!linkedPeer(login.account) || requestedPeer() || url.searchParams.has("setup"))
+          ) {
+            identify(login);
+            setReady(true);
+            return;
+          }
+          try {
+            s = await openStudio(login, mode === "private" && !!linkedPeer(login.account));
+          } catch (error) {
+            if (login.computer) throw error;
+            location.replace("/?setup=1");
+            return;
+          }
+        }
         if (!s.authenticated) {
+          identify(s);
           if (new URLSearchParams(location.search).has("login"))
             report("Could not start the session. Try again.");
           setReady(true);
@@ -193,6 +202,7 @@ export default function Page() {
         setConfigs(readModelConfigs(`cota.models.${s.account}`, defaultModel(preferences, s.cloud)));
         const selected = Number(new URLSearchParams(location.hash.slice(1)).get("project"));
         const all = await loadProjects();
+        identify(s);
         if (s.linkedHost) {
           if (all.some((p) => p.id === selected)) {
             setPid(selected);
@@ -284,13 +294,13 @@ export default function Page() {
     };
   }, [detailUrl]);
   useEffect(() => {
-    if (!session.account) return;
+    if (!session.account || session.cloud) return;
     try {
       localStorage.setItem(`cota.models.${session.account}`, JSON.stringify(publicModelConfigs(configs)));
     } catch {
       /* Model selection is a convenience, never a requirement. */
     }
-  }, [configs, session.account]);
+  }, [configs, session.account, session.cloud]);
   useEffect(() => {
     function before(e: BeforeUnloadEvent) {
       if (dirty) {
@@ -521,6 +531,22 @@ export default function Page() {
       </main>
     );
   if (session.cloud && !session.authenticated) return <SignIn error={error} />;
+  if (session.cloud && session.authenticated)
+    return (
+      <div className="workspaceSetup">
+        <header className="row">
+          <Brand />
+          <div className="grow" />
+          <span>{session.name}</span>
+          <form action="/auth/logout" method="post">
+            <button type="submit" className="outline">
+              Sign out
+            </button>
+          </form>
+        </header>
+        <PeerPanel account={session.account} query="" />
+      </div>
+    );
   if (!session.authenticated)
     return (
       <main className="loading">
@@ -529,9 +555,11 @@ export default function Page() {
         <button className="primary" type="button" onClick={() => location.reload()}>
           Retry
         </button>
-        <a className="outline" href="/?workspace=browser">
-          Open browser workspace
-        </a>
+        {new URLSearchParams(location.search).has("workspace") && (
+          <a className="outline" href="/">
+            Reconnect with Cometa
+          </a>
+        )}
         <form action="/auth/logout" method="post">
           <button type="submit">Sign out</button>
         </form>
@@ -543,9 +571,7 @@ export default function Page() {
         <header className="top">
           <button type="button" className="backHome" title="All projects" onClick={goHome}>
             <LayoutGrid />
-            <span>
-              {session.remote ? session.computer : session.linkedHost ? "Host projects" : "Projects"}
-            </span>
+            <span>Projects</span>
           </button>
           <div className="switch">
             <select
@@ -931,9 +957,9 @@ export default function Page() {
           {modal === "settings" && (
             <>
               <PreferencesForm value={prefs} session={session} save={saveSettings} />
-              {session.linkedHost && (
-                <a href="/?workspace=browser" className="outline">
-                  Open browser workspace
+              {session.linkedHost && !session.remote && (
+                <a href="/?setup=1" className="outline">
+                  Connection settings
                 </a>
               )}
               {(session.cloud || session.linkedHost) && (

@@ -62,6 +62,7 @@ export type Session = {
   cloud: boolean;
   linkedHost?: string;
   computer?: string;
+  reset?: string;
   remote?: boolean;
   webAccount?: string;
   authenticated: boolean;
