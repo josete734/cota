@@ -7,10 +7,13 @@ import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree as ET
 
 from PIL import Image
 
+from cota import library
 from cota.dataset import archive, backup, restore
 from cota.formats import import_zip
 from cota.insights import read_run, summary
@@ -42,6 +45,104 @@ def wiki(data,license="cc0"):
               thumburl="https://thumb.wikimedia.org/thumb.png",
               extmetadata={k:{"value":v} for k,v in meta.items()})
     return {"query":{"pages":[dict(pageid=1,ns=6,title="File:Tree.png",imageinfo=[info])]}}
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        for cached in (library.search_page, library.commons_titles):
+            cached.cache_clear()
+            self.addCleanup(cached.cache_clear)
+        self.enterContext(patch.object(library, "retry_openverse_at", 0))
+        self.enterContext(patch.object(library, "thumbnails", {}))
+        self.enterContext(patch("cota.library.time.time", return_value=1000))
+
+    def test_openverse_preferred_and_empty_results_do_not_trigger_fallback(self):
+        hit = dict(license="cc0", foreign_landing_url="https://commons.wikimedia.org/?curid=1")
+        hits = [hit, hit, dict(hit, license="by"), dict(hit, mature=True),
+                dict(hit, foreign_landing_url="https://invalid.test/?curid=9")]
+        with patch.object(library, "metadata", side_effect=[
+            dict(results=hits, page_count=2), wiki(png("blue")), dict(results=[], page_count=2)
+        ]) as lookup:
+            first = library.search("commons", "tree", 1)
+            self.assertEqual([item["id"] for item in first["items"]], [1])
+            self.assertTrue(first["more"])
+            self.assertNotIn("mode", first)
+            self.assertEqual(library.search("commons", "tree", 2), dict(items=[], more=False))
+            self.assertEqual(lookup.call_count, 3)
+            self.assertIn("mature=false", lookup.call_args_list[0].args[0])
+            self.assertIn("pageids=1&", lookup.call_args_list[1].args[0])
+
+    def test_retries_after_cooldown_and_keeps_fallback_pages_consistent(self):
+        error = HTTPError(library.OPENVERSE, 429, "Rate limited", {"Retry-After": "120"}, None)
+        with patch.object(library, "build_opener") as opener, patch("cota.library.time.monotonic", return_value=50):
+            opener.return_value.open.side_effect = error
+            with self.assertRaisesRegex(Invalid, "rate limit"):
+                library.fetch(library.OPENVERSE)
+        self.assertEqual(library.retry_openverse_at, 170)
+        self.assertEqual(library.retry_delay("Thu, 01 Jan 1970 00:18:20 GMT"), 100)
+        self.assertEqual(library.retry_delay("not a date"), 60)
+        members = [dict(ns=6, pageid=i, title=f"File:Red fox {i}.JPG") for i in range(1, 18)]
+        members.insert(0, members[0])
+        for title in ("File:Other.jpg", "File:Red fox.pdf", "File:Red fox Unsplash.jpg", "File:Red fox NSFW.jpg"):
+            members.insert(0, dict(ns=6, pageid=99, title=title))
+        def lookup(url):
+            if url.startswith(library.OPENVERSE):
+                return dict(results=[], page_count=0)
+            params = parse_qs(urlsplit(url).query)
+            if "list" in params:
+                self.assertEqual(params["cmtitle"], ["Category:CC-Zero"])
+                self.assertEqual(params["cmstartsortkeyprefix"], ["red fox"])
+                return dict(query=dict(categorymembers=members))
+            image = wiki(png("blue"))["query"]["pages"][0]
+            return dict(query=dict(pages=[dict(image, pageid=int(i)) for i in params["pageids"][0].split("|")]))
+        with patch("cota.library.time.monotonic", return_value=169) as clock, patch.object(
+            library, "metadata", side_effect=lookup
+        ) as requests:
+            first = library.search("commons", "red_fox", 1)
+            self.assertEqual([i["id"] for i in first["items"]], list(range(1, 17)))
+            self.assertTrue(first["more"])
+            self.assertEqual(first["mode"], "prefix")
+            clock.return_value = 171
+            second = library.search("commons", "red fox", 2, first["mode"])
+            self.assertEqual([i["id"] for i in second["items"]], [17])
+            self.assertFalse(second["more"])
+            self.assertEqual(requests.call_count, 3)
+            self.assertNotIn("mode", library.search("commons", "red fox", 1))
+
+    def test_fallback_still_checks_metadata_and_empty_files(self):
+        members = [dict(ns=6, title="File:Tree.png", pageid=1)]
+        for field in ("License", "Restrictions", "Categories"):
+            with self.subTest(field=field):
+                image = wiki(png("red"))
+                info = image["query"]["pages"][0]["imageinfo"][0]
+                info["extmetadata"][field] = {"value": "Nudity" if field == "Categories" else "restricted"}
+                with patch.object(library, "metadata", side_effect=[
+                    Invalid("Openverse timeout"), dict(query=dict(categorymembers=members)), image
+                ]):
+                    self.assertEqual(library.search("commons", "tree", 1), dict(items=[], more=False, mode="prefix"))
+                library.search_page.cache_clear()
+                library.commons_titles.cache_clear()
+
+    def test_fallback_distinguishes_empty_results_from_service_errors(self):
+        with patch.object(library, "metadata", side_effect=[
+            {"error": "upstream"}, dict(query=dict(categorymembers=[])), {"error": "overloaded"}
+        ]):
+            self.assertEqual(library.search("commons", "absent", 1), dict(items=[], more=False, mode="prefix"))
+            with self.assertRaisesRegex(Invalid, "Commons search failed"):
+                library.search("commons", "tree", 1, "prefix")
+        with self.assertRaises(Invalid):
+            library.search("met", "tree", 1, "prefix")
+        with self.assertRaises(Invalid):
+            library.search("commons", "tree", 1, "other")
+
+    def test_verification_error_does_not_retry_with_another_search(self):
+        hit = dict(license="cc0", foreign_landing_url="https://commons.wikimedia.org/?curid=1")
+        with patch.object(library, "metadata", side_effect=[
+            dict(results=[hit], page_count=1), Invalid("Could not verify the license")
+        ]) as lookup:
+            with self.assertRaisesRegex(Invalid, "verify the license"):
+                library.search("commons", "tree", 1)
+            self.assertEqual(lookup.call_count, 2)
 
 
 class StudioTests(unittest.TestCase):

@@ -12,7 +12,7 @@ from PIL import Image
 
 from .store import Invalid, aliases, require, valid_box
 
-FORMATS = ("all","yolo","coco","voc","csv")
+FORMATS = ("all","yolo","coco","voc","csv","segment","obb","classify")
 SPLITS = {"train":"train","val":"val","valid":"val","validation":"val","test":"test"}
 
 
@@ -160,6 +160,18 @@ def coco_rows(z,names,mapping):
             x,y,w,h = a["bbox"]
             boxes[a["image_id"]].append(dict(label=label,x=x/im["width"],y=y/im["height"],
                                              w=w/im["width"],h=h/im["height"]))
+            box = boxes[a["image_id"]][-1]
+            for field,stride in (("segmentation",2),("keypoints",3)):
+                raw = a.get(field)
+                if field=="segmentation" and isinstance(raw,list) and len(raw)==1:
+                    raw = raw[0]
+                if not isinstance(raw,list) or not raw or not all(type(v) in (int,float) for v in raw):
+                    continue
+                require(w>0 and h>0 and len(raw)%stride==0,"Invalid COCO shape.")
+                points = [[min(1,max(0,(raw[k]-x)/w)),min(1,max(0,(raw[k+1]-y)/h))]
+                          for k in range(0,len(raw),stride) if stride==2 or raw[k+2]>0]
+                if points and len(points)<=(512 if stride==2 else 128):
+                    box["polygon" if stride==2 else field]=points
         for iid, im in images.items():
             name = im["file_name"]
             candidate = str(PurePosixPath(file).parent/name)

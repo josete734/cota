@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/josete734/cota/compare/v0.7.1...v0.8.0) · Studio and visual agents
+
+- Explore a new workspace with local Geist fonts, an interactive terrain illustration and project review indicators.
+- Preview validation coverage, review similar images, save checkpoints and restore changes as a new project.
+- Sample video, track saved boxes, label by example with YOLOE and trace objects with GrabCut or SAM. Export polygons, quadrilaterals and single-class image folders.
+- Run a local training plan or a matrix of recipes, inspect prediction errors, benchmark CPU latency and export models.
+- Connect agents through 57 MCP tools and three workflow prompts. Pixel access, import and training permissions can be restricted independently.
+- Install optional dependencies for CLIP and conversion as described in the [Studio guide](https://github.com/josete734/cota/blob/v0.8.0/docs/STUDIO.md). Keep your existing data directory and back it up before upgrading.
+
+## [0.7.1](https://github.com/josete734/cota/compare/v0.7.0...v0.7.1) · Commons search
+
+- When Openverse is unavailable or rate-limited, Cota finds CC0 files directly on Wikimedia Commons by matching the start of filenames. The studio tells you when it uses this search and keeps the same mode as you turn pages.
+- The local service and MCP still verify the license and file revision before importing.
+- The image filter reset button now reads **Show all images** in English.
+
 ## [0.7.0](https://github.com/josete734/cota/compare/v0.6.0...v0.7.0) · English studio and agent tools
 
 - The studio, local network pairing screens, API messages, notebook and guides now use English. Existing annotations, project names and labels keep their original text.

@@ -151,7 +151,7 @@ export function PreferencesForm({
       <h3>Appearance</h3>
       <div className="radios">
         {[
-          ["lagoon", "Ocean", "#057d77"],
+          ["lagoon", "Cobalt", "#203ce1"],
           ["iris", "Indigo", "#5255c9"],
           ["ember", "Clay", "#bd4e24"],
         ].map(([accent, title, color]) => (
@@ -352,16 +352,16 @@ export function Hub({
               <strong>{total ? Math.round((approved / total) * 100) : 0}%</strong>
             </div>
             <div className="pulseGrid" aria-hidden="true">
-              {Array.from({ length: 24 }, (_, index) => {
-                const p = active[index];
-                return (
-                  <i
-                    key={p?.id ?? `empty-${index}`}
-                    title={p ? `${p.name} · ${p.approved} of ${p.total} approved` : undefined}
-                    style={{ opacity: p ? 0.18 + 0.82 * (p.total ? p.approved / p.total : 0) : 0.07 }}
-                  />
-                );
-              })}
+              {Array.from({ length: 100 }, (_, i) => (
+                <i
+                  key={String(i + 1)}
+                  style={{
+                    opacity: total
+                      ? 0.12 + 0.88 * Math.min(1, Math.max(0, (100 * approved) / total - i))
+                      : 0.12,
+                  }}
+                />
+              ))}
             </div>
             <small>
               {approved.toLocaleString("en-US")} of {total.toLocaleString("en-US")} images
@@ -471,7 +471,18 @@ export function Hub({
               <div className="caption">
                 <span /> {active.length ? "Sample project" : "First training run"}
               </div>
-              <h2>{active.length ? "Train on the sample dataset" : "Train your first object detector."}</h2>
+              <h2>
+                {active.length ? (
+                  <>
+                    Train on the <em>sample dataset</em>
+                  </>
+                ) : (
+                  <>
+                    Train your first <em>object detector</em>
+                  </>
+                )}
+                <b>.</b>
+              </h2>
               <p>
                 {active.length
                   ? "60 synthetic images with boxes for four classes, ready for YOLO."

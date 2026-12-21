@@ -28,14 +28,14 @@ The [web edition](cloud/README.md) keeps each account’s projects in the curren
 
 ## Quick start
 
-Download **`cota-studio-0.7.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.7.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download **`cota-studio-0.8.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.8.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.7.0.zip
-cd cota-studio-0.7.0
+unzip cota-studio-0.8.0.zip
+cd cota-studio-0.8.0
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open
@@ -117,7 +117,7 @@ The default server listens on loopback without a password. For another device on
 | [Datasets and review](docs/DATASETS.md) | Keyboard shortcuts, file formats, splits and image sources |
 | [Model connections](docs/PROVIDERS.md) | Provider accounts, model comparison and the HTTP detector contract |
 | [Training and evaluation](docs/TRAINING.md) | Local runs, Colab, metrics and inference with the best checkpoint |
-| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 13 tools |
+| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 57 tools |
 | [Design notes](RESEARCH.md) | Engineering decisions and a protocol for comparing labelers |
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [AGPL-3.0-only](LICENSE)

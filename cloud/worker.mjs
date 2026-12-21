@@ -136,7 +136,7 @@ async function route(req, env) {
     return qdivzero(req);
   }
   if (!["GET", "HEAD"].includes(req.method)) return deny();
-  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.7.0" });
+  if (path === "/api/health") return Response.json({ ok: true, service: "cota-studio", version: "0.8.0" });
   if (path.startsWith("/api/")) {
     const user = await verify(env, cookie(req, sessionCookie), "studio");
     if (path === "/api/session")
@@ -168,7 +168,7 @@ export default {
     if (!h.has("Content-Security-Policy"))
       h.set(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.nan.builders; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.nan.builders; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
       );
     if (!new URL(req.url).pathname.startsWith("/_next/static/")) h.set("Cache-Control", "private, no-store");
     return out;

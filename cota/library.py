@@ -6,7 +6,9 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -26,6 +28,23 @@ HOSTS = {"api.openverse.org", "commons.wikimedia.org", "upload.wikimedia.org",
          "thumb.wikimedia.org", "collectionapi.metmuseum.org", "images.metmuseum.org"}
 LIMIT = 32 * 1024 * 1024
 slots = threading.BoundedSemaphore(3)
+cache_lock = threading.Lock()
+retry_openverse_at = 0.0
+EXCLUDED = re.compile(r"inaturalist|unsplash|pexels[.]com", re.I)
+SENSITIVE = re.compile(
+    r"(?:^|[\s_()|:-])(?:nsfw|nude|nudity|naked|sexually explicit|pornography|pornographic|"
+    r"genitalia|sexual intercourse)(?:$|[\s_()|.:-])", re.I
+)
+
+
+def retry_delay(value):
+    """Retry-After can be a number of seconds or an HTTP date."""
+    try:
+        if value and value.isascii() and value.isdecimal():
+            return max(1, int(value)) if len(value) <= 10 else 60
+        return max(1, parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return 60
 
 
 def allowed(url, hosts):
@@ -34,15 +53,21 @@ def allowed(url, hosts):
 
 
 def fetch(url, limit=4_000_000):
+    global retry_openverse_at
     require(allowed(url, HOSTS), "Host outside the library.")
     req = Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+    timeout = 4.5 if url.startswith(OPENVERSE) else 14
     try:
-        with slots, build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=14) as response:
+        with slots, build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=timeout) as response:
             data = response.read(limit + 1)
             require(len(data) <= limit, "File exceeds download limit.")
             return data
     except HTTPError as exc:
         if exc.code == 429:
+            if url.startswith(OPENVERSE):
+                delay = retry_delay(exc.headers.get("Retry-After", ""))
+                with cache_lock:
+                    retry_openverse_at = max(retry_openverse_at, time.monotonic() + delay)
             raise Invalid("Catalog rate limit reached. Try again later.") from None
         raise Invalid(f"Catalog returned HTTP {exc.code}.") from None
     except (URLError, OSError):
@@ -66,11 +91,13 @@ def commons(ids):
     query = dict(action="query", format="json", formatversion=2,
                  pageids="|".join(map(str, ids)), prop="imageinfo",
                  iiprop="url|extmetadata|size|mime|sha1", iiurlwidth=330,
-                 iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|License|Restrictions|Credit")
+                 iiextmetadatafilter="LicenseShortName|LicenseUrl|Artist|License|Restrictions|Credit|Categories")
     response = metadata(WIKI + urlencode(query))
-    require("query" in response, "Wikimedia Commons could not verify the search.")
+    data = response.get("query") if isinstance(response, dict) else None
+    pages = data.get("pages") if isinstance(data, dict) else None
+    require(isinstance(pages, list), "Wikimedia Commons could not verify the search.")
     rows = []
-    for page in response["query"]["pages"]:
+    for page in pages:
         info = (page.get("imageinfo") or [{}])[0]
         if not info or page.get("pageid") not in ids or page.get("ns") != 6:
             continue
@@ -83,8 +110,8 @@ def commons(ids):
                 or not info.get("sha1") or not allowed(info["url"], {"upload.wikimedia.org"})
                 or not allowed(info.get("thumburl", ""), {"upload.wikimedia.org", "thumb.wikimedia.org"})):
             continue
-        text = (page["title"] + " " + tags.get("Credit","")).lower()
-        if any(s in text for s in ("inaturalist","unsplash","pexels.com")):
+        if (EXCLUDED.search(page["title"] + " " + tags.get("Credit", ""))
+                or SENSITIVE.search(page["title"] + "|" + tags.get("Categories", ""))):
             continue
         pid = page["pageid"]
         rows.append(dict(provider="commons", id=pid, title=plain(page["title"][5:]),
@@ -108,20 +135,64 @@ def museum(oid):
                  license="CC0-1.0", licenseUrl=CC0, revision=url)]
 
 
+class OpenverseUnavailable(Invalid):
+    """Only discovery failures should switch catalogs, never verification failures."""
+
+
+def openverse(term, page):
+    result = metadata(OPENVERSE + urlencode(dict(q=term, license="cc0", source="wikimedia",
+                                               page=page, page_size=16, mature="false")))
+    require(isinstance(result, dict) and isinstance(result.get("results"), list)
+            and type(result.get("page_count")) is int, "Invalid Openverse response.")
+    ids = []
+    for hit in result["results"][:16]:
+        if not isinstance(hit, dict) or hit.get("license") != "cc0" or hit.get("mature"):
+            continue
+        url = hit.get("foreign_landing_url")
+        if not isinstance(url, str) or not allowed(url, {"commons.wikimedia.org"}):
+            continue
+        number = parse_qs(urlsplit(url).query).get("curid", [""])[0]
+        if re.fullmatch(r"[1-9][0-9]{0,11}", number):
+            ids.append(int(number))
+    return list(dict.fromkeys(ids)), page < min(20, result["page_count"])
+
+
 @lru_cache(maxsize=48)
-def search_page(provider, term, page, interval):
+def commons_titles(term, interval):
+    # Category membership only discovers candidates. commons() verifies each file independently.
+    query = dict(action="query", format="json", formatversion=2, list="categorymembers",
+                 cmtitle="Category:CC-Zero", cmtype="file", cmprop="ids|title", cmlimit=500,
+                 cmstartsortkeyprefix=term, cmendsortkeyprefix=term + "\U0010fffd")
+    result = metadata(WIKI + urlencode(query))
+    data = result.get("query") if isinstance(result, dict) else None
+    members = data.get("categorymembers") if isinstance(data, dict) else None
+    require(isinstance(members, list), "Wikimedia Commons search failed. Try again later.")
+    prefix = "file:" + term.casefold()
+    ids = []
+    for item in members:
+        if not isinstance(item, dict):
+            continue
+        title, pid = item.get("title"), item.get("pageid")
+        if (item.get("ns") == 6 and type(pid) is int and 0 < pid < 10**12
+                and isinstance(title, str) and title.casefold().startswith(prefix)
+                and title.casefold().endswith((".jpg", ".jpeg", ".png", ".webp"))
+                and not EXCLUDED.search(title) and not SENSITIVE.search(title)):
+            ids.append(pid)
+    return list(dict.fromkeys(ids))
+
+
+@lru_cache(maxsize=48)
+def search_page(provider, term, page, interval, mode=None):
     if provider == "commons":
-        result = metadata(OPENVERSE + urlencode(dict(q=term, license="cc0", source="wikimedia",
-                                                    page=page, page_size=16, mature="false")))
-        ids = []
-        for hit in result.get("results", []):
-            url = hit.get("foreign_landing_url") or ""
-            if hit.get("license")!="cc0" or not allowed(url, {"commons.wikimedia.org"}):
-                continue
-            number = parse_qs(urlsplit(url).query).get("curid", [""])[0]
-            if number.isdigit():
-                ids.append(int(number))
-        return dict(items=commons(ids), more=result.get("page_count",0)>page)
+        if mode != "prefix":
+            try:
+                ids, more = openverse(term, page)
+            except ValueError as exc:
+                raise OpenverseUnavailable("Openverse search failed.") from exc
+            return dict(items=commons(ids), more=more)
+        ids = commons_titles(term, interval)
+        end = page * 16
+        return dict(items=commons(ids[end-16:end]), more=page < 20 and len(ids) > end, mode="prefix")
     require(provider=="met", "Unknown catalog.")
     result = metadata(MET.replace("/v1/", "/v1.1/") + "search?" + urlencode(
         dict(q=term, hasImages="true", isPublicDomain="true", limit=8, offset=(page-1)*8)))
@@ -134,12 +205,23 @@ def search_page(provider, term, page, interval):
 
 
 thumbnails = {}
-cache_lock = threading.Lock()
 
 
-def search(provider, term, page):
+def search(provider, term, page, mode=None):
     require(type(page) is int and 1 <= page <= 20, "Invalid page.")
-    result = search_page(provider, clean(term), page, int(time.time()//600))
+    require(provider in ("commons", "met"), "Unknown catalog.")
+    require(mode is None or (mode == "prefix" and provider == "commons"), "Invalid search mode.")
+    term = clean(term)
+    if provider == "commons":
+        term = clean(unicodedata.normalize("NFC", term).replace("_", " "))
+        with cache_lock:
+            if time.monotonic() < retry_openverse_at:
+                mode = "prefix"
+    interval = int(time.time() // 600)
+    try:
+        result = search_page(provider, term, page, interval, mode)
+    except OpenverseUnavailable:
+        result = search_page(provider, term, page, interval, "prefix")
     with cache_lock:
         for item in result["items"]:
             thumbnails[provider,item["id"]] = (time.monotonic(), item["thumbnail"])

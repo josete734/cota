@@ -22,6 +22,7 @@ import { type PointerEvent, useEffect, useRef, useState } from "react";
 import {
   api,
   type Box,
+  browserOnly,
   clamp,
   color,
   type Detail,
@@ -38,6 +39,7 @@ import { PhotoImage } from "./photo";
 type Drag = { start: Point; index: number; box?: Box; anchor?: Point };
 type Props = {
   detail: Detail;
+  project: number;
   labels: string[];
   next: (offset: number) => void;
   afterSave: (advance: boolean) => void;
@@ -48,12 +50,43 @@ type Props = {
   total: number;
 };
 
-export function Editor({ detail, labels, next, afterSave, dirty, report, run, position, total }: Props) {
+export function Editor({
+  project,
+  detail,
+  labels,
+  next,
+  afterSave,
+  dirty,
+  report,
+  run,
+  position,
+  total,
+}: Props) {
   const { image: photo, predictions } = detail;
   const [boxes, setBoxes] = useState<Box[]>(photo.boxes);
   const [history, setHistory] = useState<Box[][]>([]);
   const [future, setFuture] = useState<Box[][]>([]);
-  const [selected, select] = useState(-1);
+  const [selected, setSelected] = useState(-1);
+  function select(index: number) {
+    if (index !== selected) cancelShape();
+    setSelected(index);
+  }
+  const lastEdit = useRef(0);
+  const [tracing, trace] = useState(false);
+  const [method, chooseMethod] = useState("grabcut");
+  const [shape, setShape] = useState<"polygon" | "keypoints" | null>(null);
+  const [points, place] = useState<[number, number][]>([]);
+  function cancelShape() {
+    setShape(null);
+    place([]);
+  }
+  function replaceShape(update: Partial<Box>) {
+    edit(
+      boxes.map((b, i) => (i === selected ? { ...b, ...update } : b)),
+      selected,
+    );
+    cancelShape();
+  }
   const [label, setLabel] = useState(labels[0]);
   const [drawing, draw] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -93,10 +126,11 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   }
   const altered = JSON.stringify(boxes) !== JSON.stringify(photo.boxes) || split !== photo.split;
   useEffect(() => {
-    dirty(altered);
+    dirty(altered || points.length > 0);
     return () => dirty(false);
-  }, [altered, dirty]);
+  }, [altered, dirty, points.length]);
   function edit(value: Box[], index = -1) {
+    lastEdit.current++;
     setHistory((h) => [...h.slice(-49), boxes]);
     setFuture([]);
     setBoxes(value);
@@ -104,6 +138,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   }
   function undo() {
     if (!history.length) return;
+    lastEdit.current++;
     setFuture([boxes, ...future]);
     setBoxes(history[history.length - 1]);
     setHistory(history.slice(0, -1));
@@ -111,6 +146,7 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   }
   function redo() {
     if (!future.length) return;
+    lastEdit.current++;
     setHistory([...history, boxes]);
     setBoxes(future[0]);
     setFuture(future.slice(1));
@@ -131,6 +167,10 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
     );
   }
   async function save(approve: boolean) {
+    if (shape || tracing) {
+      report("Finish the current shape before saving.");
+      return;
+    }
     if (saving) return;
     if (
       approve &&
@@ -163,6 +203,16 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   }
   function start(e: PointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || !e.isPrimary) return;
+    if (shape && selectedBox) {
+      const p = point(e);
+      const u = (p.x - selectedBox.x) / selectedBox.w,
+        v = (p.y - selectedBox.y) / selectedBox.h;
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1 && points.length < (shape === "polygon" ? 512 : 128))
+        place((previous) =>
+          previous.length < (shape === "polygon" ? 512 : 128) ? [...previous, [u, v]] : previous,
+        );
+      return;
+    }
     const target = e.target as HTMLElement;
     const index = drawing ? -1 : Number(target.closest<HTMLElement>("[data-index]")?.dataset.index ?? -1);
     select(index);
@@ -208,6 +258,10 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
   // The handler needs the current edit history and selection on every render.
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (shape) {
+        if (e.key === "Escape") cancelShape();
+        return;
+      }
       if (
         document.querySelector("dialog[open]") ||
         (e.target as HTMLElement)?.closest("input,textarea,select,button:focus-visible")
@@ -287,6 +341,42 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
           color: stroke,
         }}
       >
+        <svg className="shapeOverlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {b.polygon && (
+            <polygon
+              points={b.polygon.map(([x, y]) => [100 * x, 100 * y].join(",")).join(" ")}
+              fill={stroke}
+              fillOpacity={0.28}
+              stroke={stroke}
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {active && shape === "polygon" && (
+            <polyline
+              points={points.map(([x, y]) => [100 * x, 100 * y].join(",")).join(" ")}
+              fill="none"
+              stroke="white"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {Array.from(
+            new Map(
+              [...(b.keypoints ?? []), ...(active ? points : [])].map((p) => [p.join(","), p]),
+            ).values(),
+          ).map(([x, y]) => (
+            <circle
+              cx={x * 100}
+              cy={y * 100}
+              r="1.5"
+              key={`${x}-${y}`}
+              stroke={stroke}
+              fill="white"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
         <span
           className="boxlabel"
           style={{
@@ -333,7 +423,22 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
               }}
               onPointerDown={start}
               onPointerMove={(e) => {
-                if (drag.current) setTemp(dragTo(e));
+                if (
+                  shape === "polygon" &&
+                  selectedBox &&
+                  e.buttons === 1 &&
+                  points.length &&
+                  points.length < 512
+                ) {
+                  const p = point(e),
+                    u = (p.x - selectedBox.x) / selectedBox.w,
+                    v = (p.y - selectedBox.y) / selectedBox.h;
+                  const [x, y] = points[points.length - 1];
+                  if (u >= 0 && u <= 1 && v >= 0 && v <= 1 && Math.hypot(u - x, v - y) > 0.025)
+                    place((previous) =>
+                      previous.length < (shape === "polygon" ? 512 : 128) ? [...previous, [u, v]] : previous,
+                    );
+                } else if (drag.current) setTemp(dragTo(e));
               }}
               onPointerUp={finish}
               onPointerCancel={() => {
@@ -533,6 +638,33 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
                     </fieldset>
                   );
                 })}
+                {compare && !browserOnly() && (
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={async () => {
+                      const change = lastEdit.current;
+                      try {
+                        const response = await api<{ boxes: Box[] }>("studio", {
+                          action: "consensus",
+                          project,
+                          id: photo.id,
+                          votes: 2,
+                          jobs: latest.slice(0, 6).map((p) => p.job),
+                        });
+                        if (!response.boxes.length) {
+                          report("No objects have at least two matching predictions.");
+                          return;
+                        }
+                        if (canvas.current && lastEdit.current === change) edit(merge(boxes, response.boxes));
+                      } catch (e) {
+                        report((e as Error).message);
+                      }
+                    }}
+                  >
+                    Add weighted consensus
+                  </button>
+                )}
                 {!!proposals.length && (
                   <div className="proposalBulk">
                     <button
@@ -609,6 +741,94 @@ export function Editor({ detail, labels, next, afterSave, dirty, report, run, po
             ))}
             {selectedBox && (
               <div className="boxProperties">
+                <div className="row wrap shapeTools">
+                  {shape ? (
+                    <>
+                      <small>
+                        {shape === "polygon"
+                          ? "Click or trace · four corners for OBB"
+                          : "Click inside this box"}{" "}
+                        · {points.length} points
+                      </small>
+                      <button
+                        type="button"
+                        className="outline"
+                        disabled={!points.length}
+                        onClick={() => place(points.slice(0, -1))}
+                      >
+                        Back
+                      </button>
+                      <button type="button" onClick={cancelShape}>
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={points.length < (shape === "polygon" ? 3 : 1)}
+                        onClick={() => replaceShape({ [shape]: points })}
+                      >
+                        Finish
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="outline" onClick={() => setShape("polygon")}>
+                        Polygon
+                      </button>
+                      <button type="button" className="outline" onClick={() => setShape("keypoints")}>
+                        Keypoints
+                      </button>
+                      {!browserOnly() && (
+                        <select
+                          aria-label="Outline method"
+                          disabled={tracing}
+                          value={method}
+                          onChange={(e) => chooseMethod(e.target.value)}
+                        >
+                          <option value="grabcut">GrabCut · fast</option>
+                          <option value="sam2">SAM 2.1 · tiny</option>
+                          <option value="sam3">SAM 3 · own weights</option>
+                        </select>
+                      )}
+                      {!browserOnly() && (
+                        <button
+                          type="button"
+                          className="outline"
+                          disabled={tracing}
+                          onClick={async () => {
+                            const change = lastEdit.current;
+                            trace(true);
+                            try {
+                              const result = await api<Pick<Box, "polygon">>("studio", {
+                                action: "segment",
+                                method,
+                                confirm: true,
+                                project,
+                                id: photo.id,
+                                box: selectedBox,
+                              });
+                              if (canvas.current && change === lastEdit.current) replaceShape(result);
+                            } catch (e) {
+                              report((e as Error).message);
+                            } finally {
+                              trace(false);
+                            }
+                          }}
+                        >
+                          {tracing ? "Tracing…" : "Trace object"}
+                        </button>
+                      )}
+                      {(selectedBox.polygon || selectedBox.keypoints) && (
+                        <button
+                          type="button"
+                          onClick={() => replaceShape({ polygon: undefined, keypoints: undefined })}
+                        >
+                          Clear shape
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
                 <div className="row">
                   <strong>Box {selected + 1}</strong>
                   <small>{selectedBox.label}</small>

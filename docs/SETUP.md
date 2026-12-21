@@ -2,7 +2,7 @@
 
 [Quick start](../README.md#quick-start) · [Build from source](../README.md#build-from-source) · [Training](TRAINING.md)
 
-A single Python process serves the static frontend and API on port 4918. Jobs continue after you close the browser. Stopping the service interrupts active work. Completed predictions are retained and interrupted jobs need to be submitted again.
+A single Python process serves the static frontend and API on port 4918. Jobs continue after you close the browser. Stopping the service interrupts active work. Completed predictions are retained. The MCP tool `cota_resume_job` can resubmit unfinished images from local YOLO jobs created in 0.8.0 or later. Resubmit other interrupted jobs manually.
 
 ## Choose a workspace
 

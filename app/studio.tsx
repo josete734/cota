@@ -1,0 +1,873 @@
+import {
+  ArrowUpRight,
+  Boxes,
+  ChevronRight,
+  Film,
+  GitBranch,
+  ListChecks,
+  Radar,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { api, type Listing, type Project } from "./domain";
+import { PhotoImage } from "./photo";
+
+type Health = {
+  images: number;
+  pending: number;
+  trainClasses: number;
+  sharedClasses: number;
+  noExamples: string[];
+  trainOnly: string[];
+  coverage: { label: string; train: number; val: number; test: number }[];
+};
+type SplitPlan = {
+  revision: string;
+  before: number;
+  after: number;
+  swaps: { toTrain: number[]; toVal: number[]; gained: string[] }[];
+};
+type Version = { id: number; name: string; images: number; created: string };
+type Plan = {
+  goal: string;
+  revision: string;
+  imageEpochs: number;
+  recipe: { model: string; epochs: number; size: number; device: string; options: Record<string, unknown> };
+  warnings: string;
+  steps: { tool: string; instruction: string }[];
+  canTrain: boolean;
+};
+type Result = {
+  models: { source: string; images: number; precision: number; recall: number }[];
+  errors: { id: number; source: string; job: number; fp: number; fn: number }[];
+};
+type Props = {
+  project: Project;
+  listing: Listing;
+  cloud: boolean;
+  choose: (id: number) => void;
+  refresh: (target?: number) => void;
+  activity: () => void;
+};
+const views = [
+  ["Dataset doctor", Radar],
+  ["Review queue", ListChecks],
+  ["Video & examples", Film],
+  ["Versions", GitBranch],
+  ["Experiments", SlidersHorizontal],
+  ["Model delivery", Boxes],
+] as const;
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+export function Studio({ project, listing, cloud, choose, refresh, activity }: Props) {
+  const { images, models } = listing;
+  const [view, setView] = useState(0),
+    [busy, working] = useState(false),
+    [message, notify] = useState(""),
+    [error, fail] = useState("");
+  const [health, show] = useState<Health>(),
+    [plan, preview] = useState<SplitPlan>(),
+    [pairs, pair] = useState<{ ids: number[]; crossSplit: boolean }[]>();
+  const [versions, list] = useState<Version[]>([]),
+    [name, rename] = useState(""),
+    [filter, search] = useState("");
+  const [selection, select] = useState<number[]>([]),
+    [priority, rank] =
+      useState<{ id: number; uncertainty?: number; disagreement?: number; similarity?: number }[]>(),
+    [page, turn] = useState(0);
+  const [interval, rate] = useState(1),
+    [limit, cap] = useState(60),
+    [clip, attach] = useState<File>(),
+    [ref, reference] = useState(0);
+  const [model, weights] = useState("yolo26n.pt"),
+    [format, convert] = useState("onnx"),
+    [size, resize] = useState(640);
+  const [goal, describe] = useState("Quick baseline for small objects"),
+    [pipeline, propose] = useState<Plan>(),
+    [evaluation, evaluate] = useState<Result>();
+  const pid = project.id;
+  const call = useCallback(
+    <T,>(action: string, params: object = {}) => api<T>("studio", { project: pid, action, ...params }),
+    [pid],
+  );
+  const [updated, revise] = useState(0);
+  useEffect(() => {
+    let current = true;
+    if (updated > 0) show(undefined);
+    Promise.all([call<Health>("audit_dataset"), call<{ items: Version[] }>("versions")])
+      .then(([h, v]) => {
+        if (current) {
+          show(h);
+          list(v.items);
+        }
+      })
+      .catch((e) => {
+        if (current) fail(e.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [call, updated]);
+  async function run(task: () => Promise<void>) {
+    if (busy) return;
+    working(true);
+    notify("");
+    fail("");
+    try {
+      await task();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      working(false);
+    }
+  }
+  function update(msg: string) {
+    notify(msg);
+    revise((n) => n + 1);
+    preview(undefined);
+    pair(undefined);
+    select([]);
+    rank(undefined);
+    turn(0);
+    propose(undefined);
+    refresh();
+  }
+  function queue(action: string, args: object) {
+    return run(async () => {
+      await call(action, { ...args, confirm: true });
+      refresh();
+      activity();
+    });
+  }
+  const rows = new Map(images.map((i) => [i.id, i]));
+  const ordered = priority
+    ? priority.flatMap((a) => rows.get(a.id) ?? [])
+    : images.filter((i) => i.name.toLowerCase().includes(filter.toLowerCase()));
+  const selected = selection.flatMap((id) => rows.get(id) ?? []);
+  const pending = images.filter((i) => !i.reviewed && i.split !== "test");
+  const source = rows.get(ref);
+  const targets = (selected.length ? selected : pending)
+    .filter((i) => i.id !== ref && i.split !== "test")
+    .slice(0, 300);
+  const sequence = targets.filter((i) => i.batch === source?.batch && i.id > ref).sort((a, b) => a.id - b.id);
+  function batch(reviewed: boolean) {
+    const empty = selected.filter((i) => !i.count).length;
+    if (
+      !window.confirm(
+        `${reviewed ? "Approve" : "Reopen"} ${selection.length} images? ${empty} have no saved boxes. Suggestions are excluded. A checkpoint will be saved.`,
+      )
+    )
+      return;
+    run(async () => {
+      const result = await call<{ checkpoint: number }>("batch_review", {
+        confirm: true,
+        edits: selected.map((i) => ({ id: i.id, version: i.version, reviewed })),
+      });
+      update(`Saved ${selected.length} images · checkpoint #${result.checkpoint}`);
+    });
+  }
+  const field = (
+    <div className="labFields">
+      <label>
+        Weights
+        <select value={model} onChange={(e) => weights(e.target.value)}>
+          {models.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Resolution
+        <select value={size} onChange={(e) => resize(+e.target.value)}>
+          {[320, 640, 960, 1280].map((n) => (
+            <option value={n} key={n}>
+              {n} px
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+  return (
+    <main className="lab">
+      <aside className="labRail">
+        <div className="caption">Studio / {cloud ? "Browser" : "Local"}</div>
+        {views.map(([label, Icon], index) =>
+          cloud && index > 3 ? null : (
+            <button
+              type="button"
+              key={label}
+              aria-pressed={view === index}
+              onClick={() => {
+                setView(index);
+                notify("");
+                fail("");
+                turn(0);
+                search("");
+              }}
+            >
+              <Icon />
+              {label}
+              {index === 1 && !!selection.length && <small>{selection.length}</small>}
+            </button>
+          ),
+        )}
+        <div className="labSignal">
+          <small>Review progress</small>
+          <strong>{health?.images ? pct(1 - health.pending / health.images) : "—"}</strong>
+          <div className="labBars">
+            {Array.from({ length: 24 }, (_, n) => {
+              const portion = images.slice(
+                Math.floor((n * images.length) / 24),
+                Math.floor(((n + 1) * images.length) / 24),
+              );
+              return (
+                <i
+                  key={String(n + 1)}
+                  style={{
+                    height: pct(portion.filter((i) => i.reviewed).length / Math.max(1, portion.length)),
+                  }}
+                />
+              );
+            })}
+          </div>
+          <small>
+            {health?.pending ?? 0} pending · {images.length} total
+          </small>
+        </div>
+      </aside>
+      <section className="labMain">
+        <div className="labTitle">
+          <div className="caption">{project.name}</div>
+          <h1>{views[view][0]}</h1>
+        </div>
+        {message && (
+          <p role="status" className="labNote">
+            {message}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="labNote">
+            {error}
+          </p>
+        )}
+        <fieldset disabled={busy} aria-busy={busy}>
+          {view === 0 && health && (
+            <>
+              <div className="labStats">
+                {[
+                  [`${health.sharedClasses}/${health.trainClasses}`, "Classes in train and validation"],
+                  [health.noExamples.length, "Without examples"],
+                  [health.pending, "Pending review"],
+                ].map(([value, label]) => (
+                  <div key={label}>
+                    <strong>{value}</strong>
+                    <span>{label}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="row wrap">
+                {!cloud && (
+                  <>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => run(async () => preview(await call<SplitPlan>("suggest_split")))}
+                    >
+                      Preview split changes <ChevronRight />
+                    </button>
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() =>
+                        run(async () =>
+                          pair(
+                            (await call<{ matches: NonNullable<typeof pairs> }>("find_duplicates")).matches,
+                          ),
+                        )
+                      }
+                    >
+                      Find similar pairs
+                    </button>
+                  </>
+                )}
+                <button type="button" className="outline" onClick={() => setView(1)}>
+                  Review images <ArrowUpRight />
+                </button>
+              </div>
+              {plan && (
+                <div className="labBlock">
+                  <h3>
+                    {plan.swaps.length
+                      ? `${plan.before} → ${plan.after} classes in both splits`
+                      : "No safe swaps found"}
+                  </h3>
+                  <p>Only approved groups of equal size can move. Test images stay fixed.</p>
+                  {plan.swaps.map((s) => (
+                    <div className="labLine" key={s.toTrain.join()}>
+                      <span>To train · #{s.toTrain.join(", ")}</span>
+                      <span>To val · #{s.toVal.join(", ")}</span>
+                      <b>+ {s.gained.join(", ")}</b>
+                    </div>
+                  ))}
+                  {!!plan.swaps.length && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() =>
+                        run(async () => {
+                          await call("apply_split", { confirm: true, revision: plan.revision });
+                          update("Split updated. The previous version is in Versions.");
+                        })
+                      }
+                    >
+                      Apply {plan.swaps.length} swaps
+                    </button>
+                  )}
+                </div>
+              )}
+              {pairs && (
+                <div className="labBlock">
+                  <h3>{pairs.length ? "Potential duplicates" : "No similar pairs found"}</h3>
+                  {pairs.map((pair) => (
+                    <div key={pair.ids.join()} className="labLine">
+                      {pair.ids.map((id) => (
+                        <button type="button" key={id} onClick={() => choose(id)}>
+                          <PhotoImage id={id} thumb />#{id}
+                        </button>
+                      ))}
+                      <span>{pair.crossSplit ? "Different splits" : "Same split"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="labBlock">
+                <div className="row wrap">
+                  <h3>Class coverage</h3>
+                  <div className="grow" />
+                  <small>Approved images per class</small>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Class</th>
+                      <th>Train</th>
+                      <th>Validation</th>
+                      <th>Test</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {health.coverage.map((c) => (
+                      <tr key={c.label}>
+                        <td>{c.label}</td>
+                        {(["train", "val", "test"] as const).map((s) => (
+                          <td key={s}>
+                            <span className={!c[s] && s !== "test" ? "gapValue" : ""}>{c[s]}</span>
+                            <meter min={0} max={Math.max(1, c.train, c.val, c.test)} value={c[s]} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {view === 1 && (
+            <>
+              <div className="row wrap">
+                <input
+                  aria-label="Filter images"
+                  placeholder="Find an image"
+                  value={filter}
+                  onChange={(e) => {
+                    search(e.target.value);
+                    rank(undefined);
+                    turn(0);
+                  }}
+                />
+                {!cloud && (
+                  <button
+                    type="button"
+                    title="Local CLIP search. First use downloads 338 MiB of weights."
+                    className="outline"
+                    disabled={!filter.trim()}
+                    onClick={() =>
+                      run(async () => {
+                        const results = await call<{ matches: NonNullable<typeof priority> }>(
+                          "semantic_search",
+                          { query: filter, confirm: true, limit: 100 },
+                        );
+                        rank(results.matches);
+                        turn(0);
+                        notify(`CLIP · Top ${results.matches.length} matches for “${filter}”`);
+                      })
+                    }
+                  >
+                    Search by meaning
+                  </button>
+                )}
+                {!cloud && (
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() =>
+                      run(async () => {
+                        turn(0);
+                        search("");
+                        rank(
+                          priority
+                            ? undefined
+                            : (
+                                await call<{ items: NonNullable<typeof priority> }>("active_learning", {
+                                  limit: 100,
+                                })
+                              ).items,
+                        );
+                      })
+                    }
+                  >
+                    {priority ? "All images" : "Prioritize uncertain images"}
+                  </button>
+                )}
+              </div>
+              <p>
+                {priority?.[0]?.similarity !== undefined
+                  ? "Images ranked by visual similarity to the text query."
+                  : priority
+                    ? "Up to 100 pending images ranked by disagreement, uncertainty and visual diversity. Test images stay out."
+                    : "Open an image to edit it. Select multiple images for review, labeling or a benchmark."}
+              </p>
+              <div className="row wrap">
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() =>
+                    select(
+                      Array.from(
+                        new Set([...selection, ...ordered.slice(page * 12, page * 12 + 12).map((i) => i.id)]),
+                      ).slice(0, 200),
+                    )
+                  }
+                >
+                  Select page
+                </button>
+                <button type="button" disabled={!selected.length} onClick={() => select([])}>
+                  Clear · {selected.length}
+                </button>
+                <div className="grow" />
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={!selected.length}
+                  onClick={() => batch(false)}
+                >
+                  Reopen
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!selected.length}
+                  onClick={() => batch(true)}
+                >
+                  Approve selected
+                </button>
+              </div>
+              <div className="labPhotos">
+                {ordered.slice(page * 12, page * 12 + 12).map((i) => (
+                  <article key={i.id}>
+                    <button type="button" onClick={() => choose(i.id)}>
+                      <PhotoImage id={i.id} name={i.name} thumb />
+                      <span>
+                        #{i.id} · {i.split} · {i.count} boxes
+                      </span>
+                    </button>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selection.includes(i.id)}
+                        disabled={selected.length >= 200 && !selection.includes(i.id)}
+                        onChange={(e) =>
+                          select(
+                            e.target.checked ? [...selection, i.id] : selection.filter((id) => id !== i.id),
+                          )
+                        }
+                      />
+                      {i.reviewed ? "Approved" : "Pending"}
+                    </label>
+                  </article>
+                ))}
+              </div>
+              {!ordered.length && <p>No images match this view.</p>}
+              <div className="row">
+                <button type="button" disabled={!page} onClick={() => turn(page - 1)}>
+                  Previous
+                </button>
+                <small>
+                  {page + 1} / {Math.max(1, Math.ceil(ordered.length / 12))}
+                </small>
+                <button
+                  type="button"
+                  disabled={(page + 1) * 12 >= ordered.length}
+                  onClick={() => turn(page + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </>
+          )}
+          {view === 2 && (
+            <>
+              <h3>Extract frames</h3>
+              <p>Choose a clip up to 160 MiB. Frames from the same clip stay in one split.</p>
+              <input
+                type="file"
+                accept="video/mp4,video/quicktime,video/x-msvideo"
+                onChange={(e) => attach(e.target.files?.[0])}
+              />
+              <div className="labFields">
+                <label>
+                  Interval in seconds
+                  <input
+                    type="number"
+                    step=".1"
+                    value={interval}
+                    min=".1"
+                    max="600"
+                    onChange={(e) => rate(+e.target.value)}
+                  />
+                </label>
+                <label>
+                  Maximum frames
+                  <input
+                    type="number"
+                    value={limit}
+                    min="1"
+                    max="300"
+                    onChange={(e) => cap(+e.target.value)}
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                className="primary"
+                disabled={!clip}
+                onClick={() =>
+                  run(async () => {
+                    const r = await api<{ added: number }>(
+                      `import-video?project=${pid}&interval=${interval}&limit=${limit}`,
+                      clip,
+                    );
+                    update(`Imported ${r.added} new frames.`);
+                  })
+                }
+              >
+                Import frames
+              </button>
+              {!cloud && (
+                <div className="labBlock">
+                  <h3>Label by example</h3>
+                  <p>
+                    Pick a saved example. YOLOE suggests objects in selected images or the first 300 pending
+                    images. Tracking uses later frames of the same sequence. Both leave approval to you.
+                  </p>
+                  <label>
+                    Reference image
+                    <select value={ref} onChange={(e) => reference(+e.target.value)}>
+                      <option value={0}>Select an image with saved boxes</option>
+                      {images
+                        .filter((i) => i.count && i.split !== "test")
+                        .map((i) => (
+                          <option value={i.id} key={i.id}>
+                            #{i.id} · {i.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {source && (
+                    <div className="labLine">
+                      <PhotoImage id={ref} thumb />
+                      <span>{source.count} saved boxes</span>
+                    </div>
+                  )}
+                  <div className="row wrap">
+                    <button
+                      type="button"
+                      className="outline"
+                      disabled={!source || !targets.length}
+                      onClick={() =>
+                        queue("label_by_example", {
+                          id: ref,
+                          version: source?.version,
+                          ids: targets.map((i) => i.id),
+                        })
+                      }
+                    >
+                      YOLOE · {targets.length} images
+                    </button>
+                    <button
+                      type="button"
+                      className="outline"
+                      disabled={!source?.batch || !sequence.length}
+                      onClick={() =>
+                        queue("propagate_labels", {
+                          id: ref,
+                          version: source?.version,
+                          ids: sequence.map((i) => i.id),
+                        })
+                      }
+                    >
+                      Track · {sequence.length} frames
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          {view === 3 && (
+            <>
+              <h3>Save a checkpoint</h3>
+              <p>
+                Keep classes, annotations and splits. Restore into a new project at any time. Download a
+                backup to keep a separate copy of the images.
+              </p>
+              <div className="row wrap">
+                <input
+                  aria-label="Version name"
+                  placeholder="Version name"
+                  maxLength={80}
+                  value={name}
+                  onChange={(e) => rename(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!name.trim()}
+                  onClick={() =>
+                    run(async () => {
+                      await call("create_version", { confirm: true, name });
+                      rename("");
+                      revise((n) => n + 1);
+                      notify("Checkpoint saved.");
+                    })
+                  }
+                >
+                  Save version
+                </button>
+              </div>
+              <div className="labBlock">
+                {versions.length === 0 && <p>No checkpoints yet.</p>}
+                {versions.map((v) => (
+                  <div className="labLine" key={v.id}>
+                    <div className="grow">
+                      <b>
+                        #{v.id} · {v.name}
+                      </b>
+                      <small>
+                        {v.images} images · {v.created.slice(0, 16).replace("T", " ")} UTC
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() =>
+                        run(async () => {
+                          const diff = await call<Record<string, number[]>>("diff_versions", {
+                            version: v.id,
+                          });
+                          notify(
+                            `Since #${v.id} · ${diff.added.length} added · ${diff.boxes.length} images with box changes · ${diff.split.length} split changes · ${diff.reviewed.length} approval changes`,
+                          );
+                        })
+                      }
+                    >
+                      Compare
+                    </button>
+                    <button
+                      type="button"
+                      className="outline"
+                      onClick={() =>
+                        run(async () => {
+                          const r = await call<{ project: number }>("restore_version", {
+                            confirm: true,
+                            version: v.id,
+                            name: `${project.name.slice(0, 54)} · copy of v${v.id}`,
+                          });
+                          refresh(r.project);
+                        })
+                      }
+                    >
+                      Restore as copy
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {view === 4 && (
+            <>
+              <h3>Plan a training run</h3>
+              <p>
+                Local presets recognize quick tests and aerial or small objects. Only approved data is used.
+                Change the objective to preview a new plan.
+              </p>
+              <div className="row wrap">
+                <input
+                  aria-label="Training objective"
+                  value={goal}
+                  onChange={(e) => {
+                    describe(e.target.value);
+                    propose(undefined);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={!goal.trim()}
+                  className="primary"
+                  onClick={() => run(async () => propose(await call<Plan>("plan_pipeline", { goal })))}
+                >
+                  Preview plan
+                </button>
+              </div>
+              {pipeline && (
+                <div className="labBlock">
+                  <h3>
+                    {pipeline.recipe.model} · {pipeline.recipe.epochs} epochs · {pipeline.recipe.size}px · CPU
+                  </h3>
+                  <p>
+                    {pipeline.imageEpochs} training image passes. {pipeline.warnings}
+                  </p>
+                  {pipeline.steps.map((s, i) => (
+                    <div className="labLine" key={s.tool}>
+                      <small>0{i + 1}</small>
+                      <span>{s.instruction}</span>
+                    </div>
+                  ))}
+                  <div className="row wrap">
+                    <button
+                      type="button"
+                      disabled={!pipeline.canTrain}
+                      className="primary"
+                      onClick={() => queue("execute_pipeline", { goal, revision: pipeline.revision })}
+                    >
+                      Save version & train
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!pipeline.canTrain}
+                      className="outline"
+                      onClick={() =>
+                        queue("train_matrix", {
+                          recipes: [pipeline.recipe, { ...pipeline.recipe, model: "yolo11n.pt" }],
+                        })
+                      }
+                    >
+                      Train both · YOLO26n + 11n
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="labBlock">
+                <h3>Validation errors</h3>
+                <p>
+                  Match the latest predictions from each source against approved validation images at IoU 0.5.
+                </p>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => run(async () => evaluate(await call<Result>("evaluate_model")))}
+                >
+                  Evaluate predictions
+                </button>
+                {evaluation && !evaluation.models.length && (
+                  <p>Run auto-labeling on validation images first.</p>
+                )}
+                {evaluation?.models.map((m) => (
+                  <div className="labLine" key={m.source}>
+                    <b>{m.source}</b>
+                    {m.images} images · precision {pct(m.precision)} · recall {pct(m.recall)}
+                  </div>
+                ))}
+                {evaluation?.errors.map((e) => (
+                  <button
+                    type="button"
+                    className="labLine"
+                    key={`${e.job}-${e.id}`}
+                    onClick={() => choose(e.id)}
+                  >
+                    #{e.id} · {e.source} · {e.fp} extra · {e.fn} missed <ArrowUpRight />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {view === 5 && (
+            <>
+              <h3>Run local inference</h3>
+              {field}
+              <p>
+                Use your Review queue selection or the first 16 project images. Tiled detection scans for
+                small objects in aerial imagery.
+              </p>
+              <div className="row wrap">
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={!images.length}
+                  onClick={() =>
+                    queue("benchmark", {
+                      model,
+                      size,
+                      ids: (selection.length ? selection : images.map((i) => i.id))
+                        .slice(0, 100)
+                        .slice(0, selection.length || 16),
+                    })
+                  }
+                >
+                  Benchmark CPU
+                </button>
+                <button
+                  type="button"
+                  className="outline"
+                  disabled={!images.length}
+                  onClick={() =>
+                    queue("predict", {
+                      model,
+                      tile: size,
+                      ids: selection.length ? selection : images.slice(0, 16).map((i) => i.id),
+                    })
+                  }
+                >
+                  Run tiled detection
+                </button>
+              </div>
+              <div className="labBlock">
+                <h3>Export model</h3>
+                <p>
+                  Packages include class names and a fingerprint of the original weights. Download completed
+                  packages from Activity.
+                </p>
+                <label>
+                  Target platform
+                  <select value={format} onChange={(e) => convert(e.target.value)}>
+                    <option value="onnx">ONNX</option>
+                    <option value="coreml">Core ML · macOS</option>
+                    <option value="torchscript">TorchScript</option>
+                    <option value="engine">TensorRT · NVIDIA GPU</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => queue("export_model", { model, size, format })}
+                >
+                  Export {model}
+                </button>
+              </div>
+            </>
+          )}
+        </fieldset>
+      </section>
+    </main>
+  );
+}

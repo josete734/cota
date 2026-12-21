@@ -2,6 +2,10 @@
 
 [Open the studio](https://entrena.cometapp.org) and sign in with Cometa, Google or GitHub. Start with **Create sample** to inspect 60 labeled images. Use **Dataset** to check class coverage, change the split or download the annotations. **Train YOLO** prepares a ZIP for the [Colab notebook](../notebooks/Cota.ipynb). Run the notebook yourself and import its results in **Activity**.
 
+## Studio in the browser
+
+Open Studio to count validation coverage, review saved boxes in batches, extract frames from a compatible video or create a checkpoint. Restore a checkpoint to a separate project. The editor supports polygons, freehand outlines and keypoints. The web edition never contacts a self-hosted Cota service. Local inference, model-assisted contours, semantic search and model conversion are available in the [self-hosted release](https://github.com/josete734/cota/releases/tag/v0.8.0).
+
 ## Where the data goes
 
 - The studio stores images and annotations in IndexedDB for the current browser profile and account. Signing out clears the Cota session. It leaves local projects and your Cometa session in place. Use a private browser profile on shared devices.

@@ -1,6 +1,14 @@
 export type Label = string;
 export type Point = { x: number; y: number };
-export type Box = Point & { w: number; h: number; label: Label; score?: number; ref?: string };
+export type Box = Point & {
+  w: number;
+  h: number;
+  label: Label;
+  score?: number;
+  ref?: string;
+  polygon?: [number, number][];
+  keypoints?: [number, number][];
+};
 export type Split = "train" | "val" | "test";
 export type Photo = {
   id: number;
@@ -17,7 +25,7 @@ export type Photo = {
 };
 export type Job = {
   id: number;
-  kind: "train" | "predict";
+  kind: "train" | "predict" | "export" | "benchmark";
   source: string;
   status: "done" | "queued" | "running" | "stopping" | "stopped" | "partial" | "error";
   done: number;

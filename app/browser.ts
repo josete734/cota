@@ -5,6 +5,7 @@ import { type Entry, hash, unzip, zip } from "./zip";
 
 type RecordSet = {
   next: number;
+  versions?: { id: number; project: number; name: string; created: string; images: number }[];
   projects: Project[];
   images: ImageRow[];
   jobs: (Job & { project: number; heartbeat?: number })[];
@@ -282,7 +283,15 @@ export async function restore(file: File) {
       name: row.name,
       batch: row.batch,
       split: row.split,
-      boxes: row.boxes.map(({ x, y, w, h, label }) => ({ x, y, w, h, label })),
+      boxes: row.boxes.map(({ x, y, w, h, label, polygon, keypoints }) => ({
+        x,
+        y,
+        w,
+        h,
+        label,
+        polygon,
+        keypoints,
+      })),
       reviewed: row.reviewed === 1,
       provenance: row.provenance,
     });
@@ -476,12 +485,190 @@ async function predict(args: Payload, data: RecordSet) {
   });
   return { jobs: ids };
 }
+async function studio(
+  args: Payload & {
+    action: string;
+    confirm: boolean;
+    edits: { id: number; version: number; reviewed: boolean }[];
+  },
+) {
+  const pid = args.project;
+  const data = await metadata(),
+    p = project(data, pid),
+    rows = data.images.filter((i) => i.project === pid);
+  const versions = (data.versions || []).filter((v) => v.project === pid);
+  if (args.action === "audit_dataset") {
+    const coverage = p.labels.map((l) => ({ label: l.split("=")[0], train: 0, val: 0, test: 0 }));
+    const counts = new Map(coverage.map((r) => [r.label, r]));
+    for (const i of rows)
+      if (i.reviewed)
+        for (const label of new Set(i.boxes.map((b) => b.label))) {
+          const c = counts.get(label);
+          if (c) c[i.split]++;
+        }
+    return {
+      coverage,
+      images: rows.length,
+      pending: rows.filter((i) => !i.reviewed).length,
+      trainClasses: coverage.filter((i) => i.train).length,
+      sharedClasses: coverage.filter((i) => i.train && i.val).length,
+      noExamples: coverage.filter((i) => !i.train && !i.val && !i.test).map((i) => i.label),
+      trainOnly: coverage.filter((i) => i.train && !i.val).map((i) => i.label),
+    };
+  }
+  if (args.action === "versions") return { items: versions };
+  if (args.action === "restore_version" || args.action === "diff_versions") {
+    const version = versions.find((v) => v.id === args.version);
+    check(version);
+    const saved = await read<{ labels: string[]; rows: ImageRow[] }>(`version-${version.id}`);
+    check(saved);
+    const previous = new Map(saved.rows.map((i) => [i.id, i]));
+    if (args.action === "diff_versions") {
+      const changed = (k: keyof ImageRow) =>
+        rows
+          .filter(
+            (i) => previous.has(i.id) && JSON.stringify(previous.get(i.id)?.[k]) !== JSON.stringify(i[k]),
+          )
+          .map((i) => i.id);
+      return {
+        added: rows.filter((i) => !previous.has(i.id)).map((i) => i.id),
+        split: changed("split"),
+        boxes: changed("boxes"),
+        reviewed: changed("reviewed"),
+      };
+    }
+    check(args.confirm === true && args.name.trim() && args.name.length <= 80);
+    const files = await Promise.all(
+      saved.rows.map(async (i) => [await readImage(i.id), await readImage(i.id, true)]),
+    );
+    return update((d, store) => {
+      const id = d.next++;
+      d.projects.unshift({ ...p, id, name: args.name, labels: saved.labels, archived: 0, favorite: 0 });
+      saved.rows.forEach((i, n) => {
+        const iid = d.next++;
+        d.images.push({ ...i, id: iid, project: id, version: 0 });
+        store.put(files[n][0], `image-${iid}`);
+        store.put(files[n][1], `thumb-${iid}`);
+      });
+      return { project: id };
+    });
+  }
+  check(args.confirm === true);
+  check(
+    ["create_version", "batch_review"].includes(args.action),
+    "Use the local edition for this operation.",
+  );
+  return update((d, store) => {
+    const rows = d.images.filter((i) => i.project === pid);
+    const name = args.action === "create_version" ? args.name.trim() : "Before batch review";
+    check(name && name.length <= 80);
+    const id = d.next++;
+    const snapshot = rows.map((i) => ({
+      ...i,
+      proposals: [],
+      predictions: 0,
+      boxes: i.boxes.map(({ ref: _ref, ...b }) => b),
+    }));
+    store.put({ rows: snapshot, labels: project(d, pid).labels }, `version-${id}`);
+    d.versions ??= [];
+    d.versions.unshift({ id, project: pid, name, created: new Date().toISOString(), images: rows.length });
+    if (args.action === "batch_review") {
+      check(args.edits.length > 0 && args.edits.length <= 200);
+      for (const edit of args.edits) {
+        const row = rows.find((i) => i.id === edit.id);
+        check(
+          row && row.version === edit.version && typeof edit.reviewed === "boolean",
+          "Selection changed. Refresh first.",
+        );
+        row.reviewed = Number(edit.reviewed);
+        row.version++;
+      }
+    }
+    return { version: id, checkpoint: id };
+  });
+}
+
+async function sampleVideo(pid: number, file: File, interval: number, limit: number) {
+  check(
+    file.size <= 160 * 1024 ** 2 &&
+      interval >= 0.1 &&
+      interval <= 600 &&
+      Number.isInteger(limit) &&
+      limit > 0 &&
+      limit <= 300,
+    "Check video size and sampling settings.",
+  );
+  const video = document.createElement("video"),
+    canvas = document.createElement("canvas"),
+    ctx = canvas.getContext("2d");
+  check(ctx);
+  video.muted = true;
+  video.playsInline = true;
+  const wait = (event: string) =>
+    new Promise<void>((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        video.removeEventListener(event, onload);
+        video.removeEventListener("error", fail);
+      };
+      const onload = () => {
+        done();
+        resolve();
+      };
+      const fail = () => {
+        done();
+        reject(new Error("Cannot decode this video in your browser."));
+      };
+      const timer = setTimeout(fail, 15000);
+      video.addEventListener(event, onload);
+      video.addEventListener("error", fail);
+    });
+  const url = URL.createObjectURL(file);
+  try {
+    const ready = wait("loadeddata");
+    video.src = url;
+    await ready;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    check(canvas.width * canvas.height <= 36000000 && Number.isFinite(video.duration));
+    const batch = `video-${(await hash(file)).slice(0, 20)}`;
+    let added = 0;
+    for (let n = 0; n < limit && n * interval < video.duration; n++) {
+      if (n) {
+        const seek = wait("seeked");
+        video.currentTime = n * interval;
+        await seek;
+      }
+      ctx.drawImage(video, 0, 0);
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("Frame encoding failed."))),
+          "image/jpeg",
+          0.96,
+        ),
+      );
+      const result = await add(pid, [
+        { blob, batch, name: `${batch}-${Math.round(n * interval * 1000)}.jpg` },
+      ]);
+      added += result.added;
+    }
+    return { added };
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function request(url: string, body: unknown) {
   const [action, query] = url.split("?"),
     q = new URLSearchParams(query),
     args = body as Payload;
   const pid = Number(q.get("project") || args?.project),
     id = Number(q.get("id") || args?.id);
+  if (action === "studio") return studio(body as Parameters<typeof studio>[0]);
+  if (action === "import-video")
+    return sampleVideo(pid, body as File, Number(q.get("interval")), Number(q.get("limit")));
   if (action === "project") return create(args.name, args.labels);
   if (action === "sample") return sample();
   if (action === "upload")
