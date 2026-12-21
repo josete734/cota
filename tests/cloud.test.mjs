@@ -566,3 +566,189 @@ test("Only the linked Cometa account can use the computer, with fresh scoped cre
     503,
   );
 });
+
+test("Remote MCP publishes OAuth discovery, registers clients and relays authenticated JSON-RPC", async () => {
+  const Cookie = await studioCookie();
+  const { account } = await (await request(`${studio}/api/session`, { headers: { Cookie } })).json();
+  const peer = "m".repeat(32);
+  const hash = (value) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const alias = Buffer.from(await hash(`peer-v1/${peer}/${account}`)).toString("base64url");
+  const owner = Buffer.from(await hash(alias)).toString("hex");
+  const received = [];
+  const remote = {
+    ...env,
+    COTA_REMOTE: { peer, owner },
+    COTA_MACHINE: {
+      fetch: async (r) => {
+        const token = r.headers.get("X-Cota-Ticket");
+        const checked = await request(`${studio}/api/peer/verify`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        received.push({
+          url: r.url,
+          headers: [...r.headers.keys()],
+          scope: await checked.json(),
+          body: await r.text(),
+        });
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "cota" } } });
+      },
+    },
+  };
+  const call = (url, init = {}, bindings = remote) => worker.fetch(new Request(url, init), bindings);
+  const discovery = await call(`${studio}/.well-known/oauth-protected-resource`);
+  assert.equal(discovery.status, 200);
+  assert.equal((await discovery.json()).resource, `${studio}/mcp`);
+  const metadata = await (await call(`${studio}/.well-known/oauth-authorization-server`)).json();
+  assert.equal(metadata.authorization_endpoint, `${studio}/oauth/authorize`);
+  assert.equal(metadata.registration_endpoint, `${studio}/oauth/register`);
+  assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
+  const missing = await call(`${studio}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(missing.status, 401);
+  assert.match(
+    missing.headers.get("www-authenticate"),
+    /resource_metadata="https:\/\/entrena\.cometapp\.org\/\.well-known\/oauth-protected-resource"/,
+  );
+  const redirect = "https://client.example/oauth/callback";
+  const registered = await call(`${studio}/oauth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "Gemini Test",
+      redirect_uris: [redirect],
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+    }),
+  });
+  assert.equal(registered.status, 201);
+  const client = await registered.json();
+  assert.equal(client.redirect_uris[0], redirect);
+  assert.equal(client.token_endpoint_auth_method, "none");
+  const verifier = "v".repeat(43);
+  const challenge = Buffer.from(await hash(verifier)).toString("base64url");
+  const authorize = new URL(`${studio}/oauth/authorize`);
+  authorize.search = new URLSearchParams({
+    response_type: "code",
+    client_id: client.client_id,
+    redirect_uri: redirect,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    scope: "cota",
+    state: "state-1",
+  }).toString();
+  const first = await call(authorize.href);
+  assert.equal(first.status, 303);
+  assert.equal(first.headers.get("Location"), `${studio}/auth/continue`);
+  const saved = first.headers.getSetCookie().find((c) => c.startsWith("__Host-cota-return="));
+  assert.ok(saved);
+  const loginStart = await call(`${studio}/auth/continue`);
+  const state = loginStart.headers.get("set-cookie").split(";")[0];
+  const page = await call(loginStart.headers.get("location"), {
+    headers: { Cookie: "cometa_session=synthetic" },
+  });
+  const grant = (await page.text()).match(/name="grant" value="([^"]+)"/)[1];
+  const confirmed = await call(`${studio}/auth/confirm`, {
+    method: "POST",
+    headers: { Origin: app, Cookie: `${state}; ${saved.split(";")[0]}` },
+    body: new URLSearchParams({ grant }),
+  });
+  assert.equal(confirmed.status, 303);
+  assert.equal(confirmed.headers.get("Location"), authorize.href);
+  assert.ok(confirmed.headers.getSetCookie().some((c) => c.startsWith("__Host-cota-return=;")));
+  const freshCookie = confirmed.headers.getSetCookie()[1].split(";")[0];
+  const consentPage = await call(authorize.href, { headers: { Cookie: freshCookie } });
+  assert.equal(consentPage.status, 200);
+  const consent = (await consentPage.text()).match(/name="consent" value="([^"]+)"/)[1];
+  assert.equal((await call(`${studio}/oauth/authorize`, { method: "POST", body: "consent=x" })).status, 403);
+  const approved = await call(`${studio}/oauth/authorize`, {
+    method: "POST",
+    headers: {
+      Origin: studio,
+      Cookie: freshCookie,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ consent, decision: "allow" }),
+  });
+  assert.equal(approved.status, 303);
+  const callback = new URL(approved.headers.get("Location"));
+  assert.equal(callback.origin + callback.pathname, redirect);
+  assert.equal(callback.searchParams.get("state"), "state-1");
+  assert.equal(callback.searchParams.get("iss"), studio);
+  const code = callback.searchParams.get("code");
+  const tokenRequest = (fields) =>
+    call(`${studio}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(fields),
+    });
+  assert.equal(
+    (
+      await tokenRequest({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirect,
+        code_verifier: "x".repeat(43),
+        client_id: client.client_id,
+      })
+    ).status,
+    400,
+  );
+  const tokens = await (
+    await tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirect,
+      code_verifier: verifier,
+      client_id: client.client_id,
+    })
+  ).json();
+  assert.equal(tokens.token_type, "Bearer");
+  assert.equal(tokens.scope, "cota");
+  assert.ok(tokens.refresh_token);
+  assert.equal(
+    (
+      await tokenRequest({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirect,
+        code_verifier: verifier,
+        client_id: client.client_id,
+      })
+    ).status,
+    400,
+  );
+  const rpc = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-11-25" },
+  });
+  const rpcResponse = await call(`${studio}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens.access_token}` },
+    body: rpc,
+  });
+  assert.equal(rpcResponse.status, 200);
+  assert.equal((await rpcResponse.json()).result.serverInfo.name, "cota");
+  assert.equal(received.length, 1);
+  assert.equal(received[0].url, "http://cota.internal/v1/mcp");
+  assert.equal(received[0].scope.account, alias);
+  assert.equal(received[0].scope.scope, "remote");
+  assert.equal(received[0].body, rpc);
+  for (const name of ["authorization", "cookie", "origin"])
+    assert.equal(received[0].headers.includes(name), false);
+  const refreshed = await (
+    await tokenRequest({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id: client.client_id,
+    })
+  ).json();
+  assert.notEqual(refreshed.access_token, tokens.access_token);
+  assert.equal((await call(`${studio}/mcp`)).status, 405);
+});

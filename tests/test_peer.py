@@ -4,6 +4,8 @@ import hashlib
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -293,6 +295,133 @@ class TestPeer(unittest.TestCase):
         handler.rfile = io.BytesIO(b"3\r\nabc\r\n0\r\n\r\n")
         with self.assertRaises(ValueError):
             list(handler.body(2))
+
+    def test_remote_mcp_requires_remote_scope_and_forwards_json_rpc(self):
+        self.bridge.owner.write_text(self.grant["account"])
+        self.bridge.editor.write_text(self.grant["account"])
+        self.bridge.remote.write_text(self.grant["account"])
+        captured = []
+
+        def fake_run(args, **kwargs):
+            captured.append((args, kwargs))
+            message = json.loads(kwargs["input"].splitlines()[0])
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                stdout=json.dumps(
+                    {"jsonrpc": "2.0", "id": message.get("id"), "result": {"ok": True}}
+                )
+                + "\n",
+                stderr="",
+            )
+
+        profile = {
+            "host": {
+                "command": "/opt/cota/.venv/bin/python",
+                "root": "/opt/cota",
+                "url": "http://127.0.0.1:4918",
+            }
+        }
+        with peer.ThreadingHTTPServer(("127.0.0.1", 0), peer.Handler) as server:
+            server.peer = self.bridge
+            thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+            thread.start()
+            try:
+
+                def call(body, headers):
+                    conn = HTTPConnection(*server.server_address, timeout=5)
+                    try:
+                        conn.request("POST", "/v1/mcp", body, headers)
+                        result = conn.getresponse()
+                        return result.status, result.read()
+                    finally:
+                        conn.close()
+
+                base = {
+                    "Host": "cota.internal",
+                    "X-Cota-Transport": "vpc",
+                    "X-Cota-Ticket": "a.b",
+                    "Content-Type": "application/json",
+                    "X-Cota-Length": "39",
+                }
+                body = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+                base["X-Cota-Length"] = str(len(body))
+                with (
+                    patch.object(
+                        peer, "verify", return_value=dict(self.grant, scope="remote")
+                    ),
+                    patch.object(peer.Peer, "local", return_value=profile),
+                    patch.object(subprocess, "run", side_effect=fake_run),
+                ):
+                    status, raw = call(body, base)
+                    self.assertEqual(status, 200, raw)
+                    self.assertEqual(
+                        json.loads(raw),
+                        {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}},
+                    )
+                    args, kwargs = captured[0]
+                    self.assertEqual(
+                        args, ["/opt/cota/.venv/bin/python", "-m", "cota.mcp_server"]
+                    )
+                    self.assertEqual(kwargs["cwd"], "/opt/cota")
+                    self.assertEqual(kwargs["env"]["PYTHONPATH"], "/opt/cota")
+                    self.assertEqual(kwargs["env"]["COTA_URL"], "http://127.0.0.1:4918")
+                    note = b'{"jsonrpc":"2.0","method":"notifications/initialized"}'
+                    status, raw = call(note, {**base, "X-Cota-Length": str(len(note))})
+                    self.assertEqual((status, raw), (202, b""))
+                    self.assertEqual(len(captured), 1)
+                    status, _ = call(body, {**base, "Cookie": "x"})
+                    self.assertEqual(status, 403)
+                    self.assertEqual(
+                        call(body, {**base, "Content-Length": str(len(body) + 1)})[0],
+                        400,
+                    )
+                    self.assertEqual(
+                        call(body, {**base, "X-Cota-Length": str(8 * 1024**2 + 1)})[0],
+                        413,
+                    )
+                    self.assertEqual(
+                        call(body, {**base, "Content-Type": "text/plain"})[0], 415
+                    )
+                    self.assertEqual(
+                        call(body, {**base, "X-Cota-Ticket": "bad"})[0], 401
+                    )
+                    self.bridge.remote.unlink()
+                    self.assertEqual(call(body, base)[0], 403)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_remote_mcp_runs_the_installed_server(self):
+        profile = {
+            "host": {
+                "command": sys.executable,
+                "root": str(Path(__file__).resolve().parents[1]),
+                "url": "http://127.0.0.1:1",
+            }
+        }
+        with patch.object(peer.Peer, "local", return_value=profile):
+            result = self.bridge.mcp(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18"},
+                    }
+                )
+            )
+            self.assertEqual(result["result"]["protocolVersion"], "2025-06-18")
+            self.assertEqual(result["result"]["serverInfo"]["name"], "cota")
+            self.assertIsNone(
+                self.bridge.mcp(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "method": "notifications/initialized"}
+                    )
+                )
+            )
+            error = self.bridge.mcp("{")
+            self.assertEqual(error["error"]["code"], -32700)
 
     def test_usage_counts_real_rows_and_removes_duplicate_epochs(self):
         from cloud import usage

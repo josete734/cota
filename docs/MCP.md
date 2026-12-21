@@ -33,6 +33,23 @@ opencode mcp list
 
 Look for `cota` with status `connected`. OpenCode 2.6.4 stores the entry under `mcp.servers.cota`. Set `COTA_MCP_READ_ONLY` to `0` in the server environment and reconnect when you want to enable all 66 tools.
 
+## Remote MCP through Cota Web
+
+When a Cota host is linked to [Cota Web](https://entrena.cometapp.org) with remote access enabled, the same 66 tools are available over Streamable HTTP at:
+
+`https://entrena.cometapp.org/mcp`
+
+The endpoint uses OAuth 2.1 with dynamic client registration and PKCE. Each request is authenticated, checked against the linked Cometa account and relayed to the host bridge; the Worker stores no projects.
+
+To connect from Gemini Apps:
+
+1. Open [gemini.google.com](https://gemini.google.com) on a computer and go to **Settings → Connected Apps → Add a custom app**.
+2. Enter `https://entrena.cometapp.org/mcp` and choose **Next**. Leave the OAuth client fields empty: Gemini registers automatically.
+3. Sign in with the linked Cometa account if prompted and choose **Allow** on the Cota consent page.
+4. In a chat, type `@` and select the Cota app.
+
+Remote calls use the same confirmation rules as the local server: tools that change data, spend provider credits, train or export require `confirm: true`. The linked computer, Cota, the bridge and the connector must stay online. Disabling remote access or unlinking the account on the host rejects subsequent requests; removing the app in Gemini stops new requests from that client. Access tokens last one hour and refresh tokens thirty days.
+
 ## Check the connection
 
 From the installation directory, run the following in a terminal. Expect an initialization reply, 32 available tools in read-only mode and the live workspace counts. The server uses newline-delimited JSON-RPC and declares protocol version `2025-11-25`.

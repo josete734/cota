@@ -79,7 +79,13 @@ Use `python3 cloud/peer.py --disable-studio` to revoke editing for subsequent re
 - Older browser projects can be downloaded from the connection screen and restored from a backup. They are never uploaded automatically.
 - Commons searches go to Openverse. If it times out, returns an error or limits requests, Cota looks up filenames starting with the search term in the Wikimedia Commons CC-Zero category. The studio indicates when this narrower search is active. Openverse’s mature-content filter is unavailable in this mode. Filename and category checks cannot guarantee suitable content. Cota checks the file revision and license on Commons before importing.
 - The host sends images and labels to the inference providers you choose. Saved API keys are excluded from session responses.
-- The Worker has no project database or object store. In remote mode it relays authenticated traffic to the computer. In direct mode the bridge contacts it only to validate tickets. Local inference, host credentials, private network pairing and MCP are features of the [self-hosted edition](https://github.com/josete734/cota).
+- The Worker has no project database or object store. In remote mode it relays authenticated traffic to the computer. In direct mode the bridge contacts it only to validate tickets. Local inference, host credentials, private network pairing and local MCP are features of the [self-hosted edition](https://github.com/josete734/cota).
+
+## Remote MCP
+
+With a linked computer and remote access enabled, Cota Web exposes the host MCP server over Streamable HTTP at `https://entrena.cometapp.org/mcp`. The Worker publishes OAuth discovery at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, registers clients at `/oauth/register`, asks the linked Cometa account for consent at `/oauth/authorize` and issues short-lived bearer tokens at `/oauth/token`. The bridge runs the installed `cota.mcp_server` for each request with a short-lived peer ticket, so the same 66 tools and `confirm: true` rules apply. The Worker does not return host paths.
+
+To connect Gemini Apps, add `https://entrena.cometapp.org/mcp` as a custom app, leave the OAuth client fields empty, sign in with the linked Cometa account and approve the consent page. Disable remote access on the host to reject outstanding tokens, or remove the app from Gemini.
 
 ## Deployment
 

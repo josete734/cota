@@ -259,6 +259,63 @@ class Peer:
     def local(self, path):
         return json.loads(read(self.base + path))
 
+    def mcp(self, raw):
+        try:
+            message = json.loads(raw)
+        except json.JSONDecodeError:
+            return dict(
+                jsonrpc="2.0",
+                id=None,
+                error={"code": -32700, "message": "Parse error."},
+            )
+        if isinstance(message, list):
+            if not message:
+                return dict(
+                    jsonrpc="2.0",
+                    id=None,
+                    error={"code": -32600, "message": "Invalid request."},
+                )
+            if all(isinstance(item, dict) and "id" not in item for item in message):
+                return None
+            lines = [
+                json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+                for item in message
+            ]
+            wanted = True
+        else:
+            if isinstance(message, dict) and "id" not in message:
+                return None
+            lines = [json.dumps(message, ensure_ascii=False, separators=(",", ":"))]
+            wanted = False
+        profile = self.local("agent-setup")
+        host = profile.get("host") if isinstance(profile, dict) else None
+        if not isinstance(host, dict) or not all(
+            isinstance(host.get(key), str) and host[key]
+            for key in ("command", "root", "url")
+        ):
+            raise OSError("MCP host is unavailable")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = host["root"]
+        env["COTA_URL"] = host["url"]
+        result = subprocess.run(
+            [host["command"], "-m", "cota.mcp_server"],
+            cwd=host["root"],
+            env=env,
+            input="\n".join(lines) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=600,
+        )
+        if result.returncode != 0:
+            raise OSError("MCP server failed")
+        responses = [
+            json.loads(line) for line in result.stdout.splitlines() if line.strip()
+        ]
+        if not responses:
+            raise OSError("Empty MCP response")
+        return responses if wanted else responses[0]
+
     def trusted(self, headers):
         owner = headers.get("Tailscale-User-Login", "")
         return bool(owner) and (
@@ -408,6 +465,45 @@ class Handler(BaseHTTPRequestHandler):
         if encoded and self.rfile.read(5) != b"0\r\n\r\n":
             raise ValueError("Missing terminator")
 
+    def mcp_remote(self, peer):
+        if len(self.headers.get_all("Content-Length", [])) > 1:
+            return self.respond(400)
+        encoded = self.headers.get("Transfer-Encoding", "").lower()
+        if encoded and encoded != "chunked":
+            return self.respond(400)
+        declared = self.headers.get("X-Cota-Length", "0")
+        content_length = self.headers.get("Content-Length")
+        if not re.fullmatch(r"[0-9]{1,10}", declared):
+            return self.respond(400)
+        size = int(declared)
+        if size <= 0 or size > 8 * 1024**2:
+            return self.respond(413, {"error": "MCP request is too large."})
+        if content_length is not None and declared != content_length:
+            return self.respond(400)
+        if (
+            self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            != "application/json"
+        ):
+            return self.respond(415, {"error": "Send application/json."})
+        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote")
+        if status != 200:
+            return self.respond(status)
+        try:
+            raw = b"".join(self.body(size)).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return self.respond(400, {"error": "Invalid MCP request."})
+        try:
+            result = peer.mcp(raw)
+        except subprocess.TimeoutExpired:
+            return self.respond(504, {"error": "MCP request timed out."})
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            return self.respond(
+                503, {"error": "Cota MCP is unavailable on the linked host."}
+            )
+        if result is None:
+            return self.respond(202)
+        return self.respond(200, result)
+
     def studio(self, peer, url, remote=False):
         # The client selects a Cota operation, never an upstream URL, port or HTTP headers.
         operation = url.path.removeprefix("/v1/studio/")
@@ -519,6 +615,8 @@ class Handler(BaseHTTPRequestHandler):
                     valid = False
                 return self.respond(204 if valid else 403)
             url = urlsplit(self.path)
+            if self.command == "POST" and self.path == "/v1/mcp":
+                return self.mcp_remote(peer)
             if not url.path.startswith("/v1/studio/"):
                 return self.respond(404)
             return self.studio(peer, url, True)

@@ -17,6 +17,10 @@ class McpTests(unittest.TestCase):
     def test_initialize_and_tool_schemas(self):
         result = mcp_server.handle({"method": "initialize"})
         self.assertEqual(result["protocolVersion"], mcp_server.PROTOCOL)
+        older = mcp_server.handle({"method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual(older["protocolVersion"], "2025-06-18")
+        unknown = mcp_server.handle({"method": "initialize", "params": {"protocolVersion": "1999-01-01"}})
+        self.assertEqual(unknown["protocolVersion"], mcp_server.PROTOCOL)
         tools = mcp_server.schemas()
         self.assertEqual(len(tools), 66)
         self.assertEqual(len(tools),len({t["name"] for t in tools}))
