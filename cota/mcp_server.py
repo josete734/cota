@@ -12,6 +12,7 @@ from . import __version__, agent, mcp_extra
 from .store import Invalid, require
 
 PROTOCOL = "2025-11-25"
+SUPPORTED = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 BASE = os.environ.get("COTA_URL", "http://127.0.0.1:4918").rstrip("/")
 READ_ONLY = os.environ.get("COTA_MCP_READ_ONLY", "0") == "1"
 MAX_EXPORT = 600 * 1024**2
@@ -467,8 +468,10 @@ def setup_profile():
 def handle(message):
     method = message.get("method")
     if method == "initialize":
+        params = message.get("params")
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
         return dict(
-            protocolVersion=PROTOCOL,
+            protocolVersion=requested if requested in SUPPORTED else PROTOCOL,
             capabilities={"tools": {"listChanged": False},"prompts":{"listChanged":False},"resources":{"listChanged":False}},
             serverInfo={"name": "cota", "version": __version__},
             instructions="Self-hosted Cota. Get approval before using confirm:true for changes, exports, labeling or training. Never send keys via MCP.",
