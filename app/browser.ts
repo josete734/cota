@@ -387,6 +387,7 @@ type Payload = {
   job: number;
   provider: string;
   term: string;
+  mode?: "prefix";
   page: number;
   revision: string;
   confirmed: boolean;
@@ -485,7 +486,7 @@ export async function request(url: string, body: unknown) {
   if (action === "sample") return sample();
   if (action === "upload")
     return add(pid, [{ blob: body as File, name: q.get("name") || "Image", batch: q.get("batch") || "" }]);
-  if (action === "library") return search(args.provider, args.term, args.page);
+  if (action === "library") return search(args.provider, args.term, args.page, args.mode);
   if (action === "library-import") {
     check(args.confirmed);
     return add(pid, [await getSource(args.provider, id, args.revision)]);

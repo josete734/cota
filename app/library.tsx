@@ -22,13 +22,14 @@ type Source = {
   licenseUrl: string;
   revision: string;
 };
+type Results = { items: Source[]; more: boolean; mode?: "prefix" };
 type Props = { pid: number; finish: () => void; report: (text: string) => void };
 
 export function Library({ pid, finish, report }: Props) {
   const [provider, select] = useState("commons");
   const [term, setTerm] = useState("");
   const [page, setPage] = useState(1);
-  const [found, setFound] = useState<{ items: Source[]; more: boolean }>();
+  const [found, setFound] = useState<Results>();
   const [selected, setSelected] = useState<Source[]>([]);
   const [confirmed, confirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,15 +41,16 @@ export function Library({ pid, finish, report }: Props) {
     setProgress("");
     report("");
   }
-  async function search(target: number) {
+  async function search(target: number, mode?: Results["mode"]) {
     setBusy(true);
     clear();
     try {
-      const data = await api<{ items: Source[]; more: boolean }>("library", {
+      const data = await api<Results>("library", {
         project: pid,
         provider,
         term,
         page: target,
+        mode,
       });
       setPage(target);
       setFound(data);
@@ -111,7 +113,7 @@ export function Library({ pid, finish, report }: Props) {
             clear();
           }}
         >
-          <option value="commons">Commons · Openverse</option>
+          <option value="commons">Wikimedia Commons</option>
           <option value="met">The Met · Open Access</option>
         </select>
         <input
@@ -137,7 +139,7 @@ export function Library({ pid, finish, report }: Props) {
           <p>
             {provider === "met"
               ? "Public domain works with open access images from The Metropolitan Museum of Art."
-              : "Openverse finds images. Wikimedia Commons provides the file revision, author when available and license."}
+              : "Cota searches Openverse and verifies each file and its license on Wikimedia Commons. If Openverse is unavailable, search matches the start of Commons filenames."}
           </p>
           <p>
             Open each source record to check for restrictions on people, trademarks or third-party content.
@@ -152,7 +154,7 @@ export function Library({ pid, finish, report }: Props) {
             <button
               type="button"
               disabled={busy || page === 1}
-              onClick={() => search(page - 1)}
+              onClick={() => search(page - 1, found.mode)}
               title="Previous page"
             >
               <ArrowLeft />
@@ -161,12 +163,15 @@ export function Library({ pid, finish, report }: Props) {
             <button
               type="button"
               disabled={busy || !found.more || page >= 20}
-              onClick={() => search(page + 1)}
+              onClick={() => search(page + 1, found.mode)}
               title="Next page"
             >
               <ArrowRight />
             </button>
           </div>
+          {found.mode === "prefix" && (
+            <p role="status">Openverse is unavailable. Showing Commons filenames that start with “{term}”.</p>
+          )}
           {!found.items.length && (
             <p>No verified results on this page. Try another term or continue to the next page.</p>
           )}

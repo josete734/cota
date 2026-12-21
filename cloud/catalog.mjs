@@ -1,6 +1,10 @@
 const museum = "https://collectionapi.metmuseum.org/public/collection/v1/";
 const commons = "https://commons.wikimedia.org/w/api.php?";
 const licenseUrl = "https://creativecommons.org/publicdomain/zero/1.0/";
+const excluded = /inaturalist|unsplash|pexels[.]com/i;
+// Direct Commons results don't have Openverse's mature flag. Check filenames and category tags.
+const sensitive =
+  /(?:^|[\s_()|:-])(?:nsfw|nude|nudity|naked|sexually explicit|pornography|pornographic|genitalia|sexual intercourse)(?:$|[\s_()|.:-])/i;
 const clean = (v) =>
   String(v || "")
     .replace(/<[^>]*>/g, "")
@@ -12,13 +16,21 @@ const valid = (url, hosts) => {
     return false;
   }
 };
-async function get(url) {
+async function get(url, timeout = 14000) {
   const r = await fetch(url, {
     headers: { "User-Agent": "CotaStudio/0.7 (https://github.com/josete734/cota)" },
     redirect: "manual",
-    signal: AbortSignal.timeout(14000),
+    signal: AbortSignal.timeout(timeout),
   });
-  if (!r.ok) throw Error("Catalog request failed");
+  if (!r.ok) {
+    const error = new Error("Catalog request failed");
+    if (r.status === 429) {
+      const after = r.headers.get("Retry-After");
+      const time = Number(after) > 0 ? Date.now() + Number(after) * 1000 : Date.parse(after);
+      error.retryAt = time > Date.now() ? time : Date.now() + 60000;
+    }
+    throw error;
+  }
   return r;
 }
 async function wiki(ids) {
@@ -31,7 +43,7 @@ async function wiki(ids) {
     prop: "imageinfo",
     iiprop: "url|extmetadata|size|mime|sha1",
     iiurlwidth: "330",
-    iiextmetadatafilter: "LicenseShortName|LicenseUrl|Artist|License|Restrictions|Credit",
+    iiextmetadatafilter: "LicenseShortName|LicenseUrl|Artist|License|Restrictions|Credit|Categories",
   });
   const data = await (await get(commons + query)).json();
   return data.query.pages.flatMap((p) => {
@@ -45,7 +57,8 @@ async function wiki(ids) {
       t.LicenseShortName?.value !== "CC0" ||
       !t.LicenseUrl?.value?.replace("http://", "https://").startsWith(licenseUrl) ||
       t.Restrictions?.value?.trim() ||
-      /inaturalist|unsplash|pexels[.]com/i.test(`${p.title} ${t.Credit?.value}`) ||
+      excluded.test(`${p.title} ${t.Credit?.value}`) ||
+      sensitive.test(`${p.title}|${t.Categories?.value || ""}`) ||
       i.size > 33554432 ||
       i.width * i.height > 36000000 ||
       !["image/jpeg", "image/png", "image/webp"].includes(i.mime) ||
@@ -132,6 +145,25 @@ export async function catalog(q) {
     );
     return Response.json({ items: results.flat(), more: data.total > page * 8 });
   }
+  const query = term.normalize("NFC").replaceAll("_", " ");
+  // Preserve the search mode across pages, even if Openverse recovers mid-search.
+  let found;
+  if (q.get("mode") !== "prefix" && Date.now() >= retryOpenverseAt) {
+    retryOpenverseAt = 0;
+    try {
+      found = await openverse(query, page);
+    } catch (error) {
+      if (error.retryAt) retryOpenverseAt = error.retryAt;
+    }
+  }
+  found ??= await commonsByTitle(query, page);
+  return Response.json({ items: await wiki(found.ids), more: found.more, mode: found.mode });
+}
+
+// This timestamp is shared only within the current isolate. It contains no query or account data.
+let retryOpenverseAt = 0;
+
+async function openverse(term, page) {
   const hits = await (
     await get(
       "https://api.openverse.org/v1/images/?" +
@@ -143,11 +175,49 @@ export async function catalog(q) {
           page_size: "16",
           mature: "false",
         }),
+      4500,
     )
   ).json();
   const ids = hits.results
-    .filter((r) => r.license === "cc0" && valid(r.foreign_landing_url, ["commons.wikimedia.org"]))
+    .filter(
+      (r) => r.license === "cc0" && !r.mature && valid(r.foreign_landing_url, ["commons.wikimedia.org"]),
+    )
     .map((r) => Number(new URL(r.foreign_landing_url).searchParams.get("curid")))
     .filter((id) => id > 0 && Number.isSafeInteger(id));
-  return Response.json({ items: await wiki(ids), more: hits.page_count > page });
+  return { ids: [...new Set(ids)], more: page < 20 && hits.page_count > page };
+}
+
+async function commonsByTitle(term, page) {
+  // Category membership is a discovery hint. wiki() still checks every file and revision.
+  const params = new URLSearchParams({
+    action: "query",
+    format: "json",
+    formatversion: "2",
+    list: "categorymembers",
+    cmtitle: "Category:CC-Zero",
+    cmtype: "file",
+    cmprop: "ids|title",
+    cmstartsortkeyprefix: term,
+    cmendsortkeyprefix: `${term}\u{10fffd}`,
+    cmlimit: "500",
+  });
+  const result = await (await get(commons + params)).json();
+  const members = result.query?.categorymembers;
+  if (!Array.isArray(members)) throw Error("Wikimedia Commons search failed");
+  const prefix = `file:${term.toLowerCase()}`;
+  const ids = members
+    .filter(
+      (entry) =>
+        entry.ns === 6 &&
+        Number.isSafeInteger(entry.pageid) &&
+        entry.pageid > 0 &&
+        entry.title.toLowerCase().startsWith(prefix) &&
+        /\.(?:jpe?g|png|webp)$/i.test(entry.title) &&
+        !excluded.test(entry.title) &&
+        !sensitive.test(entry.title),
+    )
+    .map((entry) => entry.pageid);
+  const unique = [...new Set(ids)];
+  const end = page * 16;
+  return { ids: unique.slice(end - 16, end), more: page < 20 && unique.length > end, mode: "prefix" };
 }

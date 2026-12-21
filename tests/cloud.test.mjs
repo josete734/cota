@@ -210,3 +210,167 @@ test("The public website does not expose host accounts, local projects or host a
     assert.equal((await request(`${studio}/api/${endpoint}`, { headers, method: "POST" })).status, 403);
   }
 });
+
+const commonsSearch = `${studio}/api/catalog?provider=commons&term=red%20fox&page=`;
+function commonsImage(pageid, extra = {}) {
+  return {
+    ns: 6,
+    pageid,
+    title: `File:Red fox ${pageid}.jpg`,
+    imageinfo: [
+      {
+        url: "https://upload.wikimedia.org/file.jpg",
+        thumburl: "https://thumb.wikimedia.org/small.jpg",
+        sha1: "abc",
+        mime: "image/jpeg",
+        width: 900,
+        height: 600,
+        size: 34567,
+        extmetadata: {
+          License: { value: "cc0" },
+          LicenseShortName: { value: "CC0" },
+          LicenseUrl: { value: "https://creativecommons.org/publicdomain/zero/1.0/" },
+          ...extra,
+        },
+      },
+    ],
+  };
+}
+
+test("Commons prefers Openverse and verifies the returned file on Wikimedia", async () => {
+  const headers = { Cookie: await studioCookie() };
+  const entry = { license: "cc0", foreign_landing_url: "https://commons.wikimedia.org/?curid=12" };
+  const outbound = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json({
+        page_count: 2,
+        results: [
+          entry,
+          { ...entry, license: "by" },
+          { ...entry, mature: true, foreign_landing_url: "https://commons.wikimedia.org/?curid=9" },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ query: { pages: [commonsImage(12)] } }));
+  const result = await (await request(`${commonsSearch}1`, { headers })).json();
+  assert.equal(result.mode, undefined);
+  assert.equal(result.more, true);
+  assert.deepEqual(
+    result.items.map((item) => item.id),
+    [12],
+  );
+  const [discovery, metadata] = outbound.mock.calls.map(([url]) => new URL(url));
+  assert.equal(discovery.hostname, "api.openverse.org");
+  assert.equal(discovery.searchParams.get("mature"), "false");
+  assert.equal(metadata.hostname, "commons.wikimedia.org");
+  assert.equal(metadata.searchParams.get("pageids"), "12");
+});
+
+test("Commons fallback filters filenames and rechecks licenses, restrictions and revisions", async () => {
+  const headers = { Cookie: await studioCookie() };
+  const members = [1, 2, 3, 4, 5, 5].map((pageid) => ({
+    ns: 6,
+    pageid,
+    title: `File:Red fox ${pageid}.JPG`,
+  }));
+  for (const title of [
+    "File:Other.jpg",
+    "File:Red fox.pdf",
+    "File:Red fox iNaturalist.jpg",
+    "File:Red fox NSFW.jpg",
+  ])
+    members.push({ ns: 6, pageid: 6, title });
+  const badHost = commonsImage(5);
+  badHost.imageinfo[0].url = "https://invalid.test/image.jpg";
+  const pages = [
+    commonsImage(1),
+    commonsImage(2, { License: { value: "by" } }),
+    commonsImage(3, { Restrictions: { value: "Restricted" } }),
+    commonsImage(4, { Categories: { value: "Nudity|Example" } }),
+    badHost,
+    commonsImage(99),
+  ];
+  const outbound = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ query: { categorymembers: members } }))
+    .mockResolvedValueOnce(Response.json({ query: { pages } }))
+    .mockResolvedValueOnce(Response.json({ query: { pages: [commonsImage(1)] } }));
+  const result = await (await request(`${commonsSearch}1`, { headers })).json();
+  assert.equal(result.mode, "prefix");
+  assert.deepEqual(
+    result.items.map((item) => [item.id, item.license, item.revision]),
+    [[1, "CC0-1.0", "abc"]],
+  );
+  const [, fallback, verify] = outbound.mock.calls.map(([url]) => new URL(url));
+  assert.equal(fallback.hostname, "commons.wikimedia.org");
+  assert.equal(fallback.searchParams.get("cmtitle"), "Category:CC-Zero");
+  assert.equal(fallback.searchParams.get("cmstartsortkeyprefix"), "red fox");
+  assert.equal(verify.searchParams.get("pageids"), "1|2|3|4|5");
+  assert.equal(
+    (await request(`${studio}/api/catalog?provider=commons&id=1&revision=changed`, { headers })).status,
+    400,
+  );
+  assert.equal(outbound.mock.calls.length, 4);
+});
+
+test("Commons distinguishes an empty prefix search from an upstream failure", async () => {
+  const headers = { Cookie: await studioCookie() };
+  vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new Error("Timeout"))
+    .mockResolvedValueOnce(Response.json({ query: { categorymembers: [] } }))
+    .mockResolvedValueOnce(Response.json({ error: { code: "maxlag" } }));
+  assert.deepEqual(await (await request(`${commonsSearch}1`, { headers })).json(), {
+    items: [],
+    more: false,
+    mode: "prefix",
+  });
+  assert.equal((await request(`${commonsSearch}1&mode=prefix`, { headers })).status, 503);
+});
+
+test("Commons respects Retry-After and keeps prefix pagination stable after recovery", async () => {
+  const headers = { Cookie: await studioCookie() };
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const members = Array.from({ length: 17 }, (_, index) => ({
+    ns: 6,
+    pageid: index + 1,
+    title: `File:Red fox ${index + 1}.jpg`,
+  }));
+  let calls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const { hostname, searchParams } = new URL(url);
+    if (hostname === "api.openverse.org") {
+      calls++;
+      if (calls === 1) return new Response(null, { status: 429, headers: { "Retry-After": "120" } });
+      return Response.json({ page_count: 0, results: [] });
+    }
+    if (searchParams.get("list") === "categorymembers")
+      return Response.json({ query: { categorymembers: members } });
+    return Response.json({
+      query: {
+        pages: searchParams
+          .get("pageids")
+          .split("|")
+          .map((id) => commonsImage(Number(id))),
+      },
+    });
+  });
+  const search = async (page) => (await request(commonsSearch + page, { headers })).json();
+  const first = await search("1");
+  assert.equal(first.items.length, 16);
+  assert.equal(first.more, true);
+  clock.mockReturnValue(now + 90000);
+  assert.equal((await search("1")).mode, "prefix");
+  clock.mockReturnValue(now + 121000);
+  const second = await search("2&mode=prefix");
+  assert.deepEqual(
+    second.items.map((item) => item.id),
+    [17],
+  );
+  assert.equal(second.more, false);
+  assert.equal(calls, 1);
+  assert.equal((await search("1")).mode, undefined);
+  assert.equal(calls, 2);
+});
