@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/josete734/cota/compare/v0.8.0...v0.9.0) · Model arena and mapped datasets
+
+- Compare up to four local detectors on one frozen validation set. Inspect errors side by side and find similar training images for the next round.
+- Preview a tile grid, read north-up WGS84 GeoTIFFs and export approved annotations as GeoJSON. Geographic exports, backups and manifests can include precise locations.
+- Skip similar video samples using a configurable change threshold.
+- Use 66 MCP tools, including per-batch quotes, remote request limits, group progress, private operation history and interactive results in compatible clients.
+- When using an explicit MCP scope allowlist, add `remote` to permit hosted labeling or Colab. See the [agent guide](https://github.com/josete734/cota/blob/v0.9.0/docs/MCP.md) for the new settings. Back up your data directory before upgrading.
+
 ## [0.8.0](https://github.com/josete734/cota/compare/v0.7.1...v0.8.0) · Studio and visual agents
 
 - Explore a new workspace with local Geist fonts, an interactive terrain illustration and project review indicators.

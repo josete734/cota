@@ -5,12 +5,15 @@ import {
   Film,
   GitBranch,
   ListChecks,
+  MapPinned,
   Radar,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArenaForm } from "./arena";
 import { api, type Listing, type Project } from "./domain";
 import { PhotoImage } from "./photo";
+import { download } from "./zip";
 
 type Health = {
   images: number;
@@ -56,6 +59,7 @@ const views = [
   ["Versions", GitBranch],
   ["Experiments", SlidersHorizontal],
   ["Model delivery", Boxes],
+  ["Drone mode", MapPinned],
 ] as const;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -85,6 +89,10 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
   const [goal, describe] = useState("Quick baseline for small objects"),
     [pipeline, propose] = useState<Plan>(),
     [evaluation, evaluate] = useState<Result>();
+  const [change, threshold] = useState(0),
+    [raster, pickRaster] = useState<File>(),
+    [bounds, extent] = useState(""),
+    [tile, tileSize] = useState(1280);
   const pid = project.id;
   const call = useCallback(
     <T,>(action: string, params: object = {}) => api<T>("studio", { project: pid, action, ...params }),
@@ -193,7 +201,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
       <aside className="labRail">
         <div className="caption">Studio / {cloud ? "Browser" : "Local"}</div>
         {views.map(([label, Icon], index) =>
-          cloud && index > 3 ? null : (
+          cloud && (index === 4 || index === 5) ? null : (
             <button
               type="button"
               key={label}
@@ -538,7 +546,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   />
                 </label>
                 <label>
-                  Maximum frames
+                  Maximum samples
                   <input
                     type="number"
                     value={limit}
@@ -548,17 +556,28 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   />
                 </label>
               </div>
+              <label>
+                Minimum visual change · {change ? pct(change) : "Keep all samples"}
+                <input
+                  type="range"
+                  min="0"
+                  max=".3"
+                  step=".01"
+                  value={change}
+                  onChange={(e) => threshold(+e.target.value)}
+                />
+              </label>
               <button
                 type="button"
                 className="primary"
                 disabled={!clip}
                 onClick={() =>
                   run(async () => {
-                    const r = await api<{ added: number }>(
-                      `import-video?project=${pid}&interval=${interval}&limit=${limit}`,
+                    const r = await api<{ added: number; skipped: number }>(
+                      `import-video?project=${pid}&interval=${interval}&limit=${limit}&change=${change}`,
                       clip,
                     );
-                    update(`Imported ${r.added} new frames.`);
+                    update(`Imported ${r.added} new frames · ${r.skipped} similar samples skipped.`);
                   })
                 }
               >
@@ -704,7 +723,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 4 && (
+          {view === 4 && !cloud && (
             <>
               <h3>Plan a training run</h3>
               <p>
@@ -767,6 +786,11 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   </div>
                 </div>
               )}
+              <ArenaForm
+                models={models}
+                count={images.filter((i) => i.reviewed && i.split === "val").length}
+                queue={queue}
+              />
               <div className="labBlock">
                 <h3>Validation errors</h3>
                 <p>
@@ -801,7 +825,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 5 && (
+          {view === 5 && !cloud && (
             <>
               <h3>Run local inference</h3>
               {field}
@@ -866,8 +890,154 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
+          {view === 6 && (
+            <>
+              <h3>Import an orthophoto</h3>
+              <p>
+                {cloud
+                  ? "Choose a north-up orthophoto and supply verified outer bounds in WGS84. Tiles stay in this browser."
+                  : "Use a north-up WGS84 GeoTIFF or provide the verified outer bounds for an orthorectified image."}{" "}
+                Cota keeps the tiles in one split. The dataset manifest and backups will contain precise
+                locations.
+              </p>
+              <input
+                type="file"
+                accept={cloud ? ".jpg,.jpeg,.png,.webp" : ".tif,.tiff,.jpg,.jpeg,.png,.webp"}
+                aria-label="Orthophoto"
+                onChange={(e) => pickRaster(e.target.files?.[0])}
+              />
+              {raster && !/\.tiff?$/i.test(raster.name) && <TilePreview file={raster} size={tile} />}
+              <label>
+                Outer bounds {cloud ? "(required)" : "(optional for GeoTIFF)"}
+                <input
+                  value={bounds}
+                  onChange={(e) => extent(e.target.value)}
+                  placeholder="West, south, east, north · decimal degrees"
+                />
+              </label>
+              <label>
+                Tile size
+                <select value={tile} onChange={(e) => tileSize(+e.target.value)}>
+                  {[640, 1024, 1280, 2048, 4096].map((n) => (
+                    <option value={n} key={n}>
+                      {n} px
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="row wrap">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!raster || (cloud && !bounds.trim())}
+                  onClick={() =>
+                    run(async () => {
+                      const params = new URLSearchParams({ project: String(pid), size: String(tile) });
+                      if (bounds.trim()) {
+                        const coords = bounds.trim().split(/[ ,]+/).map(Number);
+                        if (coords.length !== 4 || !coords.every(Number.isFinite))
+                          throw new Error("Supply four valid bounds.");
+                        params.set("bounds", JSON.stringify(coords));
+                      }
+                      const result = await api<{ added: number; duplicates: number }>(
+                        `import-raster?${params}`,
+                        raster,
+                      );
+                      update(`Imported ${result.added} tiles · ${result.duplicates} duplicates`);
+                    })
+                  }
+                >
+                  Import tiles
+                </button>
+                <small>{cloud ? "36 MP · 64 MiB maximum" : "84 MP · 160 MiB maximum"}</small>
+              </div>
+              <div className="labBlock">
+                <h3>Export mapped objects</h3>
+                <p>
+                  Only approved tiles with a verified footprint can be exported. A camera GPS position alone
+                  cannot locate an object on the ground.
+                </p>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() =>
+                    run(async () => {
+                      const data = await api<{ features: unknown[]; omitted: number }>(
+                        `geojson?project=${pid}`,
+                      );
+                      download(
+                        new Blob([JSON.stringify(data)], { type: "application/geo+json" }),
+                        `cota-${pid}.geojson`,
+                      );
+                      notify(
+                        `Exported ${data.features.length} objects · ${data.omitted} approved images without coordinates omitted.`,
+                      );
+                    })
+                  }
+                >
+                  Download GeoJSON
+                </button>
+              </div>
+            </>
+          )}
         </fieldset>
       </section>
     </main>
+  );
+}
+
+function TilePreview({ file, size }: { file: File; size: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [caption, setCaption] = useState("");
+  useEffect(() => {
+    let active = true;
+    const canvas = ref.current,
+      context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    setCaption("");
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    createImageBitmap(file)
+      .then((bitmap) => {
+        try {
+          if (!active) return;
+          const { width, height } = bitmap;
+          const scale = Math.min(1100 / width, 420 / height);
+          canvas.width = Math.max(1, Math.round(width * scale));
+          canvas.height = Math.max(1, Math.round(height * scale));
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          context.beginPath();
+          for (let x = size; x < width; x += size) {
+            context.moveTo(x * scale, 0);
+            context.lineTo(x * scale, canvas.height);
+          }
+          for (let y = size; y < height; y += size) {
+            context.moveTo(0, y * scale);
+            context.lineTo(canvas.width, y * scale);
+          }
+          context.lineWidth = 3;
+          context.strokeStyle = "#14161c99";
+          context.stroke();
+          context.lineWidth = 1.5;
+          context.strokeStyle = "#96f4d4";
+          context.stroke();
+          const columns = Math.ceil(width / size),
+            rows = Math.ceil(height / size);
+          setCaption(`${width} × ${height} px · ${columns} × ${rows} grid · ${columns * rows} tiles`);
+        } finally {
+          bitmap.close();
+        }
+      })
+      .catch(() => {
+        if (active) setCaption("Preview unavailable.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [file, size]);
+  return (
+    <figure className="tilePreview">
+      <canvas ref={ref} aria-label="Preview of tile boundaries" />
+      <figcaption>{caption}</figcaption>
+    </figure>
   );
 }

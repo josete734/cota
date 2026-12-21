@@ -215,11 +215,25 @@ class Workspace:
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as exc:
             raise Invalid("Could not read JPEG, PNG or WebP image.") from exc
         buf = io.BytesIO()
-        image.save(buf, format="JPEG", quality=96, subsampling=0)
+        # Flat tiles can have identical pixels at distinct locations. Only an opaque ID goes in the JPEG.
+        metadata = {}
+        if provenance and provenance.get("provider")=="orthophoto":
+            location=json.dumps([provenance["originalSha256"],provenance["offset"],provenance["bounds"]])
+            metadata["comment"]=hashlib.sha256(location.encode()).hexdigest().encode()
+        image.save(buf, format="JPEG", quality=96, subsampling=0, **metadata)
         digest = hashlib.sha256(buf.getvalue()).hexdigest()
         width, height = image.size
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if metadata:
+                # A repeated upload can finish an interrupted grid, never silently change its projection.
+                for row in db.execute("""SELECT id,metadata FROM images JOIN provenance ON image=id
+                                         WHERE project=? AND batch=?""",(pid,batch)):
+                    tile=json.loads(row["metadata"])
+                    require(tile.get("grid")==provenance.get("grid"),
+                            "This orthophoto already has different bounds or tile size. Use a new project.")
+                    if tile.get("offset")==provenance["offset"]:
+                        return dict(id=row["id"],duplicate=True)
             existing = db.execute("SELECT id FROM images WHERE project=? AND digest=?", (pid,digest)).fetchone()
             if existing:
                 return dict(id=existing[0], duplicate=True)

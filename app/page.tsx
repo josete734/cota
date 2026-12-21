@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArenaReport } from "./arena";
 import { ColabResults } from "./colab";
 import type { Session } from "./domain";
 import {
@@ -59,7 +60,6 @@ import {
   readModelConfigs,
   readPreferences,
 } from "./preferences";
-
 import { Studio } from "./studio";
 
 const tabs = ["Label", "Dataset", "Studio", "Activity"] as const;
@@ -750,7 +750,10 @@ export default function Page() {
           cloud={session.cloud}
           choose={choosePhoto}
           refresh={finish}
-          activity={() => setTab("Activity")}
+          activity={() => {
+            setJobFilter("all");
+            setTab("Activity");
+          }}
         />
       ) : tab === "Dataset" ? (
         <Dataset
@@ -782,6 +785,7 @@ export default function Page() {
               <option value="active">Running · {active.length}</option>
               <option value="train">Training runs</option>
               <option value="predict">Auto-labeling</option>
+              <option value="arena">Model arena</option>
               <option value="issues">Errors or warnings</option>
             </select>
           </div>
@@ -795,9 +799,13 @@ export default function Page() {
                 <small>#{j.id}</small>
                 <strong>
                   {
-                    { train: "Training", predict: "Detection", export: "Export", benchmark: "Benchmark" }[
-                      j.kind
-                    ]
+                    {
+                      train: "Training",
+                      predict: "Detection",
+                      export: "Export",
+                      benchmark: "Benchmark",
+                      arena: "Model arena",
+                    }[j.kind]
                   }{" "}
                   · {j.source}
                 </strong>
@@ -838,6 +846,9 @@ export default function Page() {
                 {j.created} UTC {j.errors > 0 && ` · ${j.errors} errors`}
               </small>
               {j.message && <p>{j.message}</p>}
+              {j.kind === "arena" && j.status === "done" && (
+                <ArenaReport project={project.id} job={j.id} choose={choosePhoto} />
+              )}
               {j.kind === "train" && <Metrics pid={project.id} job={j} />}
             </article>
           ))}

@@ -136,9 +136,15 @@ def _restore_source(value):
     if value is None:
         return None
     require(isinstance(value, dict), "Invalid source information.")
+    if value.get("provider")=="orthophoto":
+        from .aerial import bounds
+        bounds(value.get("bounds"))
+        offset=value.get("offset")
+        require(isinstance(offset,list) and len(offset)==2 and all(type(n) is int and n>=0 for n in offset)
+                and re.fullmatch(r"[a-f0-9]{64}",value.get("originalSha256","")), "Invalid tile coordinates.")
     source = value.get("source", "")
     require(
-        value.get("provider") in ("commons", "met", "synthetic")
+        value.get("provider") in ("commons", "met", "synthetic","orthophoto")
         and isinstance(source, str)
         and (
             not source

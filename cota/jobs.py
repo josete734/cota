@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 
-from . import accounts, colab
+from . import accounts, agent, colab
 from .dataset import prepare, validate_training
 from .providers import normalize, predictor
 from .store import Invalid, require
@@ -73,7 +73,7 @@ class Queue:
                     db.execute("INSERT INTO prediction_requests VALUES(?,?,?)",
                                (job,json.dumps(cfg),json.dumps([r[0] for r in args[2]])))
             event = self.events[job] = threading.Event()
-            pool = self.trainer if kind in ("train","export","benchmark") else self.predictors
+            pool = self.trainer if kind in ("train","export","benchmark","arena") else self.predictors
             pool.submit(self.execute, job, event, work, args)
         return job
 
@@ -98,10 +98,7 @@ class Queue:
                 self.update(job, status=state, message=message)
                 del self.events[job]
 
-    def predict(self, pid, configs, scope, image_id=None):
-        require(isinstance(configs,list) and 1 <= len(configs) <= 6, "Choose 1 to 6 models.")
-        configs = [normalize(accounts.credentials(cfg), self.ws.models()) for cfg in configs]
-        labels = self.ws.project(pid)["labels"]
+    def selection(self, pid, scope, image_id=None):
         require(scope in ("current", "pending", "all", "selection"), "Invalid selection.")
         if scope=="selection":
             require(isinstance(image_id,list) and 1<=len(image_id)<=1000 and all(type(i) is int for i in image_id)
@@ -114,8 +111,20 @@ class Queue:
                         or (scope=="selection" and r["id"] in image_id)]
         require(scope!="selection" or len(selected)==len(image_id), "Selection contains unknown images.")
         require(selected, "No matching images.")
-        return [self.submit(pid,"predict",f'{cfg["kind"]} · {cfg["model"]}',len(selected),
-                            self.detect,cfg,labels,selected) for cfg in configs]
+        return selected
+
+    def predict(self, pid, configs, scope, image_id=None, *, budget=None):
+        require(isinstance(configs,list) and 1 <= len(configs) <= 6, "Choose 1 to 6 models.")
+        configs = [normalize(accounts.credentials(cfg), self.ws.models()) for cfg in configs]
+        labels = self.ws.project(pid)["labels"]
+        selected = self.selection(pid,scope,image_id)
+        quote = agent.estimate(configs,len(selected),budget or {})
+        require(quote["withinBudget"], "Remote call or estimated cost limit exceeded. Check cota_estimate_cost and the host rate.")
+        with self.lock:
+            require(len(self.events)+len(configs)<=32, "Queue full. Wait for a job to finish.")
+            jobs=[self.submit(pid,"predict",f'{cfg["kind"]} · {cfg["model"]}',len(selected),
+                              self.detect,cfg,labels,selected) for cfg in configs]
+        return dict(jobs=jobs,**quote) if budget is not None else jobs
 
     def detect(self, job, event, cfg, labels, selected):
         if cfg["kind"]=="yolo":

@@ -21,14 +21,14 @@
 
 ## Quick start
 
-Download **`cota-studio-0.8.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.8.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
+Download **`cota-studio-0.9.0.zip`** and `SHA256SUMS` from the [release page](https://github.com/josete734/cota/releases/tag/v0.9.0). The studio ZIP includes the built interface. GitHub’s automatic source archives require a [separate build](#build-from-source).
 
 With Python 3.12 on macOS or Linux, run these commands from the download directory.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-unzip cota-studio-0.8.0.zip
-cd cota-studio-0.8.0
+unzip cota-studio-0.9.0.zip
+cd cota-studio-0.9.0
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m cota --open
@@ -61,18 +61,20 @@ To enable text search and model conversion, install the optional dependencies in
 .venv/bin/python -m pip install -r requirements-search.txt -r requirements-export.txt
 ```
 
-[Studio guide](docs/STUDIO.md) · [57 agent tools](docs/MCP.md)
+[Studio guide](docs/STUDIO.md) · [66 agent tools](docs/MCP.md)
 
 ## From images to a detector
 
 | Step | What you can do |
 | --- | --- |
 | Collect | Upload JPEG, PNG or WebP files, import YOLO or COCO annotations, or search Wikimedia Commons and The Met. |
+| Map | Divide a north-up orthophoto into tiles, keep them in the same split and export approved objects as GeoJSON. |
 | Label | Run up to six models in one batch. Filter suggestions by confidence or agreement, then edit, accept or dismiss them. |
 | Review | Save drafts, approve negative examples and check for tiny or repeated boxes. Only approved images enter training and dataset exports. |
 | Split | Keep related images together by source group. Preview the split and inspect class coverage before training. |
 | Train | Use CPU, Apple Silicon MPS, CUDA or optional Google Colab. Compare validation metrics and evaluate the final model on held-out data. |
-| Export | Download YOLO, COCO, Pascal VOC or CSV annotations, a project backup, or the trained model with metrics. |
+| Compare | Test detectors on identical validation images. Inspect misses side by side and find related examples to review. |
+| Export | Download detection, segmentation, OBB and classification datasets, project backups or model packages. |
 
 <details>
 <summary><strong>See the project dashboard, dataset checks and training results</strong></summary>
@@ -129,7 +131,7 @@ The default server listens on loopback without a password. For another device on
 | [Datasets and review](docs/DATASETS.md) | Keyboard shortcuts, file formats, splits and image sources |
 | [Model connections](docs/PROVIDERS.md) | Provider accounts, model comparison and the HTTP detector contract |
 | [Training and evaluation](docs/TRAINING.md) | Local runs, Colab, metrics and inference with the best checkpoint |
-| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 57 tools |
+| [MCP tools](docs/MCP.md) | Agent setup, permissions and examples for all 66 tools |
 | [Design notes](RESEARCH.md) | Engineering decisions and a protocol for comparing labelers |
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [AGPL-3.0-only](LICENSE)

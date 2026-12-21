@@ -221,6 +221,7 @@ tool(
     path=TEXT,
     revision=TEXT,
     interval={"type": "number"},
+    change={"type": "number", "minimum": 0, "maximum": 1},
     limit=INTEGER,
 )
 tool(
@@ -331,6 +332,84 @@ tool(
 tool("stop_inference", "Unload this project's live detector.", permission="jobs")
 
 
+tool(
+    "import_raster",
+    "Tile a north-up WGS84 GeoTIFF or an ortho image with verified [west,south,east,north] bounds. Retains location metadata.",
+    "path revision",
+    "import",
+    path=TEXT,
+    revision=TEXT,
+    size=INTEGER,
+    bounds={"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+)
+tool(
+    "export_geojson",
+    "Save approved georeferenced objects in a local GeoJSON file. Includes precise geographic coordinates.",
+    permission="export",
+)
+
+
+tool(
+    "run_arena",
+    "Benchmark 2–4 detectors on identical approved validation images. First model is the baseline. Gain is absolute F1, maxP95 in ms.",
+    "models",
+    "jobs",
+    models={"type": "array", "items": TEXT, "minItems": 2, "maxItems": 4, "uniqueItems": True},
+    limit=INTEGER,
+    size=INTEGER,
+    confidence={"type": "number"},
+    minGain={"type": "number"},
+    maxP95={"type": "number"},
+)
+tool(
+    "arena_report",
+    "Read frozen validation scores, errors and latency for a completed arena job.",
+    "job",
+    job=INTEGER,
+)
+tool(
+    "inspect_failures",
+    "Return a JPEG of the frozen reference and each candidate side by side. Ask before sharing pixels.",
+    "job id",
+    "pixels",
+    job=INTEGER,
+    id=INTEGER,
+)
+
+
+tool(
+    "improvement_plan",
+    "Rank weak classes and pending training examples resembling validation errors. Does not change splits or labels.",
+    "job",
+    job=INTEGER,
+    model=TEXT,
+    limit=INTEGER,
+)
+
+
+BUDGET = {k: {"type": "integer", "minimum": 0} for k in ("maxRemoteCalls", "maxCostCents")}
+tool(
+    "estimate_cost",
+    "Count potential API requests before labeling. Costs use the host estimate in cents per image per remote model. No provider is contacted.",
+    "configs scope",
+    configs={"type": "array", "items": {"type": "object"}, "maxItems": 6},
+    scope={"type": "string", "enum": ["all", "current", "pending", "selection"]},
+    id={"oneOf": [INTEGER, IDS]},
+    **BUDGET,
+)
+tool(
+    "operation_history",
+    "Read this project's recent MCP action requests and outcomes, excluding keys, filenames and user content.",
+    limit=INTEGER,
+)
+tool(
+    "get_progress",
+    "Read the status of up to 32 jobs as a group. Includes completed and failed tasks.",
+    "jobs",
+    jobs=IDS,
+)
+
+
 def files(path):
     require(
         isinstance(path, str) and path and not Path(path).is_absolute() and ".." not in Path(path).parts,
@@ -358,7 +437,8 @@ def files(path):
                     require(len(candidates) <= 2000, "Import at most 2,000 files per batch.")
     else:
         require(
-            target.suffix.lower() in (".zip", ".mp4", ".mov", ".avi", ".m4v"),
+            target.suffix.lower()
+            in (".zip", ".mp4", ".mov", ".avi", ".m4v", ".jpg", ".jpeg", ".tif", ".tiff", ".png", ".webp"),
             "Choose a directory, video or ZIP.",
         )
         candidates = [target]
@@ -377,6 +457,8 @@ def files(path):
         manifest.append((str(item.relative_to(root)), digest))
     revision = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
     kind = "folder" if directory else "zip" if target.suffix.lower() == ".zip" else "video"
+    if not directory and target.suffix.lower() in (".tif", ".tiff", ".jpg", ".jpeg", ".png", ".webp"):
+        kind = "raster"
     return dict(revision=revision, files=len(manifest), bytes=total, kind=kind), manifest
 
 
@@ -400,7 +482,11 @@ def ingest(api, action, args):
             if action == "import_zip":
                 query["format"] = args["format"]
                 return api("import-zip?" + urlencode(query), data)
+            if action == "import_raster":
+                query.update(size=args.get("size", 1280), bounds=json.dumps(args.get("bounds")))
+                return api("import-raster?" + urlencode(query), data)
             if action == "import_video":
+                query["change"] = args.get("change", 0)
                 query.update(interval=args.get("interval", 1), limit=args.get("limit", 60))
                 return api("import-video?" + urlencode(query), data)
             query.update(name=item.name, batch=args.get("batch", ""))

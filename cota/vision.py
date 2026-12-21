@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from .store import require
 
 
-def render(ws, pid, args):
+def render(ws, pid, args, *, panels=None, version=None):
     ids = args["ids"]
     require(
         isinstance(ids, list) and 1 <= len(ids) <= 16 and all(type(i) is int for i in ids),
@@ -45,6 +45,8 @@ def render(ws, pid, args):
                     layers.append((pred["boxes"], "#ff8756", f"#{pred['job']} "))
         if mode in ("review", "both"):
             layers.append((row["boxes"], "#93f7c0", ""))
+        if panels:
+            layers = [(panels[ix][1], "#ff8756" if ix else "#93f7c0", "")]
         for boxes, color, prefix in layers:
             for b in boxes[:300]:
                 l, t = x + b["x"] * frame.width, y + b["y"] * frame.height
@@ -67,11 +69,15 @@ def render(ws, pid, args):
                     draw.rectangle((tx, ty, tx + draw.textlength(title, font=font) + 6, ty + 18), fill=color)
                     draw.text((tx + 3, ty), title, fill="#131719", font=font)
         caption = f"#{iid}    {row['split'].upper()}    {len(row['boxes'])} boxes    v{row['version']}"
+        if panels:
+            caption = f"#{iid} v{version} · {panels[ix][0][:34]} · {len(panels[ix][1])} boxes"
         draw.text((ix % columns * size + 10, ix // columns * (height + 30) + height + 5), caption, font=font)
         summary.append(
             dict(
                 id=iid,
-                version=row["version"],
+                version=version if panels else row["version"],
+                boxes=len(layers[0][0]) if panels else len(row["boxes"]),
+                **(dict(source=panels[ix][0]) if panels else dict(reviewed=bool(row["reviewed"]))),
                 width=row["width"],
                 height=row["height"],
                 frame=[x, y, frame.width, frame.height],
@@ -83,7 +89,11 @@ def render(ws, pid, args):
     sheet.save(data, format="JPEG", quality=86)
     return dict(
         images=summary,
-        legend="Green: saved boxes. Orange: model predictions.",
+        project=pid,
+        overlay="comparison" if panels else mode,
+        legend="Green: reference. Orange: predictions."
+        if panels
+        else "Green: saved boxes. Orange: model predictions.",
         jpeg=base64.b64encode(data.getvalue()).decode(),
     )
 

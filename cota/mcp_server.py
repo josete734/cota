@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import __version__, mcp_extra
+from . import __version__, agent, mcp_extra
 from .store import Invalid, require
 
 PROTOCOL = "2025-11-25"
@@ -174,11 +174,12 @@ TOOLS = [
         "Request suggestions from configured models. Requires confirm:true. Never send keys.",
         dict(
             project={"type": "integer"},
-            id={"type": "integer"},
-            scope={"type": "string", "enum": ["current", "pending", "all"]},
+            id={"oneOf":[mcp_extra.INTEGER,mcp_extra.IDS]},
+            scope={"type": "string", "enum": ["current", "pending", "all","selection"]},
+            **mcp_extra.BUDGET,
             configs={
                 "type": "array",
-                "description": "One to six objects with kind and model. YOLO accepts confidence. Set id for scope current.",
+                "description": "One to six objects with kind and model. YOLO accepts confidence. Use an integer id for current, an array for selection. Preview with cota_estimate_cost.",
                 "items": {"type": "object"},
             },
             confirm={"type": "boolean"},
@@ -252,6 +253,11 @@ def enabled(name):
     return allowed is None or PERMISSIONS.get(name,"read") in {v.strip() for v in allowed.split(",")}
 
 
+APP_URI = "ui://cota/studio.html"
+APP_MIME = "text/html;profile=mcp-app"
+APP_TOOLS = {"contact_sheet","view_image","inspect_failures","arena_report","run_metrics"}
+
+
 def schemas():
     result = []
     for name, description, properties in TOOLS:
@@ -283,6 +289,7 @@ def schemas():
         result.append(
             dict(
                 name=f"cota_{name}",
+                **({"_meta":{"ui":{"resourceUri":APP_URI}}} if name in APP_TOOLS else {}),
                 annotations=dict(readOnlyHint=name not in WRITE_TOOLS, destructiveHint=name in
                                  ("review","batch_review","apply_split","cancel_job")),
                 description=description,
@@ -304,9 +311,27 @@ def call(name, arguments):
     require(isinstance(arguments, dict), "Invalid arguments.")
     if action in WRITE_TOOLS:
         confirm(arguments)
+    if action in ("auto_label","estimate_cost"):
+        configs=arguments["configs"]
+        require(isinstance(configs,list) and 1<=len(configs)<=6,"Choose 1 to 6 models.")
+        require(all(isinstance(c,dict) and set(c)<={"kind","model","confidence","tile","url"} for c in configs),
+                "MCP does not accept keys. Configure providers.json on the host.")
+        if action=="auto_label" and any(c.get("kind")!="yolo" for c in configs):
+            require(agent.remote_allowed(),"The remote scope is required for external labeling.")
     if action in mcp_extra.SPECS:
         _, fields, required, _ = mcp_extra.SPECS[action]
         require(set(arguments) <= fields.keys() and set(required) <= arguments.keys(), "Check required arguments.")
+        if action=="operation_history":
+            return agent.history(arguments)
+        if action=="estimate_cost":
+            return api("studio", {**arguments, "action":action,"budget":agent.limits(arguments)})
+        if action=="export_geojson":
+            project=int(arguments["project"])
+            data=api(f"geojson?project={project}",raw=True)
+            EXPORT_DIR.mkdir(mode=0o700,parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=EXPORT_DIR,prefix=f"cota-{project}-",suffix=".geojson",delete=False) as target:
+                target.write(data)
+            return dict(path=target.name,bytes=len(data),objects=len(json.loads(data)["features"]))
         if action=="download_model":
             job=int(arguments["job"])
             project=int(arguments["project"])
@@ -363,16 +388,6 @@ def call(name, arguments):
             ),
         )
     if action == "auto_label":
-        configs = arguments["configs"]
-        require(
-            isinstance(configs, list) and 1 <= len(configs) <= 6,
-            "Choose 1 to 6 models.",
-        )
-        for config in configs:
-            require(
-                isinstance(config, dict) and "key" not in config,
-                "MCP does not accept keys. Configure providers.json on the host.",
-            )
         return api(
             "predict",
             dict(
@@ -380,9 +395,12 @@ def call(name, arguments):
                 id=arguments.get("id"),
                 scope=arguments["scope"],
                 configs=configs,
+                budget=agent.limits(arguments),
             ),
         )
     if action == "train":
+        if arguments["device"] in ("colab-cpu","colab-t4"):
+            require(agent.remote_allowed(),"The remote scope is required for Colab.")
         require(
             int(arguments["epochs"]) <= 200,
             "MCP limits each training run to 200 epochs.",
@@ -443,10 +461,22 @@ def handle(message):
     if method == "initialize":
         return dict(
             protocolVersion=PROTOCOL,
-            capabilities={"tools": {"listChanged": False},"prompts":{"listChanged":False}},
+            capabilities={"tools": {"listChanged": False},"prompts":{"listChanged":False},"resources":{"listChanged":False}},
             serverInfo={"name": "cota", "version": __version__},
             instructions="Self-hosted Cota. Get approval before using confirm:true for changes, exports, labeling or training. Never send keys via MCP.",
         )
+    if method=="resources/list":
+        return dict(resources=[dict(uri=APP_URI,name="Cota Studio",mimeType=APP_MIME)]
+                    if any(enabled(n) for n in APP_TOOLS) else [])
+    if method=="resources/templates/list":
+        return dict(resourceTemplates=[])
+    if method=="resources/read":
+        params=message.get("params")
+        require(isinstance(params,dict) and params.get("uri")==APP_URI and any(enabled(n) for n in APP_TOOLS),
+                "Unknown resource.")
+        html=Path(__file__).with_name("studio.html").read_text(encoding="utf-8").replace("__VERSION__",__version__)
+        meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}}
+        return dict(contents=[dict(uri=APP_URI,mimeType=APP_MIME,text=html,_meta=meta)])
     if method=="prompts/list":
         return dict(prompts=[dict(name=k,description=v,arguments=[dict(name="project",required=True)])
                              for k,v in PROMPTS.items()] if enabled("projects") else [])
@@ -463,11 +493,22 @@ def handle(message):
     if method == "tools/list":
         return {"tools": schemas()}
     if method == "tools/call":
+        action=""
+        arguments={}
+        data={}
+        accepted=False
         try:
             params = message.get("params", {})
             require(isinstance(params, dict) and isinstance(params.get("name"), str), "Invalid tool call.")
-            data = call(params["name"], params.get("arguments", {}))
-            image = data.pop("jpeg",None) if params["name"] in ("cota_view_image","cota_contact_sheet") else None
+            action=params["name"].removeprefix("cota_")
+            arguments=params.get("arguments",{})
+            data = call(params["name"], arguments)
+            accepted=True
+            if action in ("view_image","contact_sheet"):
+                data["canReview"]=enabled("batch_review")
+            if action=="arena_report":
+                data["canInspect"]=enabled("inspect_failures")
+            image = data.pop("jpeg",None) if params["name"] in ("cota_view_image","cota_contact_sheet","cota_inspect_failures") else None
             content = [{"type":"text","text":json.dumps(data,ensure_ascii=False)}]
             if image:
                 content.append({"type":"image","mimeType":"image/jpeg","data":image})
@@ -475,6 +516,12 @@ def handle(message):
         except (Invalid, KeyError, TypeError, ValueError, OSError, OverflowError) as exc:
             text = str(exc) if isinstance(exc, Invalid) else "Invalid parameters."
             return {"content": [{"type": "text", "text": text}], "isError": True}
+        finally:
+            if action in WRITE_TOOLS and isinstance(arguments,dict):
+                try:
+                    agent.record(action,arguments,accepted,data)
+                except (OSError,ValueError):
+                    print("Cota could not write the private agent history.",file=sys.stderr)
     if method and method.startswith("notifications/"):
         return None
     raise Invalid("Unsupported method.")

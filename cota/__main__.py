@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive, backup, restore
-from . import __version__, accounts, colab, lan, library, insights, sample, studio, media, deploy
+from . import __version__, accounts, colab, lan, library, insights, sample, studio, media, deploy, aerial
 from .formats import import_zip
 from .jobs import Queue
 from .store import Invalid, Workspace, require
@@ -125,6 +125,11 @@ class Handler(BaseHTTPRequestHandler):
                 target = Path(tmp)/"dataset.zip"
                 archive(snapshot, Path(tmp)/"dataset", self.ws, target,q.get("format","all"))
                 self.file(target, f"cota-{pid}.zip")
+        elif path == "/api/geojson":
+            pid=int(q["project"])
+            raw=json.dumps(aerial.geojson(self.ws,pid),allow_nan=False).encode()
+            self.reply(200,"application/geo+json",len(raw),f"cota-{pid}.geojson")
+            self.wfile.write(raw)
         elif path == "/api/deployment":
             job = int(q["job"])
             info = deploy.status(self.ws,int(q["project"]),job)
@@ -151,10 +156,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/restore":
             require(0<length<=160*1024**2, "Backup exceeds 160 MiB.")
             return restore(self.ws, self.rfile.read(length))
+        if path == "/api/import-raster":
+            require(0<length<=160*1024**2, "Orthophoto exceeds 160 MiB.")
+            bounds=json.loads(self.query.get("bounds","null"))
+            return aerial.raster(self.ws,int(self.query["project"]),self.rfile.read(length),
+                                 int(self.query.get("size",1280)),bounds)
         if path == "/api/import-video":
             require(0<length<=160*1024**2, "Video exceeds 160 MiB.")
             return media.import_video(self.ws,int(self.query["project"]),self.rfile.read(length),
-                                      float(self.query.get("interval",1)),int(self.query.get("limit",60)))
+                                      float(self.query.get("interval",1)),int(self.query.get("limit",60)),float(self.query.get("change",0)))
         if path == "/api/import-zip":
             require(0<length<=160*1024**2, "ZIP exceeds 160 MiB.")
             return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])
@@ -195,7 +205,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/labels":
             return self.ws.extend(pid,payload["labels"])
         if path == "/api/predict":
-            return {"jobs": self.queue.predict(pid,payload["configs"],payload["scope"],payload.get("id"))}
+            return self.queue.predict(pid,payload["configs"],payload["scope"],payload.get("id"),
+                                      budget=payload.get("budget") or {})
         if path == "/api/train":
             return {"job":self.queue.train(pid, payload["model"], payload["epochs"], payload["size"],
                                            payload["device"], payload.get("options"), consent=payload.get("consent"))}

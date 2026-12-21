@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildPackage, parseResult } from "../app/colab";
 import { initial, type Project } from "../app/domain";
+import { bounds, geographicObjects } from "../app/geo";
 import { comparisonRows } from "../app/metrics";
 import { publicModelConfigs } from "../app/preferences";
 import { catalog, exportRows, type ImageRow, normalized, readDataset, summarize } from "../app/web-data";
@@ -289,5 +290,32 @@ describe("shape and classification formats", () => {
         ["Ave"],
       ),
     ).toThrow("shape");
+  });
+});
+
+describe("orthophoto export", () => {
+  it("maps approved tile coordinates and excludes other photos", () => {
+    const geo = {
+      ...image,
+      provenance: {
+        provider: "orthophoto",
+        title: "test",
+        author: "",
+        source: "",
+        license: "",
+        bounds: [2, 40, 3, 41],
+      },
+    };
+    const output = geographicObjects([geo, { ...geo, id: 42, reviewed: 0 }, rows[1]]);
+    expect(output.features).toHaveLength(1);
+    const ring = output.features[0].geometry.coordinates[0];
+    expect(ring[0]).toEqual([2.1, 40.8]);
+    expect(ring[4]).toEqual(ring[0]);
+    expect(output.omitted).toBe(1);
+  });
+  it("rejects unverified and invalid geographic extents", () => {
+    expect(() => geographicObjects(rows)).toThrow();
+    for (const extent of [[], [1, 2, 3, 1], [0, 0, 200, 90], [1, 2, null, 4]])
+      expect(() => bounds(extent)).toThrow();
   });
 });
