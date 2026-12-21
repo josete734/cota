@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChartNoAxesCombined, Download, FileUp, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Project } from "./domain";
+import { api, type Project } from "./domain";
 import type { Run } from "./metrics";
 import { RunDetails } from "./metrics";
 import { download, type Entry, hash, unzip, zip } from "./zip";
@@ -172,5 +172,177 @@ export function ColabResults({ project, account }: { project: Project; account: 
         </>
       )}
     </article>
+  );
+}
+
+type ColabState = {
+  status: "connected" | "disconnected" | "missing" | "pending";
+  url?: string;
+  flow?: string;
+};
+export function ColabAccount({
+  remote = false,
+  onStatus,
+}: {
+  remote?: boolean;
+  onStatus: (ok: boolean) => void;
+}) {
+  const [state, set] = useState<ColabState>();
+  const [busy, work] = useState(true);
+  const [error, fail] = useState("");
+  const [confirm, ask] = useState(false);
+  const [refresh, check] = useState(0);
+  useEffect(() => {
+    let active = true;
+    work(true);
+    api<ColabState>("colab-account", { action: "status" })
+      .then((s) => {
+        if (active) {
+          set(s);
+          onStatus(s.status === "connected");
+        }
+      })
+      .catch(() => {
+        if (active)
+          fail(
+            refresh
+              ? "Still unavailable. Update Cota and the host bridge, then retry."
+              : "Unable to check Colab. Check the host network, keyring and Cota version.",
+          );
+      })
+      .finally(() => {
+        if (active) work(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refresh, onStatus]);
+  async function run(action: string, code?: string) {
+    if (busy) return;
+    work(true);
+    fail("");
+    ask(false);
+    try {
+      const next = await api<ColabState>("colab-account", {
+        action,
+        code,
+        flow: state?.flow,
+        confirm: action === "disconnect",
+      });
+      if (next.status === "pending" && !next.url?.startsWith("https://accounts.google.com/"))
+        throw new Error("Invalid Google sign-in link.");
+      set(next);
+      onStatus(next.status === "connected");
+    } catch (e) {
+      set(undefined);
+      fail(e instanceof Error ? e.message : "Could not update Colab.");
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <section className="googleAccount" aria-label="Google Colab">
+      <div className="row wrap">
+        <div>
+          <strong>Google Colab</strong>
+          <small role="status">
+            {busy
+              ? "Checking…"
+              : state
+                ? {
+                    connected: "Connected",
+                    disconnected: "Not connected",
+                    missing: "CLI not installed",
+                    pending: "Waiting for Google",
+                  }[state.status]
+                : "Unavailable"}
+          </small>
+        </div>
+        <div className="grow" />
+        {!confirm && state?.status !== "pending" && (
+          <button
+            className="link"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              fail("");
+              set(undefined);
+              check((n) => n + 1);
+            }}
+          >
+            Refresh Colab
+          </button>
+        )}
+        {state?.status === "disconnected" && (
+          <button type="button" className="outline" disabled={busy} onClick={() => run("start")}>
+            Connect Colab
+          </button>
+        )}
+        {state?.status === "connected" && !confirm && (
+          <button type="button" className="outline" disabled={busy} onClick={() => ask(true)}>
+            Disconnect Colab
+          </button>
+        )}
+      </div>
+      {state?.status === "missing" && (
+        <p>
+          Install the official CLI on the computer running Cota, then refresh. Use a desktop keyring on macOS
+          or Linux. The notebook works without the CLI.<code>uv tool install google-colab-cli</code>
+        </p>
+      )}
+      {state?.status === "pending" && (
+        <form
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = e.currentTarget;
+            const code = String(new FormData(f).get("code") || "").trim();
+            f.reset();
+            void run("finish", code);
+          }}
+        >
+          <p>
+            Sign in with Google and paste the one-time code within five minutes. This connects the shared
+            Colab CLI on this computer. {remote ? "The code passes through the HTTPS relay." : ""}
+          </p>
+          <a className="outline" target="_blank" rel="noopener noreferrer" href={state.url}>
+            Continue with Google <ArrowUpRight />
+          </a>
+          <label>
+            Google authorization code
+            <input type="password" autoComplete="off" name="code" maxLength={2048} required />
+          </label>
+          <div className="row wrap">
+            <button type="button" className="outline" disabled={busy} onClick={() => run("cancel")}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={busy}>
+              Finish sign-in
+            </button>
+          </div>
+        </form>
+      )}
+      {confirm && (
+        <div>
+          <p>
+            This signs the shared Colab CLI out on this computer, including terminal access. It does not stop
+            running Google sessions or revoke Google permissions.
+          </p>
+          <div className="row wrap">
+            <button type="button" className="outline" onClick={() => ask(false)}>
+              Cancel
+            </button>
+            <button className="primary" type="button" onClick={() => run("disconnect")}>
+              Confirm Colab disconnect
+            </button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <small role="alert" className="error">
+          {error}
+        </small>
+      )}
+    </section>
   );
 }

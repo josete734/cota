@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArenaReport } from "./arena";
-import { ColabResults } from "./colab";
+import { ColabAccount, ColabResults } from "./colab";
 import type { Session } from "./domain";
 import {
   activateBrowser,
@@ -287,6 +287,10 @@ export default function Page() {
       window.removeEventListener("focus", check);
     };
   }, [session]);
+  const setColab = useCallback(
+    (connected: boolean) => identify((current) => ({ ...current, colabCli: connected })),
+    [],
+  );
   function saveSettings(p: Preferences) {
     try {
       localStorage.setItem(`cota.preferences.${session.account}`, JSON.stringify(p));
@@ -877,7 +881,13 @@ export default function Page() {
           )}
           {modal === "commands" && <CommandMenu actions={actions} choose={runAction} />}
           {modal === "shortcuts" && <ShortcutGuide />}
-          {modal === "settings" && <PreferencesForm value={prefs} session={session} save={saveSettings} />}
+          {modal === "settings" && (
+            <>
+              <h3>Connections</h3>
+              <ColabAccount onStatus={setColab} />
+              <PreferencesForm value={prefs} session={session} save={saveSettings} />
+            </>
+          )}
           {(modal === "create" || modal === "labels") && (
             <ProjectForm {...feedback} project={modal === "labels" ? project : undefined} />
           )}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.7 · Google Colab accounts
+
+- Connect the official CLI from Settings, verify access before direct training and confirm before signing out.
+- Includes the optional private bridge, YOLO26x T4 training, live validation metrics and checkpoint recovery.
+
 ## [0.9.1](https://github.com/josete734/cota/compare/v0.9.0...v0.9.1) · Agent setup and model resources
 
 - Open **Studio → Agents & MCP** on the host. Explore all 66 tools, choose permissions and generate a configuration for T3 Code or OpenCode with the current installation paths. Existing clients keep their settings.
