@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import tempfile
 import threading
 import time
 from http.client import HTTPConnection, HTTPException
@@ -34,10 +35,10 @@ CONFIG = "model version device batch seed patience mosaic flip boxes images size
 SCORES = "precision recall map50 map"
 PAGE = 12
 STUDIO_GET = frozenset(
-    "session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split()
+    "connections session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split()
 )
 STUDIO_POST = frozenset(
-    "project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
+    "connections project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
 )
 UPLOADS = {"restore", "import-zip", "import-video", "import-raster"}
 
@@ -61,7 +62,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/0.9.5 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.6 (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -85,6 +86,82 @@ def clean_run(data):
         if scores and not scores.get("error"):
             result[key] = {**pick(scores, SCORES), "classes": []}
     return result
+
+
+PROVIDERS = {"qdivzero", "nan", "openai", "anthropic", "gemini"}
+account_lock = threading.Lock()
+
+
+def connections(folder, body):
+    # The path is operator-owned. Never accept a path, endpoint or URL from a browser.
+    settings = usage.config(folder)
+    if settings.get("manageProviders") is not True:
+        return 403, {"error": "Provider management is disabled."}
+    path = Path(settings["providers"])
+    with account_lock:
+        if path.is_symlink() or not path.is_absolute():
+            raise ValueError()
+        if path.exists():
+            st = path.stat()
+            if not path.is_file() or st.st_mode & 0o077 or st.st_size > 16000 or st.st_uid != os.getuid():
+                raise ValueError()
+            accounts = json.loads(path.read_bytes())
+            revision = f"{st.st_ino}-{st.st_mtime_ns}"
+        else:
+            accounts, revision = {}, "empty"
+        if not isinstance(accounts, dict) or not set(accounts) <= PROVIDERS:
+            raise ValueError()
+        if body:
+            data = json.loads(body)
+            if not isinstance(data, dict) or data.get("provider") not in PROVIDERS:
+                raise ValueError()
+            kind = data["provider"]
+            if data.get("revision") != revision:
+                return 409, {"error": "Connections changed. Refresh and try again."}
+            action = data.get("action")
+            if action == "disconnect" and kind in accounts and data.get("confirm") is True:
+                del accounts[kind]
+            elif (action == "connect" and kind not in accounts) or (action == "update" and kind in accounts):
+                key = data.get("key", accounts.get(kind, {}).get("key"))
+                models = data.get("models")
+                if not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,1024}", key):
+                    return 400, {"error": "Enter a valid API key without whitespace."}
+                if kind == "nan" and key.startswith("nan_pat_"):
+                    return 400, {"error": "Use a NaN inference key, not a platform token."}
+                if not isinstance(models, list) or not models or any(
+                    not isinstance(m, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,150}", m)
+                    or ".." in m or m == key or m.startswith(("sk-", "nan_pat_", "AIza"))
+                    for m in models
+                ):
+                    return 400, {"error": "Enter one valid model ID per line."}
+                accounts[kind] = {"key": key, "models": list(dict.fromkeys(models))}
+            else:
+                raise ValueError()
+        public = {}
+        for provider, entry in accounts.items():
+            if not isinstance(entry, dict) or not isinstance(entry.get("key"), str) or not isinstance(entry.get("models"), list):
+                raise ValueError()
+            public[provider] = {"configured": True, "models": entry["models"]}
+        if body:
+            encoded = json.dumps(accounts, indent=2).encode()
+            if len(encoded) > 16000:
+                return 400, {"error": "Too many saved models. Shorten the model list."}
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+                temp = Path(out.name)
+                try:
+                    out.write(encoded)
+                    out.flush()
+                    os.fsync(out.fileno())
+                    out.close()
+                    os.replace(temp, path)
+                finally:
+                    temp.unlink(missing_ok=True)
+            st = path.stat()
+            revision = f"{st.st_ino}-{st.st_mtime_ns}"
+            if kind == "nan":
+                with usage.lock:
+                    usage.cache.pop(folder, None)
+        return 200, {"accounts": public, "revision": revision}
 
 
 class Peer:
@@ -312,6 +389,14 @@ class Handler(BaseHTTPRequestHandler):
         status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote" if remote else "studio")
         if status != 200:
             return self.respond(status)
+        if operation == "connections":
+            if size > 20000 or url.query:
+                return self.respond(400)
+            try:
+                status, result = connections(peer.home, b"".join(self.body(size)) if size else None)
+            except (ValueError, KeyError, TypeError, OSError, AttributeError, RecursionError):
+                return self.respond(400, {"error": "Check the connection details and private host configuration."})
+            return self.respond(status, result)
         if operation in ("usage", "provider-usage"):
             try:
                 if operation == "provider-usage":

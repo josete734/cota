@@ -28,7 +28,7 @@ import {
 import { useEffect, useState } from "react";
 import { Coast } from "./coast";
 import { api, type Project, type Session } from "./domain";
-import { Modal } from "./forms";
+import { examples, Modal } from "./forms";
 import { rememberLink } from "./peer";
 import { HostDownload, PhotoImage } from "./photo";
 import { defaults, type Preferences } from "./preferences";
@@ -102,6 +102,234 @@ export function SignIn({ error }: { error: string }) {
   );
 }
 
+const providers = {
+  qdivzero: "QDivZero",
+  nan: "NaN",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Gemini",
+};
+type Provider = keyof typeof providers;
+type Snapshot = { revision: string; accounts: NonNullable<Session["accounts"]> };
+
+export function Connections({
+  session,
+  changed,
+}: {
+  session: Session;
+  changed: (accounts: Snapshot["accounts"]) => void;
+}) {
+  const [revision, version] = useState("");
+  const [editing, select] = useState<Provider>();
+  const [remove, ask] = useState(false);
+  const [busy, working] = useState(false);
+  const [error, fail] = useState("");
+  const [notice, notify] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    api<Snapshot>("connections")
+      .then((data) => {
+        if (active) {
+          version(data.revision);
+          changed(data.accounts);
+        }
+      })
+      .catch(() => {
+        if (active)
+          fail(
+            attempt
+              ? "Connections unavailable. Enable account management on the host."
+              : "Could not load connections. Check the bridge on your computer.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [changed, attempt]);
+  function choose(kind?: Provider, confirm = false) {
+    select(kind);
+    ask(confirm);
+    fail("");
+    notify("");
+  }
+  async function save(form: HTMLFormElement, kind: Provider) {
+    if (busy || !revision) return;
+    const fields = new FormData(form);
+    const key = String(fields.get("key") || "").trim();
+    const models = String(fields.get("models") || "")
+      .split(/[,\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const action = remove ? "disconnect" : session.accounts?.[kind] ? "update" : "connect";
+    working(true);
+    fail("");
+    try {
+      const data = await api<Snapshot>("connections", {
+        provider: kind,
+        revision,
+        action,
+        ...(remove ? { confirm: true } : { models, ...(key ? { key } : {}) }),
+      });
+      version(data.revision);
+      changed(data.accounts);
+      choose();
+      notify(
+        remove
+          ? `${providers[kind]} disconnected from this computer.`
+          : `${providers[kind]} saved. Choose it in Auto-label.`,
+      );
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "Could not save this connection.");
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <section className="connectionList" aria-label="Connections">
+      <div className="row">
+        <h3>Connections</h3>
+        <div className="grow" />
+        <button
+          className="link"
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            choose();
+            version("");
+            retry((x) => x + 1);
+          }}
+        >
+          Refresh
+        </button>
+      </div>
+      {notice && <small role="status">{notice}</small>}
+      {!revision && !error && <small role="status">Reading connections…</small>}
+      {(Object.keys(providers) as Provider[]).map((kind) => {
+        const account = session.accounts?.[kind],
+          name = providers[kind];
+        return (
+          <div key={kind} className="providerRow">
+            <div className="row wrap">
+              <div>
+                <strong>{name}</strong>
+                <small>
+                  {account
+                    ? `Configured · ${account.models.length} model${account.models.length === 1 ? "" : "s"}`
+                    : "Not configured"}
+                </small>
+              </div>
+              <div className="grow" />
+              {editing !== kind && (
+                <button
+                  className="outline"
+                  aria-label={`${account ? "Manage" : "Connect"} ${name}`}
+                  type="button"
+                  disabled={!revision || busy}
+                  onClick={() => choose(kind)}
+                >
+                  {account ? "Manage" : "Connect"}
+                </button>
+              )}
+            </div>
+            {editing === kind && (
+              <form
+                key={remove ? "remove" : "edit"}
+                autoComplete="off"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void save(e.currentTarget, kind);
+                }}
+              >
+                {remove ? (
+                  <p>
+                    Remove the saved {name} key and model list from {session.linkedHost}? This affects all
+                    devices and agents. Your provider account stays active.
+                  </p>
+                ) : (
+                  <>
+                    <label>
+                      {account ? "Replace API key" : "API key"}
+                      <input
+                        name="key"
+                        type="password"
+                        autoComplete="new-password"
+                        maxLength={1024}
+                        required={!account}
+                        placeholder={account ? "Leave blank to keep saved key" : "Paste an inference key"}
+                      />
+                    </label>
+                    <label>
+                      Model IDs
+                      <textarea
+                        rows={3}
+                        name="models"
+                        spellCheck={false}
+                        required
+                        defaultValue={account?.models.join("\n") ?? examples[kind]}
+                      />
+                    </label>
+                    <small>
+                      One model ID per line.{" "}
+                      {session.remote
+                        ? "New keys pass through the Cometa relay over HTTPS."
+                        : "New keys use your private connection."}{" "}
+                      Keys are saved on {session.linkedHost}. Saving does not test the provider or spend
+                      credits.
+                    </small>
+                  </>
+                )}
+                {error && (
+                  <small className="error" role="alert">
+                    {error}
+                  </small>
+                )}
+                <div className="row wrap">
+                  {account && !remove && (
+                    <button
+                      type="button"
+                      className="link disconnect"
+                      disabled={busy}
+                      onClick={() => choose(kind, true)}
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                  <div className="grow" />
+                  <button type="button" className="outline" disabled={busy} onClick={() => choose()}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="primary" disabled={busy}>
+                    {busy
+                      ? "Saving…"
+                      : remove
+                        ? "Confirm disconnect"
+                        : account
+                          ? "Save changes"
+                          : "Save connection"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        );
+      })}
+      {!editing && error && (
+        <small className="error" role="alert">
+          {error}
+        </small>
+      )}
+      <div className="row wrap">
+        <small>Google Colab · {session.colabCli ? "CLI installed" : "Notebook"}</small>
+        <div className="grow" />
+        <a className="outline" href={session.remote ? "/?view=usage" : "/?workspace=private&view=usage"}>
+          AI usage <ArrowUpRight />
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export function PreferencesForm({
   value,
   session,
@@ -112,14 +340,6 @@ export function PreferencesForm({
   save: (prefs: Preferences) => void;
 }) {
   const [p, set] = useState(value);
-  const providers: Record<string, string> = {
-    qdivzero: "QDivZero",
-    nan: "NaN",
-    openai: "OpenAI",
-    anthropic: "Anthropic",
-    gemini: "Gemini",
-  };
-  const configured = Object.entries(session.accounts || {}).filter(([, a]) => a.configured);
   return (
     <form
       className="prefs"
@@ -146,30 +366,6 @@ export function PreferencesForm({
           <ArrowUpRight />
         </a>
       )}
-      <section className="connectionList">
-        <h3>Connections</h3>
-        {configured.map(([kind, account]) => (
-          <details key={kind}>
-            <summary>{providers[kind] || kind} · Configured</summary>
-            <small>{account.models.join(" · ")}</small>
-          </details>
-        ))}
-        {!configured.length && <small>No saved AI providers.</small>}
-        <p>Google Colab · {session.colabCli ? "CLI installed" : "Notebook"}</p>
-        <details>
-          <summary>Manage AI providers</summary>
-          <p>
-            Choose a saved provider in Auto-label. Add, replace or remove saved accounts on the computer
-            running Cota in <code>~/Library/Application Support/Cota/providers.json</code>. Reload after
-            changes. Saved keys stay on that computer.
-          </p>
-        </details>
-        {session.linkedHost && (
-          <a className="outline" href={session.remote ? "/?view=usage" : "/?workspace=private&view=usage"}>
-            AI usage <ArrowUpRight />
-          </a>
-        )}
-      </section>
       <h3>Appearance</h3>
       <div className="radios">
         {[

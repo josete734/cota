@@ -103,7 +103,7 @@ def fetch_usage(key, start, end, cursor):
         "https://api.nan.builders/v1/usage?" + urlencode(query),
         headers={
             "Authorization": "Bearer " + key,
-            "User-Agent": "Cota-Peer/0.9.5 (+https://github.com/josete734/cota)",
+            "User-Agent": "Cota-Peer/0.9.6 (+https://github.com/josete734/cota)",
         },
     )
     with build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=10) as response:

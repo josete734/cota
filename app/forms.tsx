@@ -334,7 +334,7 @@ const visionModels = {
     ["gemma4", "Gemma 4"],
   ],
 };
-const examples = {
+export const examples = {
   yolo: "yolo26n.pt",
   qdivzero: visionModels.qdivzero[0][0],
   nan: visionModels.nan[0][0],

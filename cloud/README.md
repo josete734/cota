@@ -4,7 +4,7 @@
 
 ## One studio
 
-The web app, local app and MCP work on the same projects. Open **Settings → Connections** to see configured providers and their models. On the host, manage permanent credentials in the private providers file. Refresh after changing it.
+The web app, local app and MCP work on the same projects. Open **Settings → Connections** to connect QDivZero, NaN, OpenAI, Anthropic or Gemini. Edit model IDs or replace a key with **Manage**. Leave the key blank to retain it. Disconnect removes that provider from this host for all devices and agents. It does not revoke the key at the provider or cancel in-flight jobs. Saving checks the format without making a paid inference request.
 
 Use **Drone mode** to plan tiles and export approved objects to GeoJSON. Check backups and manifests for precise locations before sharing.
 
@@ -27,7 +27,7 @@ Open [AI usage](https://entrena.cometapp.org/?view=usage) to search by project o
 
 This deployment supports one computer and one linked account. First pair it privately and enable editing using the instructions below. Keep `peer.py` and `usage.py` together. Use the same private data directory for all commands.
 
-1. Run `python3 cloud/peer.py --enable-remote` on the computer. To enable activity reporting, create a private `usage.json` in the bridge data directory with `database` set to the absolute path to the host’s `cota.sqlite`. For NaN reporting, also set `providers` to the absolute path to the existing owner-only provider file. Never put API keys in the bridge config.
+1. Run `python3 cloud/peer.py --enable-remote` on the computer. To enable activity reporting, create a private `usage.json` in the bridge data directory with `database` set to the absolute path to the host’s `cota.sqlite`. For NaN reporting or provider management, also set `providers` to the absolute path to the existing owner-only provider file. Set `manageProviders` to `true` in that file only if you trust the linked editor to change credentials. Never put API keys in the bridge config. New keys cross the Cloudflare relay in remote mode. Use the private connection for direct transfer. Only provider names, model IDs and configuration status are returned with a file revision.
 2. Connect a dedicated outbound Cloudflare Tunnel to a private [Workers VPC service](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/) targeting HTTP on `127.0.0.1:4919`. Do not publish a hostname for the bridge or the local Cota API. Keep tunnel credentials outside the checkout.
 3. Before both build and deploy, export `COTA_VPC_SERVICE` (the service ID), `COTA_PEER_ID` (the peer ID from `host.json`) and `COTA_OWNER_HASH` (the lowercase SHA-256 hex digest of the bytes of `linked-account`). Keep these in a private environment file outside the static assets. Omitting all three builds a direct-only deployment.
 4. Sign in with the linked account. A fresh browser should show the computer. Other accounts should see connection setup. The Worker verifies the session for every request and forwards only permitted Cota operations using short-lived, scoped tickets. The bridge checks its local permissions on every request.

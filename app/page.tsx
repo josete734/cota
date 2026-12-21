@@ -38,7 +38,7 @@ import {
   ShortcutGuide,
   Training,
 } from "./forms";
-import { Brand, Hub, PreferencesForm, SignIn } from "./hub";
+import { Brand, Connections, Hub, PreferencesForm, SignIn } from "./hub";
 import { Dataset } from "./insights";
 import { Library, ZipForm } from "./library";
 import { Metrics, RunComparison } from "./metrics";
@@ -336,6 +336,9 @@ export default function Page() {
       window.removeEventListener("pageshow", check);
     };
   }, [session]);
+  const updateAccounts = useCallback((accounts: NonNullable<Session["accounts"]>) => {
+    identify((current) => ({ ...current, accounts }));
+  }, []);
   function saveSettings(p: Preferences) {
     try {
       localStorage.setItem(`cota.preferences.${session.account}`, JSON.stringify(p));
@@ -956,6 +959,7 @@ export default function Page() {
           {modal === "shortcuts" && <ShortcutGuide />}
           {modal === "settings" && (
             <>
+              {session.linkedHost && <Connections session={session} changed={updateAccounts} />}
               <PreferencesForm value={prefs} session={session} save={saveSettings} />
               {session.linkedHost && !session.remote && (
                 <a href="/?setup=1" className="outline">

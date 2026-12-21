@@ -1434,16 +1434,30 @@ kbd,
   gap: 10px;
   overflow-wrap: anywhere;
 }
-.connectionList summary {
-  cursor: pointer;
-  font-weight: 600;
+
+.connectionList {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
 }
-.connectionList details small,
-.connectionList details p {
+.providerRow {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.providerRow small {
   display: block;
-  margin: 8px 0;
   line-height: 1.55;
 }
-.connectionList a {
-  justify-self: start;
+.providerRow form {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0 4px;
+}
+.providerRow textarea {
+  width: 100%;
+  resize: vertical;
+  font: 13px / 1.5 var(--mono);
+}
+.providerRow .disconnect {
+  color: #b23332;
 }

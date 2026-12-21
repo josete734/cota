@@ -200,7 +200,7 @@ test("Only a same-origin form can sign out of Cota, and it clears both host cook
 
 test("The public website does not expose host accounts, local projects or host actions", async () => {
   const health = await request(`${studio}/api/health`);
-  assert.equal((await health.json()).version, "0.9.5");
+  assert.equal((await health.json()).version, "0.9.6");
   const guest = await request(`${studio}/api/session`);
   assert.match(guest.headers.get("Cache-Control"), /no-store/);
   assert.deepEqual(await guest.json(), { cloud: true, authenticated: false, account: "", name: "" });
@@ -530,6 +530,21 @@ test("Only the linked Cometa account can use the computer, with fresh scoped cre
   assert.equal(body, "img");
   assert.equal((await call("peer/check", { method: "POST", headers: { "X-Cota-Peer": peer } })).status, 204);
   assert.equal(received.at(-1).scope.scope, "probe");
+  const change = { method: "POST", headers: { ...headers, "Content-Length": "2" }, body: "{}" };
+  assert.equal((await call("host/connections", change, foreign)).status, 403);
+  assert.equal((await call("host/connections?data=x", change)).status, 403);
+  assert.equal(
+    (
+      await call("host/connections", {
+        ...change,
+        headers: { ...change.headers, Origin: "https://other.invalid" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await call("host/connections")).status, 200);
+  assert.equal((await call("host/connections", change)).status, 200);
+  assert.equal(received.at(-1).scope.scope, "remote");
   assert.equal(
     (
       await call(
