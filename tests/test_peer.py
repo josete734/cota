@@ -30,6 +30,15 @@ class TestPeer(unittest.TestCase):
         }
         self.grant = dict(peer=self.settings["peer"], account="u" * 43, exp=int(time.time() * 1000) + 120000)
 
+    def test_reader_identifies_itself_to_the_studio(self):
+        with patch.object(peer, "read", return_value=json.dumps(self.grant).encode()) as send:
+            self.assertEqual(peer.verify("a.b"), self.grant)
+            request = send.call_args.args[0]
+            self.assertEqual(request.full_url, peer.WEB + "/api/peer/verify")
+            self.assertEqual(request.get_method(), "POST")
+            self.assertTrue(request.get_header("User-agent").startswith("Cota-Peer/"))
+            self.assertEqual(request.get_header("Authorization"), "Bearer a.b")
+
     def test_identity(self):
         self.assertTrue(self.bridge.trusted(self.headers))
         for key in self.headers:

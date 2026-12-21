@@ -43,7 +43,10 @@ def verify(ticket):
     request = Request(
         WEB + "/api/peer/verify",
         data=b"",
-        headers={"Authorization": "Bearer " + ticket},
+        headers={
+            "User-Agent": "Cota-Peer/0.9.2 (+https://github.com/josete734/cota)",
+            "Authorization": "Bearer " + ticket,
+        },
     )
     return json.loads(read(request, 2048))
 
