@@ -73,6 +73,8 @@ def read_run(ws, pid, job):
         require(row,"Unknown training run.")
     root=ws.root/"runs"/str(job)
     csv_path=root/"fit/results.csv"
+    if not csv_path.is_file():
+        csv_path=root/"live.csv"
     series=[]
     fields={"precision":"metrics/precision(B)","recall":"metrics/recall(B)","map50":"metrics/mAP50(B)",
             "map":"metrics/mAP50-95(B)","loss":"train/box_loss","valLoss":"val/box_loss"}

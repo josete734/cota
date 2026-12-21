@@ -51,7 +51,7 @@ class Queue:
         with self.download:
             require(not target.is_symlink(), "Links to external weights are unsupported.")
             if not target.is_file():
-                require(filename in ("yolo26n.pt","yolo11n.pt","yoloe-26n-seg.pt"), "Weights not found.")
+                require(filename in ("yolo26n.pt","yolo26x.pt","yolo11n.pt","yoloe-26n-seg.pt"), "Weights not found.")
                 url = "https://github.com/ultralytics/assets/releases/download/v8.4.0/" + filename
                 temp = target.with_suffix(".download")
                 try:
@@ -168,7 +168,7 @@ class Queue:
                 and device in ("cpu","mps","0",*colab.DEVICES), "Invalid training parameters.")
         if device in colab.DEVICES:
             require(consent is True, "Confirm the dataset transfer and use of Google Colab compute.")
-            require(model in ("yolo26n.pt","yolo11n.pt"), "Colab requires official weights.")
+            require(model in ("yolo26n.pt","yolo26x.pt","yolo11n.pt"), "Colab requires official weights.")
             require(colab.executable(), "Google Colab CLI not found. Use the notebook.")
         params = dict(batch=2, seed=0, patience=20, mosaic=1.0, flip=.5, evaluate=False, tile=False)
         if options is not None:

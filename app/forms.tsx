@@ -900,6 +900,7 @@ export function Training({
             value={delivery}
             onChange={(e) => {
               setDelivery(e.target.value);
+              if (e.target.value === "notebook" && model === "yolo26x.pt") setModel("yolo26n.pt");
               setConsent(false);
             }}
           >
@@ -917,7 +918,7 @@ export function Training({
             weights and metrics in Activity.
           </p>
           <small>
-            Official starting weights only. Limit 160 MiB. Availability and charges depend on your account.
+            Official starting weights only. Limit 1 GiB. Availability and charges depend on your account.
           </small>
         </div>
       ) : (
@@ -932,14 +933,26 @@ export function Training({
           To start training from Cota, install the{" "}
           <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
             official Colab CLI
-          </a>{" "}
-          instalada.
+          </a>
+          .
         </small>
       )}
       <label>
         Starting model
-        <select value={model} onChange={(e) => setModel(e.target.value)}>
-          {(colab ? ["yolo26n.pt", "yolo11n.pt"] : listing.models).map((m) => (
+        <select
+          value={model}
+          onChange={(e) => {
+            setModel(e.target.value);
+            if (e.target.value === "yolo26x.pt")
+              setOptions((prev) => ({ ...prev, batch: Math.min(prev.batch, 4) }));
+          }}
+        >
+          {(direct
+            ? ["yolo26n.pt", "yolo26x.pt", "yolo11n.pt"]
+            : colab
+              ? ["yolo26n.pt", "yolo11n.pt"]
+              : listing.models
+          ).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </select>

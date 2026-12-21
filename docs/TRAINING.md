@@ -64,7 +64,7 @@ To reuse your own notebook weights, put the trusted checkpoint under a distinct 
 
 ### Direct connection
 
-Cota looks for the optional [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) in `PATH` and `~/.local/bin`. Run `colab usage` to check access. If the CLI is detected, choose Colab CPU or NVIDIA T4 in **Connection method**. Authorize the transfer and compute for that run. Direct uploads are limited to 160 MiB.
+Cota looks for the optional [Google Colab CLI](https://github.com/googlecolab/google-colab-cli) in `PATH` and `~/.local/bin`. Run `colab usage` to check access. If the CLI is detected, choose Colab CPU or NVIDIA T4 in **Connection method**. Authorize the transfer and compute for that run. Direct uploads support datasets up to 1 GiB. Cota transfers large files in parts, checks the requested T4 on the VM and shows validation metrics in Activity after each epoch. For YOLO26x, start with a small batch (2–4 at 640 px) and reduce it for dense scenes. The T4 uses mixed precision. The manual notebook has its own model selection.
 
 Keep Cota running. It retrieves the model and metrics and requests shutdown of the runtime after completion, cancellation or failure. After an interruption, check `colab sessions`. If the specific session listed in Activity is still running, use `colab stop -s SESSION_NAME` with its exact name.
 

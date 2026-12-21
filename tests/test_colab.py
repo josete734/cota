@@ -1,4 +1,6 @@
 """Contract tests for the optional Google CLI. Never allocate a real runtime."""
+from contextlib import redirect_stdout
+import hashlib
 import io
 import json
 import sys
@@ -12,7 +14,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from cota import colab
+from cota import colab, colab_runtime, insights
 from cota.jobs import Queue
 from cota.store import Invalid, Workspace
 
@@ -117,7 +119,7 @@ class ColabTests(unittest.TestCase):
     def test_oversize_upload_does_not_allocate_a_vm(self, command):
         with patch("cota.colab.MAX_INPUT", 40):
             self.start()
-            self.assertIn("160 MiB", self.wait()["message"])
+            self.assertIn("1 GiB", self.wait()["message"])
         command.assert_not_called()
 
     def test_only_epoch_markers_reach_the_ui(self):
@@ -130,6 +132,82 @@ class ColabTests(unittest.TestCase):
         event.set()
         cli.write_text("import time; time.sleep(20)")
         self.assertFalse(colab.command(sys.executable, "example", str(cli), event=event))
+
+    def test_kernel_forwards_only_progress_from_child(self):
+        script = self.root/"train.py"
+        script.write_text('import sys\nprint("private", file=sys.stderr)\nprint("COTA_EPOCH=1")\n'
+                          'print("COTA_LIVE=[invalid]")\nprint("COTA_LIVE=[1, 0.1, 0, 0, 0, 1, 2]")')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            colab_runtime.run_trainer(self.root, "yolo26x.pt")
+        self.assertEqual(out.getvalue().splitlines(), ["COTA_EPOCH=1", "COTA_LIVE=[1, 0.1, 0, 0, 0, 1, 2]"])
+        script.write_text("raise SystemExit(4)")
+        with self.assertRaisesRegex(RuntimeError, "training process failed"):
+            colab_runtime.run_trainer(self.root, "yolo26x.pt")
+
+    def test_metrics_accept_only_bounded_numeric_rows(self):
+        cli = self.root/"cli.py"
+        lines = ["private output", "COTA_T4=1", "COTA_LIVE=[2,0.2,0.1,0.3,0.15,2,1]",
+                 "COTA_LIVE=[0, NaN, 0, 0, 0, 0, 0]", "COTA_LIVE={}", "COTA_LIVE=bad",
+                 'COTA_LIVE=[1,"private",1,1,1,1,1]', "COTA_LIVE=[true,1,1,1,1,1,1]"]
+        cli.write_text("print(" + repr("\n".join(lines)) + ")")
+        progress = []
+        self.assertTrue(colab.command(sys.executable, "example", str(cli), progress=progress.append))
+        self.assertEqual(progress, ["T4", [2, .2, .1, .3, .15, 2, 1]])
+
+    @patch("cota.colab.CHUNK", 1024)
+    @patch("cota.colab.command")
+    def test_large_model_chunked_transfer_and_live_metrics(self, command):
+        source, result = {}, {}
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name, value in {"progress":"2", "metrics.json":'{"mAP":0.5}', "validation.json":"{}",
+                                "fit/results.csv":"epoch,metrics/mAP50(B)\n1,0.4\n2,0.8",
+                                "fit/weights/best.pt":b"a"*2200}.items():
+                archive.writestr(name, value)
+        payload = data.getvalue()
+        for i, idx in enumerate(range(0, len(payload), colab.CHUNK)):
+            result[f"content/output.zip.{i:03d}"] = payload[idx:idx+colab.CHUNK]
+        result["content/output-meta.json"] = json.dumps({
+            "parts":len(result), "sha256":hashlib.sha256(payload).hexdigest(),
+        }).encode()
+
+        def simulate(cli, session, action, *args, **kwargs):
+            if action == "upload":
+                source[args[1]] = args[0].read_bytes()
+            if action == "exec":
+                with zipfile.ZipFile(io.BytesIO(b"".join(source.values()))) as archive:
+                    self.assertEqual(json.loads(archive.read("config.json"))["model"], "yolo26x.pt")
+                for row in ("T4", 1, [1, .1, .2, .3, .4, 2, 1], [3, .1, .2, .3, .4, 2, 1]):
+                    kwargs["progress"](row)
+                job = self.ws.listing(self.pid)["jobs"][0]
+                self.assertEqual(job["done"], 1)
+                live = insights.read_run(self.ws, self.pid, job["id"])["series"]
+                self.assertEqual(len(live), 1)
+                self.assertEqual((live[0]["map50"], live[0]["valLoss"]), (.3, 1))
+            if action == "download":
+                args[1].write_bytes(result[args[0]])
+            return True
+
+        command.side_effect = simulate
+        job = self.queue.train(self.pid, "yolo26x.pt", 2, 640, "colab-t4", consent=True)
+        status = self.wait()
+        self.assertEqual(status["status"], "done", status)
+        self.assertGreater(len(source), 1)
+        self.assertEqual((self.root/f"models/cota-{job}.pt").read_bytes(), b"a"*2200)
+        series = insights.read_run(self.ws, self.pid, job)["series"]
+        self.assertEqual([point["map50"] for point in series], [.4, .8])
+        self.assertEqual(command.call_args.args[2], "stop")
+
+    @patch("cota.colab.command")
+    def test_invalid_result_digest(self, command):
+        def simulate(cli, session, action, remote, target, **kwargs):
+            target.write_bytes(b'{"parts":1,"sha256":"wrong"}' if remote.endswith(".json") else b"data")
+            return True
+        command.side_effect = simulate
+        with self.assertRaisesRegex(Invalid, "integrity"):
+            colab.download_output("cli", "id", self.root/"output.zip", {"model":"yolo26x.pt"},
+                                  threading.Event(), lambda **kw: None)
 
     def test_rejects_unexpected_result_files(self):
         output = self.root/"output.zip"

@@ -168,12 +168,15 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
 export function Metrics({ pid, job }: { pid: number; job: Job }) {
   const [run, setRun] = useState<Run>();
   const [error, setError] = useState("");
-  const url = `run?project=${pid}&job=${job.id}&v=${job.done}-${job.status}`;
+  const url = `run?project=${pid}&job=${job.id}&v=${job.done}-${job.status}-${job.message.includes("mAP50") ? 1 : 0}`;
   useEffect(() => {
     let alive = true;
     api<Run>(url)
       .then((r) => {
-        if (alive) setRun(r);
+        if (alive) {
+          setRun(r);
+          setError("");
+        }
       })
       .catch((e) => {
         if (alive) setError(e.message);

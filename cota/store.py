@@ -190,7 +190,7 @@ class Workspace:
         return dict(images=images, jobs=jobs, models=self.models())
 
     def models(self):
-        return sorted({"yolo26n.pt", "yolo11n.pt"} |
+        return sorted({"yolo26n.pt", "yolo26x.pt", "yolo11n.pt"} |
                       {f.name for f in (self.root/"models").glob("*.pt")
                        if f.name != "yoloe-26n-seg.pt" and f.is_file() and not f.is_symlink() and not f.name.startswith(".")})
 

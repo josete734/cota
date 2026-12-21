@@ -166,6 +166,7 @@ export default function Page() {
     setProjects(all);
     if (target) setPid(target);
     setReady(true);
+    return all;
   }, []);
   useEffect(() => {
     api<Session>("session")
@@ -181,7 +182,14 @@ export default function Page() {
         const preferences = readPreferences(`cota.preferences.${s.account}`, s.cloud);
         update(preferences);
         setConfigs(readModelConfigs(`cota.models.${s.account}`, defaultModel(preferences, s.cloud)));
-        await loadProjects();
+        const projects = await loadProjects();
+        const params = new URLSearchParams(location.search);
+        const target = Number(params.get("project"));
+        if (!s.cloud && params.get("view") === "activity" && projects.some((p) => p.id === target)) {
+          setPid(target);
+          showHome(false);
+          setTab("Activity");
+        }
       })
       .catch((e) => {
         report(e.message);
@@ -201,9 +209,13 @@ export default function Page() {
         const latest = data.jobs[0];
         if (latest?.status === "error" && latest.message) setNotice(`Job error · ${latest.message}`);
         setId((old) => (data.images.some((i) => i.id === old) ? old : data.images[0]?.id));
-        if (data.jobs.some(pending)) timer = setTimeout(refresh, 1000);
+        if (data.jobs.some(pending)) timer = setTimeout(refresh, 1500);
+        else if (tab === "Activity" && !session?.cloud) timer = setTimeout(refresh, 5000);
       } catch (e) {
-        if (alive) report((e as Error).message);
+        if (alive) {
+          report((e as Error).message);
+          if (tab === "Activity" && !session?.cloud) timer = setTimeout(refresh, 5000);
+        }
       }
     }
     void refresh();
@@ -211,7 +223,7 @@ export default function Page() {
       alive = false;
       clearTimeout(timer);
     };
-  }, [pid, revision]);
+  }, [pid, revision, tab, session?.cloud]);
   const detailUrl = id ? `detail?id=${id}&v=${current?.version}-${current?.predictions}-${revision}` : "";
   useEffect(() => {
     if (!detailUrl) return;
@@ -575,7 +587,9 @@ export default function Page() {
           session={session}
           save={saveSettings}
           report={report}
-          refresh={loadProjects}
+          refresh={async () => {
+            await loadProjects();
+          }}
           settings={() => open("settings")}
           create={() => open("create")}
           demo={demo}

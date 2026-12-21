@@ -1,5 +1,8 @@
 """Optional local adapter for Google's Colab CLI. Never persist its output or OAuth credentials."""
+import csv
+import hashlib
 import json
+import math
 import os
 import re
 import selectors
@@ -14,7 +17,10 @@ from pathlib import Path
 from .store import Invalid, require
 
 DEVICES = {"colab-cpu": (), "colab-t4": ("--gpu", "T4")}
-MAX_INPUT = 160 * 1024**2
+MAX_INPUT = 1024**3
+CHUNK = 24 * 1024**2
+LIVE_FIELDS = ("epoch", "metrics/precision(B)", "metrics/recall(B)", "metrics/mAP50(B)",
+               "metrics/mAP50-95(B)", "train/box_loss", "val/box_loss")
 HERE = Path(__file__).resolve().parent
 
 
@@ -36,8 +42,8 @@ def package(run, target):
                 for path in (dataset/folder/split).glob(f"*.{ext}"):
                     require(path.stem.isdecimal() and not path.is_symlink(), "Invalid training file.")
                     archive.write(path, path.relative_to(run))
-                    require(archive.fp.tell() <= MAX_INPUT, "Direct upload exceeds 160 MiB. Use the notebook instead.")
-    require(target.stat().st_size <= MAX_INPUT, "Direct upload exceeds 160 MiB. Use the notebook instead.")
+                    require(archive.fp.tell() <= MAX_INPUT, "Direct upload exceeds 1 GiB. Use the notebook instead.")
+    require(target.stat().st_size <= MAX_INPUT, "Direct upload exceeds 1 GiB. Use the notebook instead.")
 
 
 def restore(run, source, cfg):
@@ -49,7 +55,7 @@ def restore(run, source, cfg):
         with zipfile.ZipFile(source) as archive:
             require(set(archive.namelist()) == set(files) and len(archive.infolist()) == len(files), invalid)
             for name in files:
-                limit = 100_000_000 if name.endswith(".pt") else 4_000_000
+                limit = 180_000_000 if name.endswith(".pt") else 4_000_000
                 require(0 < archive.getinfo(name).file_size <= limit, invalid)
             require(1 <= int(archive.read("progress")) <= cfg["epochs"], invalid)
             for name in files:
@@ -84,11 +90,22 @@ def command(cli, session, action, *args, event=None, timeout=300, progress=None)
                             break
                         if progress:
                             lines = (tail + chunk).split(b"\n")
-                            tail = lines.pop()[-100:]
+                            tail = lines.pop()[-1024:]
                             for line in lines:
                                 marker = re.fullmatch(rb"COTA_EPOCH=(\d{1,4})", line.strip())
                                 if marker:
                                     progress(int(marker[1]))
+                                elif line.strip() == b"COTA_T4=1":
+                                    progress("T4")
+                                elif line.startswith(b"COTA_LIVE=") and len(line) <= 512:
+                                    try:
+                                        values = json.loads(line[10:])
+                                    except (ValueError, RecursionError):
+                                        continue
+                                    if (isinstance(values, list) and len(values) == len(LIVE_FIELDS)
+                                            and type(values[0]) is int and all(
+                                                type(v) in (float, int) and 0 <= v < 1e6 for v in values)):
+                                        progress(values)
                 return proc.wait(timeout=10) == 0
         finally:
             if proc.poll() is None:
@@ -101,6 +118,60 @@ def command(cli, session, action, *args, event=None, timeout=300, progress=None)
 
 class CleanupError(Invalid):
     """The named session may need manual cleanup, even after cancellation."""
+
+
+def upload_input(cli, session, upload, event, update):
+    count = math.ceil(upload.stat().st_size / CHUNK)
+    with upload.open("rb") as src:
+        for index in range(count):
+            if event.is_set():
+                return
+            part = upload
+            if count > 1:
+                part = upload.with_name(f"input.zip.{index:03d}")
+                part.write_bytes(src.read(CHUNK))
+            update(message=f"Uploading approved data to Google Colab · {index+1}/{count}")
+            for attempt in range(3 if count > 1 else 1):
+                if command(cli, session, "upload", part, f"content/{part.name}", event=event):
+                    break
+                if event.is_set():
+                    return
+            else:
+                raise Invalid("Upload to Colab failed. Check the file size and your connection.")
+            if part != upload:
+                part.unlink()
+
+
+def download_output(cli, session, result, cfg, event, update):
+    def fetch(target):
+        for attempt in range(3):
+            if command(cli, session, "download", f"content/{target.name}", target, event=event):
+                return
+            if event.is_set():
+                break
+        raise Invalid("Missing Colab results. Check your connection.")
+
+    if cfg["model"] != "yolo26x.pt":
+        fetch(result)
+        return
+    metadata = result.with_name("output-meta.json")
+    fetch(metadata)
+    require(metadata.stat().st_size < 1024, "Invalid manifest.")
+    info = json.loads(metadata.read_text())
+    require(isinstance(info, dict) and type(info.get("parts")) is int and 1 <= info["parts"] <= 9,
+            "Invalid result part count.")
+    digest = hashlib.sha256()
+    with result.open("xb") as packed:
+        for index in range(info["parts"]):
+            update(message=f"Downloading weights and metrics · {index+1}/{info['parts']}")
+            part = result.with_name(f"output.zip.{index:03d}")
+            fetch(part)
+            require(0 < part.stat().st_size <= CHUNK, "Invalid result part size.")
+            chunk = part.read_bytes()
+            digest.update(chunk)
+            packed.write(chunk)
+            part.unlink()
+    require(digest.hexdigest() == info.get("sha256"), "Colab results failed integrity verification.")
 
 
 def train(run, cfg, event, update):
@@ -121,17 +192,35 @@ def train(run, cfg, event, update):
                     "Google could not allocate a runtime. Run colab usage to check access and quota.")
             if event.is_set():
                 return
-            update(message="Uploading the approved dataset to Google…")
-            # The CLI's file API is rooted at /, but exec sets the kernel cwd to /content.
-            require(command(cli, session, "upload", upload, "content/input.zip", event=event),
-                    "Upload to Colab failed. Check the file size and your connection.")
-            update(message="Training on Google Colab…")
-            require(command(cli, session, "exec", "--timeout", "1200", "-f", HERE/"colab_runtime.py",
-                            event=event, timeout=24*3600, progress=lambda n: update(done=min(n,cfg["epochs"]))),
+            upload_input(cli, session, upload, event, update)
+            if event.is_set():
+                return
+            history = {}
+
+            def progress(marker):
+                if marker == "T4":
+                    update(message="NVIDIA T4 verified · Preparing training…")
+                elif isinstance(marker, list):
+                    epoch = marker[0]
+                    if not 1 <= epoch <= cfg["epochs"]:
+                        return
+                    history[epoch] = marker
+                    temp = run/"live.tmp"
+                    with temp.open("w", newline="") as stream:
+                        writer = csv.writer(stream)
+                        writer.writerow(LIVE_FIELDS)
+                        writer.writerows(history.values())
+                    temp.replace(run/"live.csv")
+                    update(done=max(history), message=f"Epoch {epoch} · mAP50 {marker[3]:.3f} · mAP50–95 {marker[4]:.3f}")
+                elif 1 <= marker <= cfg["epochs"]:
+                    update(done=marker, message=f"Epoch {marker} · Validating…")
+
+            update(message="Starting training on Google Colab…")
+            require(command(cli, session, "exec", "--timeout", "7200", "-f", HERE/"colab_runtime.py",
+                            event=event, timeout=24*3600, progress=progress),
                     "Colab training failed. Check your quota or reduce the batch size.")
             update(message="Downloading weights and metrics from Google Colab…")
-            require(command(cli, session, "download", "content/output.zip", result, event=event),
-                    "Missing Colab results. Try a smaller batch or check training in the notebook.")
+            download_output(cli, session, result, cfg, event, update)
             restore(run, result, cfg)
         finally:
             try:

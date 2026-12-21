@@ -109,7 +109,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(insights.read_run(self.ws,int(q["project"]),int(q["job"])))
         elif path == "/api/curve":
             number=int(q["job"])
-            self.file(self.ws.root/"runs"/str(number)/"fit/results.csv", f"metrics-{number}.csv")
+            root = self.ws.root/"runs"/str(number)
+            final = root/"fit/results.csv"
+            self.file(final if final.is_file() else root/"live.csv", f"metrics-{number}.csv")
         elif path == "/api/library-thumb":
             blob=library.preview(q["provider"],int(q["id"]),int(time.time()//600))
             self.reply(200,"image/jpeg",len(blob))
