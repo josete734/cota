@@ -7,13 +7,14 @@ import subprocess
 import sys
 import tempfile
 import time
+from importlib.util import find_spec
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 weight = ROOT / "data/models/yolo26n.pt"
 if not weight.is_file():
-    sys.exit("Run the demo once to download data/models/yolo26n.pt")
+    sys.exit("Auto-label one image with Local YOLO first. This downloads data/models/yolo26n.pt.")
 
 
 def check(base):
@@ -32,7 +33,13 @@ def check(base):
             time.sleep(.5)
         raise TimeoutError("Job did not finish in 120 seconds")
 
-    pid = call("demo",{})["id"]
+    pid = call("project",dict(name="City streets",labels=["Person","Bus","Tie"]))["id"]
+    assets = Path(find_spec("ultralytics").origin).parent/"assets"
+    for name in ("bus.jpg","zidane.jpg"):
+        with urlopen(Request(base+f"/api/upload?project={pid}&name={name}",data=(assets/name).read_bytes(),
+                             headers={"X-Cota":"1"})) as result:
+            assert not json.load(result)["duplicate"]
+    call("predict",dict(project=pid,scope="all",configs=[dict(kind="yolo",model="yolo26n.pt")]))
     dataset = wait(pid)
     assert len(dataset["images"])==2
     for image in dataset["images"]:

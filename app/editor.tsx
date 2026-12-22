@@ -6,7 +6,6 @@ import {
   Crosshair,
   Eye,
   EyeOff,
-  ListFilter,
   Maximize,
   Minus,
   MousePointer2,
@@ -18,22 +17,35 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  type PointerEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   type Box,
-  browserOnly,
   clamp,
   color,
   type Detail,
   merge,
+  modKey,
   move,
+  origins,
   type Point,
+  plural,
   rectangle,
+  runName,
   type Split,
   splits,
   votes,
 } from "./domain";
+import { Ask } from "./forms";
 import { PhotoImage } from "./photo";
 
 type Drag = { start: Point; index: number; box?: Box; anchor?: Point };
@@ -43,6 +55,7 @@ type Props = {
   labels: string[];
   next: (offset: number) => void;
   afterSave: (advance: boolean) => void;
+  afterDelete: () => void;
   dirty: (changed: boolean) => void;
   report: (message: string) => void;
   run: () => void;
@@ -56,6 +69,7 @@ export function Editor({
   labels,
   next,
   afterSave,
+  afterDelete,
   dirty,
   report,
   run,
@@ -63,6 +77,7 @@ export function Editor({
   total,
 }: Props) {
   const { image: photo, predictions } = detail;
+  const ask = useContext(Ask);
   const [boxes, setBoxes] = useState<Box[]>(photo.boxes);
   const [history, setHistory] = useState<Box[][]>([]);
   const [future, setFuture] = useState<Box[][]>([]);
@@ -102,6 +117,48 @@ export function Editor({
   const [proposalSort, setProposalSort] = useState("confidence");
   const drag = useRef<Drag | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const focus = useRef({ x: 0, y: 0, zoom: 1 });
+  // Keep the point under the cursor, or the center for the buttons, still while the image grows.
+  const scale = useCallback((change: (zoom: number) => number, at?: { x: number; y: number }) => {
+    const area = viewport.current?.getBoundingClientRect();
+    if (!area) return;
+    setZoom((zoom) => {
+      focus.current = {
+        x: at ? at.x - area.x : area.width / 2,
+        y: at ? at.y - area.y : area.height / 2,
+        zoom,
+      };
+      return clamp(change(zoom), 1, 5);
+    });
+  }, []);
+  useLayoutEffect(() => {
+    const area = viewport.current;
+    if (!area) return;
+    const { x, y, zoom: before } = focus.current;
+    area.scrollLeft = ((area.scrollLeft + x) * zoom) / before - x;
+    area.scrollTop = ((area.scrollTop + y) * zoom) / before - y;
+    focus.current.zoom = zoom;
+  }, [zoom]);
+  // Pinch and Ctrl + wheel would zoom the whole page. React listeners are passive and cannot prevent it.
+  useEffect(() => {
+    const area = viewport.current;
+    if (!area) return;
+    function wheel(e: WheelEvent) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      scale((zoom) => zoom * Math.exp(-e.deltaY / 200), e);
+    }
+    area.addEventListener("wheel", wheel, { passive: false });
+    return () => area.removeEventListener("wheel", wheel);
+  }, [scale]);
   const source = predictions.find((p) => p.job === job) ?? predictions[0];
   const latest = predictions.filter((p, i) => predictions.findIndex((a) => a.source === p.source) === i);
   const compare = job === -1 && latest.length > 1;
@@ -175,25 +232,57 @@ export function Editor({
     if (
       approve &&
       !boxes.length &&
-      !window.confirm("No objects from your classes in this image? Approve it as a negative example?")
+      !(await ask({
+        title: "Approve without boxes?",
+        text: "The image becomes a negative example. Confirm that it shows no objects from your classes.",
+        action: "Approve",
+      }))
     )
       return;
     if (
       approve &&
       boxes.length &&
       candidates.length &&
-      !window.confirm("Some suggestions are still open. Approve only the boxes you selected?")
+      !(await ask({
+        title: "Leave the open suggestions out?",
+        text: `Only the ${plural(boxes.length, "box", "boxes")} in My boxes will be approved. ${plural(candidates.length, "suggestion")} will be left out.`,
+        action: "Approve",
+      }))
     )
       return;
     setSaving(true);
     try {
       await api("review", { id: photo.id, version: photo.version, boxes, split, reviewed: approve });
+      if (!live.current) return;
       dirty(false);
       afterSave(approve);
     } catch (e) {
-      report((e as Error).message);
+      if (live.current) report((e as Error).message);
     } finally {
-      setSaving(false);
+      if (live.current) setSaving(false);
+    }
+  }
+  async function remove() {
+    if (
+      saving ||
+      !(await ask({
+        title: "Delete this image?",
+        text: "Its boxes and suggestions go with it. Cota saves a version first, so you can recover the image from Studio → Versions.",
+        action: "Delete image",
+        danger: true,
+      }))
+    )
+      return;
+    setSaving(true);
+    try {
+      await api("studio", { action: "remove_images", project, ids: [photo.id], confirm: true });
+      if (!live.current) return;
+      dirty(false);
+      afterDelete();
+    } catch (e) {
+      if (live.current) report((e as Error).message);
+    } finally {
+      if (live.current) setSaving(false);
     }
   }
   function point(e: PointerEvent): Point {
@@ -255,18 +344,34 @@ export function Editor({
     setTemp(undefined);
     drag.current = null;
   }
+  // A clicked button would keep the focus and take the next Enter.
+  useEffect(() => {
+    function release(e: globalThis.MouseEvent) {
+      const button = (e.target as HTMLElement).closest("button");
+      if (e.detail && button && !button.closest("dialog")) button.blur();
+    }
+    window.addEventListener("click", release);
+    return () => window.removeEventListener("click", release);
+  }, []);
+  // The row of a suggestion disappears once used. The keyboard focus moves to the next one.
+  function handover(e: MouseEvent<HTMLButtonElement>) {
+    const row = e.currentTarget.closest("fieldset");
+    const same = `button[title="${e.currentTarget.title}"]`;
+    const next = row?.nextElementSibling?.querySelector<HTMLElement>(same);
+    if (!e.detail) (next ?? row?.previousElementSibling?.querySelector<HTMLElement>(same))?.focus();
+  }
   // The handler needs the current edit history and selection on every render.
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (saving) return;
       if (shape) {
         if (e.key === "Escape") cancelShape();
         return;
       }
-      if (
-        document.querySelector("dialog[open]") ||
-        (e.target as HTMLElement)?.closest("input,textarea,select,button:focus-visible")
-      )
-        return;
+      const target = e.target as HTMLElement;
+      if (document.querySelector("dialog[open]") || target.closest("input,textarea,select")) return;
+      // Enter and Space belong to the focused control.
+      if (["Enter", " "].includes(e.key) && target.closest("a,button,summary")) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         e.shiftKey ? redo() : undo();
@@ -279,7 +384,7 @@ export function Editor({
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        void save(false);
+        if (altered) void save(false);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -395,12 +500,15 @@ export function Editor({
   }
   return (
     <>
-      <section className="workspace">
+      <section className="workspace" inert={saving}>
         <div className="filebar">
           <strong className="truncate">{photo.name}</strong>
           <small>
             {photo.width} × {photo.height}
           </small>
+          <button type="button" title="Delete image" disabled={saving} onClick={remove}>
+            <Trash2 />
+          </button>
           <div className="grow" />
           <button type="button" title="Previous (←)" onClick={() => next(-1)} disabled={!position}>
             <ChevronLeft />
@@ -412,7 +520,7 @@ export function Editor({
             <ChevronRight />
           </button>
         </div>
-        <div className="viewport">
+        <div className="viewport" ref={viewport}>
           <div className="surface" style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%` }}>
             <div
               ref={canvas}
@@ -487,10 +595,15 @@ export function Editor({
             ))}
           </select>
           <span />
-          <button type="button" disabled={!history.length} title="Undo" onClick={undo}>
+          <button type="button" disabled={!history.length} title={`Undo (${modKey()}Z)`} onClick={undo}>
             <Undo2 />
           </button>
-          <button type="button" disabled={!future.length} title="Redo" onClick={redo}>
+          <button
+            type="button"
+            disabled={!future.length}
+            title={`Redo (${modKey() === "⌘" ? "⇧⌘" : "Ctrl+Shift+"}Z)`}
+            onClick={redo}
+          >
             <Redo2 />
           </button>
           <button
@@ -502,25 +615,25 @@ export function Editor({
             {shown ? <Eye /> : <EyeOff />}
           </button>
           <div className="grow" />
-          <button type="button" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - 0.5)}>
+          <button type="button" title="Zoom out" disabled={zoom <= 1} onClick={() => scale((z) => z - 0.5)}>
             <Minus />
           </button>
-          <small>{zoom * 100}%</small>
-          <button type="button" title="Zoom in" disabled={zoom >= 5} onClick={() => setZoom(zoom + 0.5)}>
+          <small>{Math.round(zoom * 100)}%</small>
+          <button type="button" title="Zoom in" disabled={zoom >= 5} onClick={() => scale((z) => z + 0.5)}>
             <Plus />
           </button>
-          <button type="button" title="Fit" onClick={() => setZoom(1)}>
+          <button type="button" title="Fit" onClick={() => scale(() => 1)}>
             <Maximize />
           </button>
         </div>
       </section>
-      <aside className="inspector">
+      <aside className="inspector" inert={saving}>
         <div className="scroll">
           {photo.provenance?.source && (
             <div className="section credits">
               <a href={photo.provenance.source} target="_blank" rel="noreferrer">
-                {photo.provenance.provider === "commons" ? "Wikimedia Commons" : "The Met"} ·{" "}
-                {photo.provenance.license} ↗
+                {origins[photo.provenance.provider] ?? photo.provenance.provider} · {photo.provenance.license}{" "}
+                ↗
               </a>
               <small className="truncate">{photo.provenance.author || photo.provenance.title}</small>
             </div>
@@ -550,13 +663,15 @@ export function Editor({
                   {latest.length > 1 && <option value={-1}>Compare latest results</option>}
                   {predictions.map((p) => (
                     <option key={p.job} value={p.job}>
-                      #{p.job} · {p.source} ({p.boxes.length})
+                      #{p.job} · {runName(p.source)} ({p.boxes.length})
                     </option>
                   ))}
                 </select>
                 {compare ? (
                   <p>
-                    {latest.map((p) => `#${p.job} ${p.source} · ${p.error || p.boxes.length}`).join(" / ")}
+                    {latest
+                      .map((p) => `#${p.job} · ${runName(p.source)} · ${p.error || p.boxes.length}`)
+                      .join(" / ")}
                   </p>
                 ) : source.error ? (
                   <p className="error">{source.error}</p>
@@ -566,7 +681,6 @@ export function Editor({
                 {!!candidates.length && (
                   <div className="proposalFilters">
                     <div className="row">
-                      <ListFilter />
                       <select
                         aria-label="Minimum confidence"
                         value={minScore}
@@ -624,21 +738,27 @@ export function Editor({
                       <button
                         type="button"
                         title="Accept suggestion"
-                        onClick={() => edit([...boxes, pick(b)], boxes.length)}
+                        onClick={(e) => {
+                          handover(e);
+                          edit([...boxes, pick(b)], boxes.length);
+                        }}
                       >
                         <Check />
                       </button>
                       <button
                         type="button"
                         title="Dismiss from this view"
-                        onClick={() => ignore([...ignored, b.ref])}
+                        onClick={(e) => {
+                          handover(e);
+                          ignore([...ignored, b.ref]);
+                        }}
                       >
                         <X />
                       </button>
                     </fieldset>
                   );
                 })}
-                {compare && !browserOnly() && (
+                {compare && (
                   <button
                     type="button"
                     className="outline"
@@ -707,6 +827,7 @@ export function Editor({
                 <button
                   type="button"
                   title="Select box"
+                  aria-label={`Select box ${i + 1}, ${b.label}`}
                   onClick={() => {
                     select(i);
                     draw(false);
@@ -733,6 +854,7 @@ export function Editor({
                 <button
                   type="button"
                   title="Remove box"
+                  aria-label={`Remove box ${i + 1}, ${b.label}`}
                   onClick={() => edit(boxes.filter((_, j) => i !== j))}
                 >
                   <Trash2 />
@@ -748,7 +870,7 @@ export function Editor({
                         {shape === "polygon"
                           ? "Click or trace · four corners for OBB"
                           : "Click inside this box"}{" "}
-                        · {points.length} points
+                        · {plural(points.length, "point")}
                       </small>
                       <button
                         type="button"
@@ -778,46 +900,42 @@ export function Editor({
                       <button type="button" className="outline" onClick={() => setShape("keypoints")}>
                         Keypoints
                       </button>
-                      {!browserOnly() && (
-                        <select
-                          aria-label="Outline method"
-                          disabled={tracing}
-                          value={method}
-                          onChange={(e) => chooseMethod(e.target.value)}
-                        >
-                          <option value="grabcut">GrabCut · fast</option>
-                          <option value="sam2">SAM 2.1 · tiny</option>
-                          <option value="sam3">SAM 3 · own weights</option>
-                        </select>
-                      )}
-                      {!browserOnly() && (
-                        <button
-                          type="button"
-                          className="outline"
-                          disabled={tracing}
-                          onClick={async () => {
-                            const change = lastEdit.current;
-                            trace(true);
-                            try {
-                              const result = await api<Pick<Box, "polygon">>("studio", {
-                                action: "segment",
-                                method,
-                                confirm: true,
-                                project,
-                                id: photo.id,
-                                box: selectedBox,
-                              });
-                              if (canvas.current && change === lastEdit.current) replaceShape(result);
-                            } catch (e) {
-                              report((e as Error).message);
-                            } finally {
-                              trace(false);
-                            }
-                          }}
-                        >
-                          {tracing ? "Tracing…" : "Trace object"}
-                        </button>
-                      )}
+                      <select
+                        aria-label="Outline method"
+                        disabled={tracing}
+                        value={method}
+                        onChange={(e) => chooseMethod(e.target.value)}
+                      >
+                        <option value="grabcut">GrabCut · fast</option>
+                        <option value="sam2">SAM 2.1 · tiny</option>
+                        <option value="sam3">SAM 3 · own weights</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="outline"
+                        disabled={tracing}
+                        onClick={async () => {
+                          const change = lastEdit.current;
+                          trace(true);
+                          try {
+                            const result = await api<Pick<Box, "polygon">>("studio", {
+                              action: "segment",
+                              method,
+                              confirm: true,
+                              project,
+                              id: photo.id,
+                              box: selectedBox,
+                            });
+                            if (canvas.current && change === lastEdit.current) replaceShape(result);
+                          } catch (e) {
+                            report((e as Error).message);
+                          } finally {
+                            trace(false);
+                          }
+                        }}
+                      >
+                        {tracing ? "Tracing…" : "Trace object"}
+                      </button>
                       {(selectedBox.polygon || selectedBox.keypoints) && (
                         <button
                           type="button"
@@ -866,7 +984,7 @@ export function Editor({
                   <button
                     type="button"
                     className="outline"
-                    title="Duplicate (⌘D)"
+                    title={`Duplicate (${modKey()}D)`}
                     onClick={duplicateSelected}
                   >
                     <Copy /> Duplicate
@@ -878,7 +996,9 @@ export function Editor({
         </div>
         <div className="review">
           <div className="row">
-            <small>{altered ? "Unsaved" : photo.reviewed ? "Approved" : "Split"}</small>
+            <small>
+              {altered ? "Unsaved" : photo.reviewed ? "Approved" : boxes.length ? "Draft" : "Pending"}
+            </small>
             <select value={split} aria-label="Split" onChange={(e) => setSplit(e.target.value as Split)}>
               {Object.entries(splits).map(([v, n]) => (
                 <option key={v} value={v}>

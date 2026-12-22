@@ -1,4 +1,5 @@
 import base64
+import csv
 import io
 import json
 import tempfile
@@ -11,7 +12,7 @@ from PIL import Image
 
 from cota import dataset, doctor, formats, mcp_extra, mcp_server, studio, vision
 from cota.jobs import Queue
-from cota.store import Invalid, Workspace, valid_box
+from cota.store import Invalid, Workspace, require, valid_box
 
 
 class StudioTools(unittest.TestCase):
@@ -60,6 +61,32 @@ class StudioTools(unittest.TestCase):
         self.assertEqual(self.call("audit_dataset")["sharedClasses"], 2)
         with self.assertRaises(Invalid):
             doctor.versions(self.ws, copy, "diff_versions", dict(version=vid))
+
+    def test_assigned_split_is_atomic_and_keeps_groups_together(self):
+        a, b, c, *_ = self.ids
+        with self.ws.db() as db:
+            db.execute("UPDATE images SET batch='Flight' WHERE id IN (?,?)", (a, b))
+
+        def splits():
+            return [i["split"] for i in self.ws.listing(self.pid)["images"]][:3]
+
+        move = lambda iid, split, version=1: dict(id=iid, split=split, version=version)
+        for images in (
+            [],
+            [move(a, "holdout")],
+            [move(10**6, "val")],
+            [move(c, "val"), move(a, "val", version=0)],
+            [move(c, "val"), move(a, "val"), move(b, "test")],
+        ):
+            with self.subTest(images), self.assertRaises(Invalid):
+                self.call("assign_split", images=images, confirm=True)
+        with self.assertRaisesRegex(Invalid, "Confirm"):
+            self.call("assign_split", images=[move(c, "val")])
+        self.assertEqual((splits(), self.call("versions")["items"]), (["train"] * 3, []))
+        result = self.call("assign_split", images=[move(a, "val"), move(c, "train")], confirm=True)
+        self.assertEqual((result["moved"], splits()), (2, ["val", "val", "train"]))
+        changed = self.call("diff_versions", version=result["checkpoint"])
+        self.assertEqual((changed["split"], changed["boxes"], changed["reviewed"]), ([a, b], [], []))
 
     def test_batch_is_atomic_and_versioned(self):
         edits = [dict(id=i, version=1, reviewed=False) for i in self.ids[:2]]
@@ -120,8 +147,66 @@ class StudioTools(unittest.TestCase):
         self.assertEqual(len(shape["polygon"]), 3)
         self.assertAlmostEqual(shape["keypoints"][0][0], 0.3)
         dataset.backup(self.ws, self.pid, target)
-        pid = dataset.restore(self.ws, target.read_bytes())["id"]
-        self.assertEqual(self.ws.detail(self.ws.listing(pid)["images"][0]["id"])["image"]["boxes"], [box])
+        pid = dataset.restore(self.ws, target)["id"]
+        copy = self.ws.detail(self.ws.listing(pid)["images"][0]["id"])["image"]
+        self.assertEqual(copy["boxes"], [box])
+        self.assertEqual(copy["digest"], self.ws.image(self.ids[0])["digest"])
+
+    def test_yolo_polygons_survive_a_round_trip(self):
+        corners = [[0, 0.5], [0.5, 0], [1, 0.5], [0.5, 1]]
+        for iid in self.ids:
+            row = self.ws.image(iid)
+            self.ws.review(iid, row["version"], [dict(self.box, polygon=corners)], True, row["split"])
+        for kind in ("segment", "obb"):
+            target = self.root / f"{kind}.zip"
+            dataset.archive(self.ws.snapshot(self.pid), self.root / kind, self.ws, target, kind)
+            pid = self.ws.create(kind, ["Car", "Bus", "Plane"])
+            self.assertEqual(formats.import_zip(self.ws, pid, target, "yolo")["added"], len(self.ids))
+            for image in self.ws.snapshot(pid, include_pending=True)["images"]:
+                for a, b in zip(image["boxes"][0]["polygon"], corners, strict=True):
+                    self.assertAlmostEqual(a[0], b[0])
+                    self.assertAlmostEqual(a[1], b[1])
+        self.assertEqual(len(formats.outline([[0, 0]] * 1300)), 434)
+        self.assertEqual(len(formats.outline([[0, 0]] * 512)), 512)
+
+    def test_deleted_images_come_back_from_their_version(self):
+        first, second = self.ids[:2]
+        self.assertRaises(Invalid, self.call, "remove_images", ids=[first])
+        self.assertRaises(Invalid, self.call, "remove_images", ids=[first, 999], confirm=True)
+        result = self.call("remove_images", ids=[first, second], confirm=True)
+        self.assertNotIn(first, [i["id"] for i in self.ws.listing(self.pid)["images"]])
+        self.assertRaises(Invalid, self.ws.detail, first)
+        version = result["checkpoint"]
+        self.assertEqual(self.call("diff_versions", version=version)["removed"], sorted([first, second]))
+        copy = self.call("restore_version", version=version, name="Copy", confirm=True)["project"]
+        self.assertEqual(len(self.ws.listing(copy)["images"]), len(self.ids))
+        stream = io.BytesIO()
+        Image.new("RGB", (50, 50), "purple").save(stream, "PNG")
+        self.assertNotIn(self.ws.add_image(self.pid, "new.png", stream.getvalue())["id"], self.ids)
+
+    def test_a_deleted_project_takes_only_its_own_files(self):
+        other = self.ws.create("Other", ["Car"])
+        shared = self.ws.path(self.ws.image(self.ids[0])["digest"])
+        kept = self.ws.add_image(other, "same.jpg", shared.read_bytes(), encoded=True)["id"]
+        self.assertEqual(self.ws.path(self.ws.image(kept)["digest"]), shared)
+        self.assertRaises(Invalid, self.call, "delete_project", confirm=True)
+        self.ws.configure(self.pid, {"archived": True})
+        with self.ws.db() as db:
+            job = db.execute(
+                "INSERT INTO jobs(project,kind,source,total,status) VALUES(?,'train','x',1,'running')", (self.pid,)
+            ).lastrowid
+        self.assertRaises(Invalid, self.call, "delete_project", confirm=True)
+        with self.ws.db() as db:
+            db.execute("UPDATE jobs SET status='done' WHERE id=?", (job,))
+        run = self.root / "runs" / str(job)
+        run.mkdir(parents=True)
+        self.call("create_version", name="Saved", confirm=True)
+        self.call("delete_project", confirm=True)
+        self.assertEqual([p["id"] for p in self.ws.projects()], [other])
+        self.assertEqual(sorted(p.name for p in (self.root / "images").iterdir()),
+                         sorted([shared.name, self.ws.path(shared.stem, True).name]))
+        self.assertFalse(run.exists())
+        self.assertGreater(self.queue.submit(other, "predict", "x", 1, lambda *_: ("done", "")), job)
 
     def test_plan_is_bound_to_recipe_and_snapshot(self):
         plan = self.call("plan_pipeline", goal="Quick drone test")
@@ -164,6 +249,22 @@ class StudioTools(unittest.TestCase):
                 "import_folder",
                 dict(path="incoming", revision=preview["revision"], project=self.pid),
             )
+            (self.root / "set.zip").write_bytes(b"zip")
+            preview = mcp_extra.files("set.zip")[0]
+            args = dict(path="set.zip", revision=preview["revision"], project=self.pid, format="yolo")
+            sent = []
+
+            def api(path, body=None):
+                require(f"project={self.pid}" in path, "Project not found.")
+                # A large file has to arrive as a stream instead of loading into memory.
+                sent.append((path.partition("?")[0], body and body.read()))
+                return dict(added=1)
+
+            self.assertEqual(mcp_extra.ingest(api, "import_zip", args), dict(added=1))
+            self.assertEqual(sent, [("list", None), ("import-zip", b"zip")])
+            with self.assertRaisesRegex(Invalid, "Project not found"):
+                mcp_extra.ingest(api, "import_zip", dict(args, project=99))
+            self.assertEqual(len(sent), 2)
         with patch.dict("os.environ", {"COTA_MCP_PERMISSIONS": "read"}):
             self.assertRaises(
                 Invalid, mcp_server.call, "cota_view_image", dict(project=1, id=1, confirm=True)
@@ -182,6 +283,9 @@ class StudioTools(unittest.TestCase):
                 if kind == "classify":
                     self.assertIn("train/class-000/1.jpg", bundle.namelist())
                     self.assertEqual(json.loads(bundle.read("classes.json"))["class-000"], "Car")
+                    credits = csv.DictReader(io.StringIO(bundle.read("sources.csv").decode()))
+                    images = {name for name in bundle.namelist() if name.endswith(".jpg")}
+                    self.assertEqual({row["image"] for row in credits}, images)
                 else:
                     self.assertEqual(len(bundle.read("labels/train/1.txt").split()), 9)
         self.assertRaises(
@@ -381,3 +485,13 @@ class StudioTools(unittest.TestCase):
             history = mcp_server.call("cota_operation_history", dict(project=self.pid))["items"]
             self.assertEqual([r["accepted"] for r in history], [False, True])
             self.assertFalse(mcp_server.call("cota_operation_history", dict(project=2))["items"])
+            # These two calls do not name the project, but its history lists them.
+            answers = {"review": {"ok": True}, "project": {"id": 7}, "detail?id=5": {"image": {"project": 7}}}
+            with (
+                patch("cota.mcp_server.api", side_effect=lambda path, *_: answers[path]),
+                patch.dict("os.environ", COTA_MCP_PERMISSIONS="read,review"),
+            ):
+                request("cota_create_project", name="Roads", labels=["Car"], confirm=True)
+                request("cota_review", id=5, version=0, boxes=[], reviewed=True, split="val", confirm=True)
+            history = mcp_server.call("cota_operation_history", dict(project=7))["items"]
+            self.assertEqual([r["tool"] for r in history], ["cota_review", "cota_create_project"])

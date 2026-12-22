@@ -205,6 +205,47 @@ def apply_split(ws, pid, args):
         return dict(**proposal, checkpoint=checkpoint)
 
 
+def assign_split(ws, pid, args):
+    """Move images between splits in one step. A group always moves as a whole."""
+    edits = args["images"]
+    require(isinstance(edits, list) and edits, "Choose images to move.")
+    with ws.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = load(db, pid)
+        images = {i["id"]: i for i in state["images"]}
+        targets = {}
+        for edit in edits:
+            image = images.get(edit["id"])
+            require(image and edit["split"] in ("train", "val", "test"), "Unknown image or split.")
+            require(image["version"] == edit["version"], "The project changed. Preview the split again.")
+            key = image["batch"] or image["id"]
+            require(targets.setdefault(key, edit["split"]) == edit["split"], "Keep each group in one split.")
+        checkpoint = save(db, state, "Before dataset split")
+        moved = [
+            (targets[key], image["id"])
+            for image in state["images"]
+            if (key := image["batch"] or image["id"]) in targets and image["split"] != targets[key]
+        ]
+        db.executemany("UPDATE images SET split=?, version=version+1 WHERE id=?", moved)
+        return dict(moved=len(moved), checkpoint=checkpoint)
+
+
+def remove_images(ws, pid, ids):
+    """Take images out of the project. The version saved first keeps them until the project is deleted."""
+    require(
+        isinstance(ids, list) and ids and all(type(i) is int for i in ids) and len(set(ids)) == len(ids),
+        "Choose the images to delete.",
+    )
+    with ws.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = load(db, pid)
+        require(set(ids) <= {i["id"] for i in state["images"]}, "Unknown image.")
+        checkpoint = save(db, state, "Before deleting images")
+        # A detached row keeps its ID taken and its source for a restored version.
+        db.executemany("UPDATE images SET project=NULL WHERE id=?", [(i,) for i in ids])
+        return dict(removed=len(ids), checkpoint=checkpoint)
+
+
 def review_batch(ws, pid, edits, apply=False):
     require(isinstance(edits, list) and 1 <= len(edits) <= 200, "Choose 1 to 200 images.")
     with ws.db() as db:

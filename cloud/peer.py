@@ -1,4 +1,4 @@
-"""Cota bridge for private connections and Cometa web access. Python 3.12+, no packages."""
+"""Bridge between Cota and the browsers linked over Cota Web or Tailscale. Python 3.12+, no packages."""
 
 import argparse
 import base64
@@ -9,24 +9,18 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
-import tempfile
 import threading
 import time
+from contextlib import suppress
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-if __package__:
-    from . import usage
-else:
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("usage", Path(__file__).with_name("usage.py"))
-    usage = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(usage)
-
+VERSION = "1.1.0"
 WEB = "https://entrena.cometapp.org"
 PORT = 4919
 HOST = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.ts\.net")
@@ -38,9 +32,16 @@ STUDIO_GET = frozenset(
     "connections session projects list summary run curve library-thumb detail image backup export geojson deployment model weights agent-setup usage provider-usage".split()
 )
 STUDIO_POST = frozenset(
-    "colab-account connections project sample demo review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
+    "colab-account connections project sample review stop configure library library-import labels predict train studio upload import-zip import-video import-raster restore".split()
 )
-UPLOADS = {"restore", "import-zip", "import-video", "import-raster"}
+UPLOADS = {"restore": 4096, "import-zip": 4096, "import-video": 4096, "import-raster": 160, "upload": 32}
+CLOSED = "Cota is not running on the computer. Open it there and try again."
+REFUSED = {
+    401: "Your session expired. Reload Cota and sign in again.",
+    403: "This computer is linked to another Cometa account. Sign in with that one.",
+    409: "This computer is not linked to a Cometa account. Link it from Connection settings.",
+    503: "The computer could not check your sign-in with Cota Web. Try again in a moment.",
+}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -62,7 +63,7 @@ def verify(ticket):
         WEB + "/api/peer/verify",
         data=b"",
         headers={
-            "User-Agent": "Cota-Peer/1.0.0 (+https://github.com/josete734/cota)",
+            "User-Agent": f"Cota-Peer/{VERSION} (+https://github.com/josete734/cota)",
             "Authorization": "Bearer " + ticket,
         },
     )
@@ -88,130 +89,6 @@ def clean_run(data):
     return result
 
 
-PROVIDERS = {"qdivzero", "nan", "openai", "anthropic", "gemini"}
-account_lock = threading.Lock()
-
-
-def discover(kind,key):
-    from urllib.parse import urlencode
-    urls = {"openai":"https://api.openai.com/v1/models","nan":"https://api.nan.builders/v1/models",
-            "qdivzero":"https://api.qdiv0.com/v1/models","anthropic":"https://api.anthropic.com/v1/models",
-            "gemini":"https://generativelanguage.googleapis.com/v1beta/models"}
-    headers={"Accept":"application/json","User-Agent":"Cota/1.0"}
-    if kind=="anthropic":
-        headers.update({"x-api-key":key,"anthropic-version":"2023-06-01"})
-    elif kind=="gemini":
-        headers["x-goog-api-key"]=key
-    else:
-        headers["Authorization"]="Bearer "+key
-    params={}
-    ids=[]
-    for _ in range(50):
-        url=urls[kind]+("?" + urlencode(params) if params else "")
-        data=json.loads(read(Request(url,headers=headers),4_000_000))
-        rows=data.get("data",data.get("models",[]))
-        for row in rows:
-            model=row if isinstance(row,str) else row.get("id") or row.get("name")
-            if not isinstance(model,str):
-                continue
-            if kind=="gemini":
-                model=model.removeprefix("models/")
-            if (re.fullmatch(r"[a-zA-Z0-9._:/-]{1,150}",model) and ".." not in model
-                    and key not in model and not model.startswith(("sk-","nan_pat_","AIza"))):
-                ids.append(model)
-        if kind=="gemini" and data.get("nextPageToken"):
-            params["pageToken"]=data["nextPageToken"]
-        elif data.get("has_more") and rows:
-            params["after_id" if kind=="anthropic" else "after"]=data.get("last_id") or rows[-1]["id"]
-        else:
-            if not ids:
-                raise ValueError()
-            return sorted(set(ids),key=str.casefold)
-    raise ValueError()
-
-
-def connections(folder, body, local_path=None):
-    # The path is operator-owned. Never accept a path, endpoint or URL from a browser.
-    settings = {"providers":str(local_path),"manageProviders":True} if local_path else usage.config(folder)
-    if settings.get("manageProviders") is not True:
-        return 403, {"error": "Provider management is disabled."}
-    path = Path(settings["providers"])
-    if local_path:
-        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    warning = None
-    with account_lock:
-        if path.is_symlink() or not path.is_absolute():
-            raise ValueError()
-        if path.exists():
-            st = path.stat()
-            if not path.is_file() or st.st_size > 512000 or (os.name != "nt" and (st.st_mode & 0o077 or st.st_uid != os.getuid())):
-                raise ValueError()
-            accounts = json.loads(path.read_bytes())
-            revision = f"{st.st_ino}-{st.st_mtime_ns}"
-        else:
-            accounts, revision = {}, "empty"
-        if not isinstance(accounts, dict) or not set(accounts) <= PROVIDERS:
-            raise ValueError()
-        if body:
-            data = json.loads(body)
-            if not isinstance(data, dict) or data.get("provider") not in PROVIDERS:
-                raise ValueError()
-            kind = data["provider"]
-            if data.get("revision") != revision:
-                return 409, {"error": "Connections changed. Refresh and try again."}
-            action = data.get("action")
-            if action == "disconnect" and kind in accounts and data.get("confirm") is True:
-                del accounts[kind]
-            elif (action == "connect" and kind not in accounts) or (action == "update" and kind in accounts):
-                key = data.get("key", accounts.get(kind, {}).get("key"))
-                models = data.get("models")
-                if not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,1024}", key):
-                    return 400, {"error": "Enter a valid API key without whitespace."}
-                if kind == "nan" and key.startswith("nan_pat_"):
-                    return 400, {"error": "Use a NaN inference key, not a platform token."}
-                if data.get("discover") is True:
-                    try:
-                        models = list(dict.fromkeys((models or []) + discover(kind,key)))
-                    except (ValueError,TypeError,KeyError,AttributeError,OSError,IndexError):
-                        if not models:
-                            return 400, {"error":"Could not fetch models. Check the key or enter model IDs manually."}
-                        warning = "Catalog unavailable. Saved only the model IDs shown."
-                if not isinstance(models, list) or not models or any(
-                    not isinstance(m, str) or not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,150}", m)
-                    or ".." in m or m == key or m.startswith(("sk-", "nan_pat_", "AIza"))
-                    for m in models
-                ):
-                    return 400, {"error": "Enter one valid model ID per line."}
-                accounts[kind] = {"key": key, "models": list(dict.fromkeys(models))}
-            else:
-                raise ValueError()
-        public = {}
-        for provider, entry in accounts.items():
-            if not isinstance(entry, dict) or not isinstance(entry.get("key"), str) or not isinstance(entry.get("models"), list):
-                raise ValueError()
-            public[provider] = {"configured": True, "models": entry["models"]}
-        if body:
-            encoded = json.dumps(accounts, indent=2).encode()
-            if len(encoded) > 512000:
-                return 400, {"error": "Too many saved models. Shorten the model list."}
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-                temp = Path(out.name)
-                try:
-                    out.write(encoded)
-                    out.flush()
-                    os.fsync(out.fileno())
-                    out.close()
-                    os.replace(temp, path)
-                finally:
-                    temp.unlink(missing_ok=True)
-            st = path.stat()
-            revision = f"{st.st_ino}-{st.st_mtime_ns}"
-            if kind == "nan":
-                with usage.lock:
-                    usage.cache.pop(folder, None)
-        return 200, {"accounts": public, "revision": revision, "warning":warning}
-
-
 class Peer:
     def __init__(self, folder, port):
         self.home = folder
@@ -223,13 +100,41 @@ class Peer:
         self.owner = folder / "linked-account"
         self.editor = folder / "studio-account"
         self.remote = folder / "remote-account"
+        self.manager = folder / "connections-account"
+        self.revoked = folder / "revoked-at"
+
+    def granted(self, permission):
+        """Every permission names the account it was given to, so a new link never inherits one."""
+        return (
+            permission.is_file()
+            and self.owner.is_file()
+            and hmac.compare_digest(permission.read_text(), self.owner.read_text())
+        )
+
+    def studio_enabled(self):
+        return self.granted(self.editor)
 
     def remote_enabled(self):
-        return (
-            self.studio_enabled()
-            and self.remote.is_file()
-            and hmac.compare_digest(self.remote.read_text(), self.owner.read_text())
-        )
+        return self.studio_enabled() and self.granted(self.remote)
+
+    def connections_enabled(self):
+        return self.studio_enabled() and self.granted(self.manager)
+
+    def revoke(self, *permissions):
+        for permission in permissions:
+            permission.unlink(missing_ok=True)
+        # Connected apps keep their approval for 90 days. Turning access on again must not revive it.
+        self.revoked.write_text(str(int(time.time() * 1000)))
+
+    def refusal(self, status, action):
+        """Say what the person has to do, because the page or the app shows this text as is."""
+        if status == 403 and action == "studio" and not self.studio_enabled():
+            return "Studio access is off on the computer. Turn it on there with cloud/peer.py --enable-studio."
+        if status == 403 and action in ("remote", "mcp") and not self.remote_enabled():
+            return "Cota Web access is off on the computer. Turn it on there with cloud/peer.py --enable-remote."
+        if status == 401 and action == "mcp" and self.revoked.exists():
+            return "This connection was revoked on the computer. Remove Cota from the app and add it again."
+        return REFUSED[status]
 
     def check(self, ticket):
         if (
@@ -248,13 +153,6 @@ class Peer:
             )
         except (OSError, ValueError):
             return False
-
-    def studio_enabled(self):
-        return (
-            self.editor.is_file()
-            and self.owner.is_file()
-            and hmac.compare_digest(self.editor.read_text(), self.owner.read_text())
-        )
 
     def local(self, path):
         return json.loads(read(self.base + path))
@@ -334,7 +232,11 @@ class Peer:
         if data is None:
             try:
                 data = verify(ticket)
-            except (OSError, ValueError):
+            except HTTPError as exc:
+                return 401 if exc.code in (401, 403) else 503
+            except OSError:
+                return 503
+            except ValueError:
                 return 401
         with self.lock:
             if (
@@ -346,7 +248,7 @@ class Peer:
             if len(self.tickets) < 32:
                 self.tickets[key] = data
             account = data["account"]
-            expected_scope = action if action in ("studio", "remote") else "overview"
+            expected_scope = {"studio": "studio", "remote": "remote", "mcp": "remote"}.get(action, "overview")
             if data.get("scope", "overview") != expected_scope:
                 return 403
             if not self.owner.exists():
@@ -358,11 +260,16 @@ class Peer:
                 return 403
             if action == "studio" and not self.studio_enabled():
                 return 403
-            if action == "remote" and not self.remote_enabled():
+            if action in ("remote", "mcp") and not self.remote_enabled():
                 return 403
+            if (
+                action == "mcp"
+                and self.revoked.exists()
+                and (data.get("approved") or 0) <= int(self.revoked.read_text())
+            ):
+                return 401
             if action == "unlink":
-                self.remote.unlink(missing_ok=True)
-                self.editor.unlink(missing_ok=True)
+                self.revoke(self.manager, self.remote, self.editor)
                 self.owner.unlink()
                 self.tickets.clear()
             return 200
@@ -417,7 +324,19 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def finish(self):
+        super().finish()
+        # Closing with unread bytes resets the connection before the client reads the error.
+        with suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and self.connection.recv(1 << 20):
+                pass
+
     def respond(self, status, payload=None):
+        if payload is None and status >= 400:
+            payload = {"error": "The computer rejected this request."}
         body = b"" if payload is None else json.dumps(payload, allow_nan=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -485,9 +404,9 @@ class Handler(BaseHTTPRequestHandler):
             != "application/json"
         ):
             return self.respond(415, {"error": "Send application/json."})
-        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote")
+        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "mcp")
         if status != 200:
-            return self.respond(status)
+            return self.respond(status, {"error": peer.refusal(status, "mcp")})
         try:
             raw = b"".join(self.body(size)).decode("utf-8")
         except (ValueError, UnicodeDecodeError):
@@ -495,11 +414,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result = peer.mcp(raw)
         except subprocess.TimeoutExpired:
-            return self.respond(504, {"error": "MCP request timed out."})
-        except (OSError, ValueError, KeyError, json.JSONDecodeError):
             return self.respond(
-                503, {"error": "Cota MCP is unavailable on the linked host."}
+                504, {"error": "Cota did not answer in time and may still be working. Check the project before retrying."}
             )
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            return self.respond(503, {"error": CLOSED})
         if result is None:
             return self.respond(202)
         return self.respond(200, result)
@@ -525,34 +444,24 @@ class Handler(BaseHTTPRequestHandler):
         size = int(size)
         if (self.command == "POST") != (size > 0):
             return self.respond(400)
-        limit = (
-            160 * 1024**2 if operation in UPLOADS else 32 * 1024**2 if operation == "upload" else 2_000_000
-        )
-        if size > limit:
+        if size > UPLOADS.get(operation, 32) * 1024**2:
             return self.respond(413, {"error": "File exceeds the Cota upload limit."})
-        status = peer.access(self.headers.get("X-Cota-Ticket", ""), "remote" if remote else "studio")
+        action = "remote" if remote else "studio"
+        status = peer.access(self.headers.get("X-Cota-Ticket", ""), action)
         if status != 200:
-            return self.respond(status)
-        if operation == "colab-account":
-            if size > 4096 or url.query:
+            return self.respond(status, {"error": peer.refusal(status, action)})
+        if operation in ("connections", "colab-account"):
+            if url.query or size > (4096 if operation == "colab-account" else 512_000):
                 return self.respond(400)
-            if usage.config(peer.home).get("manageProviders") is not True:
-                return self.respond(403)
-        if operation == "connections":
-            if size > 512000 or url.query:
-                return self.respond(400)
-            try:
-                status, result = connections(peer.home, b"".join(self.body(size)) if size else None)
-            except (ValueError, KeyError, TypeError, OSError, AttributeError, RecursionError):
-                return self.respond(400, {"error": "Check the connection details and private host configuration."})
-            return self.respond(status, result)
-        if operation in ("usage", "provider-usage"):
-            try:
-                if operation == "provider-usage":
-                    return self.respond(200, usage.provider(peer.home))
-                return self.respond(200, usage.activity(peer.home))
-            except Exception:
-                return self.respond(503, {"error": "Usage data is unavailable on this host."})
+            if not peer.connections_enabled():
+                # Not an access failure of this session, so clients can show the message.
+                return self.respond(
+                    400,
+                    {
+                        "error": "Account management is off for Cota Web. Turn it on at the computer with "
+                        "cloud/peer.py --enable-connections."
+                    },
+                )
         upstream = HTTPConnection("127.0.0.1", peer.port, timeout=300)
         started = False
         try:
@@ -563,9 +472,7 @@ class Handler(BaseHTTPRequestHandler):
                 upstream.putheader("X-Cota", "1")
                 upstream.putheader(
                     "Content-Type",
-                    "application/octet-stream"
-                    if operation in UPLOADS or operation == "upload"
-                    else "application/json",
+                    "application/octet-stream" if operation in UPLOADS else "application/json",
                 )
             upstream.endheaders()
             if size:
@@ -587,11 +494,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 while chunk := result.read(128 * 1024):
                     self.wfile.write(chunk)
+        except ConnectionRefusedError:
+            self.respond(503, {"error": CLOSED})
         except (OSError, HTTPException, ValueError):
             if not started:
                 self.respond(
                     503,
-                    {"error": "Cota on the linked host did not respond. Check the host before resubmitting."},
+                    {"error": "Cota did not finish answering on the computer. Check Activity before you try again."},
                 )
         finally:
             upstream.close()
@@ -621,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404)
             return self.studio(peer, url, True)
         if not peer.trusted(self.headers):
-            return self.respond(403)
+            return self.respond(403, {"error": "This device must use the Tailscale user that owns the computer."})
         if self.command == "OPTIONS":
             return self.respond(204)
         url = urlsplit(self.path)
@@ -651,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(400)
             status = peer.access(self.headers.get("X-Cota-Ticket", ""), action)
             if status != 200:
-                return self.respond(status)
+                return self.respond(status, {"error": peer.refusal(status, action)})
             ids = {k: int(v[0]) for k, v in q.items()}
             if action == "snapshot":
                 return self.respond(200, peer.snapshot(ids.get("project"), ids.get("job")))
@@ -663,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, ValueError):
             return self.respond(400)
         except OSError:
-            return self.respond(503)
+            return self.respond(503, {"error": CLOSED})
 
     do_OPTIONS = do_GET = do_POST = serve
 
@@ -699,15 +608,27 @@ def main():
         action="store_true",
         help="Allow the currently linked account to use the full studio.",
     )
-    actions.add_argument("--disable-studio", action="store_true", help="Make this host read-only again.")
+    actions.add_argument(
+        "--disable-studio",
+        action="store_true",
+        help="Make this computer read-only again and revoke every connected app.",
+    )
     actions.add_argument(
         "--enable-remote",
         action="store_true",
-        help="Allow Cometa access via a configured private Worker binding.",
+        help="Allow Cota Web access through the private Worker binding.",
     )
-    actions.add_argument("--disable-remote", action="store_true", help="Disable Cometa remote access.")
-    actions.add_argument("--enable-connections", action="store_true", help="Allow the linked editor to manage AI and Colab accounts.")
-    actions.add_argument("--disable-connections", action="store_true")
+    actions.add_argument(
+        "--disable-remote", action="store_true", help="Turn Cota Web access off and revoke every connected app."
+    )
+    actions.add_argument(
+        "--enable-connections",
+        action="store_true",
+        help="Allow the linked editor to manage AI and Colab accounts.",
+    )
+    actions.add_argument(
+        "--disable-connections", action="store_true", help="Manage AI and Colab accounts only on this computer."
+    )
     parser.add_argument("--tailscale", default="tailscale")
     parser.add_argument("--port", type=int, default=4918, help="Local Cota HTTP port")
     args = parser.parse_args()
@@ -716,25 +637,17 @@ def main():
         return setup(args.data, args.tailscale)
     if args.enable_connections or args.disable_connections:
         peer = Peer(args.data, args.port)
-        if args.enable_connections and not peer.studio_enabled():
+        if args.disable_connections:
+            peer.manager.unlink(missing_ok=True)
+        elif peer.studio_enabled():
+            peer.manager.write_text(peer.owner.read_text())
+        else:
             raise SystemExit("Link your Cometa account and enable studio access first.")
-        file = args.data / "usage.json"
-        if file.is_symlink():
-            raise SystemExit("Use a regular configuration file.")
-        settings = usage.config(args.data) if file.exists() else {}
-        providers = Path.home() / "Library/Application Support/Cota/providers.json"
-        providers.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        settings.setdefault("providers", str(providers))
-        settings.setdefault("database", str(Path(__file__).resolve().parents[1]/"data/cota.sqlite"))
-        settings["manageProviders"] = args.enable_connections
-        with tempfile.NamedTemporaryFile(dir=args.data, mode="w", delete=False) as out:
-            json.dump(settings,out)
-        os.replace(out.name,file)
         return
     if args.enable_remote or args.disable_remote:
         peer = Peer(args.data, args.port)
         if args.disable_remote:
-            peer.remote.unlink(missing_ok=True)
+            peer.revoke(peer.remote)
         elif peer.studio_enabled():
             peer.remote.write_text(peer.owner.read_text())
         else:
@@ -743,9 +656,7 @@ def main():
     if args.enable_studio or args.disable_studio:
         peer = Peer(args.data, args.port)
         if args.disable_studio:
-            peer.remote.unlink(missing_ok=True)
-            peer.editor.unlink(missing_ok=True)
-            return
+            return peer.revoke(peer.manager, peer.remote, peer.editor)
         if not peer.owner.exists():
             raise SystemExit("Link your Cometa account first.")
         with peer.lock:

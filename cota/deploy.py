@@ -14,7 +14,7 @@ import tempfile
 import time
 import zipfile
 
-from .store import require
+from .store import Invalid, require
 
 
 def schedule(queue, pid, args):
@@ -48,7 +48,7 @@ def schedule(queue, pid, args):
     if fmt == "engine":
         import torch
 
-        require(torch.cuda.is_available(), "TensorRT needs an NVIDIA GPU and TensorRT on the host.")
+        require(torch.cuda.is_available(), "TensorRT needs an NVIDIA GPU and TensorRT on the computer running Cota.")
     if fmt == "coreml":
         require(sys.platform == "darwin", "Core ML export requires macOS.")
     return dict(
@@ -76,9 +76,12 @@ def status(ws, pid, job):
     result = dict(row)
     if row["status"] == "done":
         root = location(ws, row["id"])
-        result["manifest"] = json.loads((root / "manifest.json").read_text())
-        if row["kind"] == "export":
-            result["bytes"] = (root / "model.zip").stat().st_size
+        try:
+            result["manifest"] = json.loads((root / "manifest.json").read_text())
+            if row["kind"] == "export":
+                result["bytes"] = (root / "model.zip").stat().st_size
+        except FileNotFoundError:
+            raise Invalid(f"The files of job #{job} are no longer in runs/{job}.") from None
     return result
 
 
@@ -181,10 +184,6 @@ def package(folder, params):
                 bundle.write(file, file.relative_to(folder))
 
 
-if __name__ == "__main__":
-    package(Path(sys.argv[1]), json.loads(sys.argv[2]))
-
-
 def inference(queue, pid, args):
     """One warm detector per host. Use the existing authenticated service and no additional port."""
     from .providers import normalize, predictor
@@ -221,3 +220,7 @@ def inference(queue, pid, args):
             boxes=boxes,
             latencyMs=round((time.perf_counter() - start) * 1000, 2),
         )
+
+
+if __name__ == "__main__":
+    package(Path(sys.argv[1]), json.loads(sys.argv[2]))

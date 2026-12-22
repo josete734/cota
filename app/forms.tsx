@@ -1,40 +1,59 @@
-import { ArrowRight, Check, Cloud, Cpu, Keyboard, Plus, Scan, Search, Trash2, Upload, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, Cloud, Cpu, Plus, Scan, Search, Trash2, Upload, X } from "lucide-react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { buildPackage, ColabSteps } from "./colab";
 import {
   api,
   type Config,
-  type Detail,
+  computerName,
   datasetFile,
+  devices,
   initial,
+  kinds,
   type Listing,
+  modKey,
   type Photo,
   type Project,
   type ProviderAccount,
   planPartitions,
+  plural,
   type Split,
+  splits,
 } from "./domain";
 import type { Preferences } from "./preferences";
 import { download } from "./zip";
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const heading = useId();
+  // Closing before the dialog leaves the page returns the focus to the button that opened it.
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     dialog.showModal();
+    // The browser focuses Close, the first button. A field is the useful place to start.
+    dialog.querySelector<HTMLElement>("[data-focus]")?.focus();
     return () => dialog.close();
   }, []);
   return (
     <dialog
       ref={ref}
+      aria-labelledby={heading}
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
     >
       <header className="row">
-        <h2>{title}</h2>
+        <h2 id={heading}>{title}</h2>
         <button type="button" title="Close" onClick={close}>
           <X />
         </button>
@@ -42,6 +61,49 @@ export function Modal({ title, children, close }: { title: string; children: Rea
       {children}
     </dialog>
   );
+}
+type Question = { title: string; text: string; action: string; danger?: boolean };
+export const Ask = createContext<(question: Question) => Promise<boolean>>(async () => false);
+export function useAsk() {
+  const [asked, set] = useState<Question & { answer: (accepted: boolean) => void }>();
+  const ask = useCallback(
+    (question: Question) =>
+      new Promise<boolean>((resolve) => {
+        set({
+          ...question,
+          answer: (accepted) => {
+            set(undefined);
+            resolve(accepted);
+          },
+        });
+      }),
+    [],
+  );
+  const dialog = asked && (
+    <Modal title={asked.title} close={() => asked.answer(false)}>
+      <p>{asked.text}</p>
+      <div className="row wrap">
+        <div className="grow" />
+        <button
+          type="button"
+          className="outline"
+          data-focus={asked.danger || undefined}
+          onClick={() => asked.answer(false)}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={asked.danger ? "primary danger" : "primary"}
+          data-focus={!asked.danger || undefined}
+          onClick={() => asked.answer(true)}
+        >
+          {asked.action}
+        </button>
+      </div>
+    </Modal>
+  );
+  return { ask, dialog };
 }
 type Feedback = { finish: (id?: number) => void; report: (message: string) => void };
 export type CommandAction = { id: string; title: string; detail?: string; run: () => void };
@@ -54,25 +116,28 @@ export function CommandMenu({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => inputRef.current?.focus(), []);
   const normalized = query.trim().toLocaleLowerCase();
   const visible = actions.filter((action) =>
     `${action.title} ${action.detail || ""}`.toLocaleLowerCase().includes(normalized),
   );
   const selected = Math.min(active, Math.max(0, visible.length - 1));
+  const option = (index: number) => visible[index] && `command-${visible[index].id}`;
   function move(offset: number) {
-    if (visible.length) setActive((selected + offset + visible.length) % visible.length);
+    if (!visible.length) return;
+    const index = (selected + offset + visible.length) % visible.length;
+    setActive(index);
+    document.getElementById(option(index))?.scrollIntoView({ block: "nearest" });
   }
   return (
     <div className="commandMenu">
       <div className="find commandSearch">
         <Search />
         <input
-          ref={inputRef}
+          data-focus
           role="combobox"
           aria-expanded="true"
           aria-controls="command-results"
+          aria-activedescendant={option(selected)}
           aria-label="Search tools or commands"
           placeholder="What would you like to do?"
           value={query}
@@ -98,6 +163,7 @@ export function CommandMenu({
           <button
             type="button"
             role="option"
+            id={option(index)}
             aria-selected={index === selected}
             className={index === selected ? "active" : ""}
             key={action.id}
@@ -120,43 +186,39 @@ export function CommandMenu({
           </div>
         )}
       </div>
-      <small className="commandHint">Enter to run · Esc to close · ⌘K to reopen</small>
+      <small className="commandHint">Enter to run · Esc to close · {modKey()}K to reopen</small>
     </div>
   );
 }
-const shortcutGroups = [
+const shortcutGroups = (mod: string) => [
   {
     title: "Anywhere in Cota",
     rows: [
-      ["⌘ / Ctrl + K", "Find tools and commands"],
-      ["?", "Open this guide"],
+      [`${mod}K`, "Find tools and commands"],
+      ["?", "Show keyboard shortcuts"],
       ["Esc", "Close the dialog or deselect a box"],
     ],
   },
   {
     title: "In the editor",
     rows: [
-      ["← / →", "Previous or next image"],
-      ["← / → with a box selected", "Move 1 px · Hold Shift for 10 px"],
+      ["← →", "Previous or next image"],
+      ["← ↑ → ↓", "Move the selected box 1 px · Hold Shift for 10 px"],
       ["B", "Draw a box"],
       ["1–9", "Set the class for the selected box or the next one"],
-      ["⌘ / Ctrl + D", "Duplicate the selected box"],
-      ["Delete / Backspace", "Delete the selected box"],
+      [`${mod}D`, "Duplicate the selected box"],
+      ["Delete", "Delete the selected box"],
       ["H", "Show or hide suggestions"],
       ["Enter", "Approve and next"],
-      ["⌘ / Ctrl + S", "Save draft"],
-      ["⌘ / Ctrl + Z", "Undo · Hold Shift to redo"],
+      [`${mod}S`, "Save draft"],
+      [`${mod}Z`, "Undo · Hold Shift to redo"],
     ],
   },
 ];
 export function ShortcutGuide() {
   return (
     <div className="shortcutGuide">
-      <div className="shortcutIntro">
-        <Keyboard />
-        <p>Use Ctrl instead of ⌘ on Windows and Linux.</p>
-      </div>
-      {shortcutGroups.map((group) => (
+      {shortcutGroups(modKey()).map((group) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
           {group.rows.map(([key, description]) => (
@@ -171,36 +233,72 @@ export function ShortcutGuide() {
     </div>
   );
 }
-const goals = [
-  ["Blank project", "Define your own classes and workflow.", ""],
-  ["Wildlife surveys", "Count animals in camera-trap images.", "Deer\nFox\nWild boar"],
-  ["Drone mapping", "Find tree crowns in aerial imagery.", "Pine\nSpruce\nBroadleaf"],
-  ["Traffic monitoring", "Locate people and vehicles.", "Person\nCar\nTruck\nBicycle"],
-  ["Quality inspection", "Mark visible defects for review.", "Scratch\nCrack\nDent"],
-  ["Existing dataset", "Bring labeled images from YOLO or COCO.", ""],
+export const sources = [
+  ["upload", "Import images"],
+  ["library", "Browse image library"],
+  ["zip", "Import labeled ZIP"],
+  ["video", "Extract video frames"],
+  ["drone", "Import an orthophoto"],
+  ["blank", "Add images later"],
+] as const;
+export type Source = (typeof sources)[number][0];
+const goals: { title: string; hint: string; labels: string; source: Source; advice: string }[] = [
+  {
+    title: "Blank project",
+    hint: "Define your own classes and workflow.",
+    labels: "",
+    source: "blank",
+    advice: "",
+  },
+  {
+    title: "Wildlife surveys",
+    hint: "Count animals in camera-trap images.",
+    labels: "Deer\nFox\nWild boar",
+    source: "upload",
+    advice: "Keep frames from one camera event together. ",
+  },
+  {
+    title: "Drone mapping",
+    hint: "Find tree crowns in aerial imagery.",
+    labels: "Pine\nSpruce\nBroadleaf",
+    source: "drone",
+    advice: "Tile each flight separately to prevent overlap across splits. ",
+  },
+  {
+    title: "Traffic monitoring",
+    hint: "Locate people and vehicles.",
+    labels: "Person\nCar\nTruck\nBicycle",
+    source: "upload",
+    advice: "Keep adjacent frames in one split. ",
+  },
+  {
+    title: "Quality inspection",
+    hint: "Mark visible defects for review.",
+    labels: "Scratch\nCrack\nDent",
+    source: "upload",
+    advice: "Include clean examples and review them as negatives. ",
+  },
+  {
+    title: "Existing dataset",
+    hint: "Bring labeled images from YOLO or COCO.",
+    labels: "",
+    source: "zip",
+    advice: "",
+  },
 ];
-export function ProjectSetup({
-  finish,
-  report,
-  start,
-}: Feedback & { start: (source: "upload" | "library" | "zip" | "studio" | "blank") => void }) {
-  const [step, go] = useState(0),
-    [goal, pick] = useState(0),
-    [name, setName] = useState(""),
-    [labels, setLabels] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [source, choose] = useState<Parameters<typeof start>[0]>("upload");
-  const classes = labels
+const classList = (text: string) =>
+  text
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const paths = [
-    ["upload", "Upload images"],
-    ["library", "Browse image library"],
-    ["zip", "Import labeled ZIP"],
-    ["studio", "Open video or drone tools"],
-    ["blank", "Add images later"],
-  ] as const;
+export function ProjectSetup({ finish, report, start }: Feedback & { start: (source: Source) => void }) {
+  const [step, go] = useState(0),
+    [goal, pick] = useState(goals[0]),
+    [name, setName] = useState(""),
+    [labels, setLabels] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [source, choose] = useState<Source>("upload");
+  const classes = classList(labels);
   return (
     <form
       className="setupWizard"
@@ -234,27 +332,27 @@ export function ProjectSetup({
         <>
           <h3>What do you want to detect?</h3>
           <div className="goalGrid">
-            {goals.map(([title, hint, defaults], i) => (
+            {goals.map((option) => (
               <button
                 type="button"
-                key={title}
+                key={option.title}
                 onClick={() => {
-                  pick(i);
-                  setName(i && i !== 5 ? title : "");
-                  setLabels(defaults);
-                  choose(i === 5 ? "zip" : i === 2 ? "studio" : i === 0 ? "blank" : "upload");
+                  pick(option);
+                  setName(option.labels && option.title);
+                  setLabels(option.labels);
+                  choose(option.source);
                   go(1);
                 }}
               >
-                <b>{title}</b>
-                <small>{hint}</small>
+                <b>{option.title}</b>
+                <small>{option.hint}</small>
               </button>
             ))}
           </div>
         </>
       ) : step === 1 ? (
         <>
-          <h3>{goals[goal][0]}</h3>
+          <h3>{goal.title}</h3>
           <label>
             Project name
             <input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
@@ -270,7 +368,7 @@ export function ProjectSetup({
             />
           </label>
           <small>
-            {goal === 5
+            {goal.source === "zip"
               ? "Match the order of the class IDs in your dataset."
               : "Use one class per line. Add aliases with =, for example Vehicle=car=truck."}
           </small>
@@ -281,8 +379,8 @@ export function ProjectSetup({
           <small>{classes.join(" · ")}</small>
           <label>
             Where will your images come from?
-            <select value={source} onChange={(e) => choose(e.target.value as typeof source)}>
-              {paths.map(([id, text]) => (
+            <select value={source} onChange={(e) => choose(e.target.value as Source)}>
+              {sources.map(([id, text]) => (
                 <option key={id} value={id}>
                   {text}
                 </option>
@@ -290,15 +388,7 @@ export function ProjectSetup({
             </select>
           </label>
           <p>
-            {goal === 2
-              ? "Tile each flight separately to prevent overlap across splits. "
-              : goal === 4
-                ? "Include clean examples and review them as negatives. "
-                : goal === 1
-                  ? "Keep frames from one camera event together. "
-                  : goal === 3
-                    ? "Keep adjacent frames in one split. "
-                    : ""}
+            {goal.advice}
             Use Project guide to label, review, split, train and evaluate. Creating a project starts no paid
             jobs.
           </p>
@@ -325,70 +415,55 @@ export function ProjectSetup({
   );
 }
 
-export function ProjectForm({ project, finish, report }: Feedback & { project?: Project }) {
-  const [name, setName] = useState(project?.name ?? "");
-  const [labels, setLabels] = useState(project?.labels.join("\n") ?? "");
+export function ClassesForm({ project, finish, report }: Feedback & { project: Project }) {
+  const [labels, setLabels] = useState(project.labels.join("\n"));
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        const classes = labels
-          .split(/[\n,]/)
-          .map((s) => s.trim())
-          .filter(Boolean);
         try {
-          const result = await api<{ id?: number }>(project ? "labels" : "project", {
-            name,
-            labels: classes,
-            project: project?.id,
-          });
-          finish(result.id ?? project?.id);
+          await api("labels", { labels: classList(labels), project: project.id });
+          finish(project.id);
         } catch (e) {
           report((e as Error).message);
         }
       }}
     >
-      {!project && (
-        <label>
-          Project name
-          <input
-            required
-            maxLength={80}
-            placeholder="Forest wildlife"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-      )}
       <label>
         Classes
-        <textarea
-          rows={5}
-          value={labels}
-          required
-          onChange={(e) => setLabels(e.target.value)}
-          placeholder={"Pedestrian=person\nVehicle=car\nDog"}
-        />
+        <textarea rows={5} value={labels} required onChange={(e) => setLabels(e.target.value)} />
       </label>
       <p>One class per line. Use = to add model aliases, for example Vehicle=car=truck.</p>
-      {project && <p>Keep existing names and their order. You can edit aliases and append new classes.</p>}
+      <p>Keep existing names and their order. You can edit aliases and append new classes.</p>
       <button className="primary" type="submit">
-        {project ? "Save classes" : "Create project"}
+        Save classes
         <ArrowRight />
       </button>
     </form>
   );
 }
 
-export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) {
+export function ImportForm({
+  pid,
+  finish,
+  report,
+  refresh,
+}: Feedback & { pid: number; refresh: () => void }) {
   const [batch, setBatch] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [progress, setProgress] = useState<number>();
   const [result, setResult] = useState("");
+  const [failures, setFailures] = useState<string[]>([]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   async function upload() {
-    let duplicates = 0,
-      errors = 0,
-      last = "";
+    let duplicates = 0;
+    const failed: string[] = [];
     setProgress(0);
     for (const [i, file] of files.entries()) {
       try {
@@ -396,15 +471,19 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
         const row = await api<{ duplicate: boolean }>(`upload?${query}`, file);
         if (row.duplicate) duplicates++;
       } catch (e) {
-        errors++;
-        last = `${file.name} · ${(e as Error).message}`;
+        failed.push(`${file.name} · ${(e as Error).message}`);
       }
-      setProgress(i + 1);
+      if (live.current) setProgress(i + 1);
     }
-    if (duplicates || errors) {
+    if (!live.current) {
+      refresh();
+      return;
+    }
+    if (duplicates || failed.length) {
       setResult(
-        `${files.length - duplicates - errors} added · ${duplicates} duplicates · ${errors} failed. ${last}`,
+        `${plural(files.length - duplicates - failed.length, "image")} added · ${plural(duplicates, "duplicate")} skipped · ${failed.length} failed`,
       );
+      setFailures(failed);
       report("");
     } else finish();
   }
@@ -412,11 +491,7 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
     <div className="form">
       <label className="drop">
         <Upload size={24} />
-        {files.length === 1
-          ? "1 image selected"
-          : files.length
-            ? `${files.length} images selected`
-            : "Choose images"}
+        {files.length ? `${plural(files.length, "image")} selected` : "Choose images"}
         <input
           type="file"
           multiple
@@ -439,7 +514,14 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
       <p>Images in the same group stay in one split. Leave blank to split each image independently.</p>
       {result ? (
         <>
-          <p>{result}</p>
+          <p role="status">{result}</p>
+          {!!failures.length && (
+            <ul className="failures">
+              {failures.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          )}
           <button type="button" className="primary" onClick={() => finish()}>
             Done
           </button>
@@ -458,17 +540,8 @@ export function ImportForm({ pid, finish, report }: Feedback & { pid: number }) 
   );
 }
 
-const kinds = {
-  yolo: "Local YOLO",
-  qdivzero: "QDivZero",
-  nan: "NaN",
-  openai: "OpenAI",
-  gemini: "Google Gemini",
-  anthropic: "Anthropic",
-  compatible: "OpenAI compatible",
-  detector: "HTTP detector",
-};
-const visionModels = {
+const visionModels: Partial<Record<Config["kind"], [string, string][]>> &
+  Record<"qdivzero" | "nan", [string, string][]> = {
   qdivzero: [
     ["unlimited:qwen/qwen-3.8-27b", "Qwen 3.8 27B · Unlimited"],
     ["unlimited:qwen/qwen3.6-35b", "Qwen 3.6 35B · Unlimited"],
@@ -491,9 +564,9 @@ export const examples = {
   yolo: "yolo26n.pt",
   qdivzero: visionModels.qdivzero[0][0],
   nan: visionModels.nan[0][0],
-  openai: "gpt-4.1-mini",
-  anthropic: "claude-sonnet-4-5",
-  gemini: "gemini-2.5-flash",
+  openai: "gpt-6.1-terra",
+  anthropic: "claude-sonnet-5-6",
+  gemini: "gemini-3.8-flash",
   compatible: "gemma3",
   detector: "my-detector",
 };
@@ -507,7 +580,7 @@ function VisionModel({
   change: (id: string) => void;
 }) {
   const { kind, model } = config;
-  const base = kind === "qdivzero" || kind === "nan" ? visionModels[kind] : undefined;
+  const base = visionModels[kind];
   const choices = models?.length ? models.map((id) => [id, base?.find((v) => v[0] === id)?.[1] || id]) : base;
   const selected = choices?.find(([id]) => id === model);
   return (
@@ -540,7 +613,9 @@ function VisionModel({
           />
         </label>
       )}
-      {models?.length && <small>{models.length} account models · Check image support before running.</small>}
+      {!!models?.length && (
+        <small>{plural(models.length, "account model")} · Check image support before running.</small>
+      )}
       {(kind === "qdivzero" || kind === "nan") && (
         <small>
           {kind === "nan"
@@ -559,7 +634,6 @@ function VisionModel({
   );
 }
 export function Models({
-  cloud,
   configs,
   setConfigs,
   listing,
@@ -567,11 +641,10 @@ export function Models({
   hasPhoto,
   accounts = {},
 }: {
-  cloud: boolean;
   configs: Config[];
   setConfigs: (cfg: Config[]) => void;
   listing: Listing;
-  start: (scope: string, relayCount: number) => Promise<void>;
+  start: (scope: string) => Promise<void>;
   hasPhoto: boolean;
   accounts?: Partial<Record<Config["kind"], ProviderAccount>>;
 }) {
@@ -579,42 +652,33 @@ export function Models({
   const [busy, setBusy] = useState(false);
   const enabled = configs.filter((c) => c.enabled);
   const external = enabled.filter((c) => c.kind !== "yolo");
-  const relays = cloud ? enabled.filter((c) => c.kind === "qdivzero").length : 0;
-  const [authorizedCount, authorize] = useState(0);
   const count =
     scope === "current"
       ? Number(hasPhoto)
       : scope === "all"
         ? listing.images.length
         : listing.images.filter((i) => !i.reviewed).length;
-  function changeConfigs(next: Config[]) {
-    authorize(0);
-    setConfigs(next);
-  }
   function update(id: string, patch: Partial<Config>) {
-    changeConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    setConfigs(configs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }
   function managed(config: Config) {
     const account = accounts[config.kind];
     return !!account?.configured && account.models.includes(config.model);
   }
   function addAccount(kind: Config["kind"]) {
-    const account = accounts[kind];
-    if (!account?.configured) return;
-    changeConfigs([
-      ...configs,
-      { ...initial, id: crypto.randomUUID(), kind, model: account.models[0], key: "" },
-    ]);
+    const models = accounts[kind]?.models ?? [];
+    // Account catalogs start with whatever the provider lists first, often a text-only model.
+    const known = [examples[kind], ...(visionModels[kind] ?? []).map(([id]) => id)];
+    const model = known.find((id) => models.includes(id)) ?? models[0] ?? examples[kind];
+    setConfigs([...configs, { ...initial, id: crypto.randomUUID(), kind, model }]);
   }
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (relays && authorizedCount !== count) return;
-        authorize(0);
         setBusy(true);
         try {
-          await start(scope, relays ? authorizedCount : 0);
+          await start(scope);
         } finally {
           setBusy(false);
         }
@@ -644,19 +708,17 @@ export function Models({
                 });
               }}
             >
-              {Object.entries(kinds)
-                .filter(([k]) => !cloud || ["gemini", "openai", "anthropic", "nan", "qdivzero"].includes(k))
-                .map(([v, n]) => (
-                  <option key={v} value={v}>
-                    {n}
-                  </option>
-                ))}
+              {Object.entries(kinds).map(([v, n]) => (
+                <option key={v} value={v}>
+                  {n}
+                </option>
+              ))}
             </select>
             {configs.length > 1 && (
               <button
                 type="button"
                 title="Remove connection"
-                onClick={() => changeConfigs(configs.filter((x) => x.id !== c.id))}
+                onClick={() => setConfigs(configs.filter((x) => x.id !== c.id))}
               >
                 <Trash2 />
               </button>
@@ -668,7 +730,7 @@ export function Models({
                 <label>
                   Weights
                   <select value={c.model} onChange={(e) => update(c.id, { model: e.target.value })}>
-                    {listing.models.map((m) => (
+                    {[...new Set([c.model, ...listing.models])].map((m) => (
                       <option key={m}>{m}</option>
                     ))}
                   </select>
@@ -715,12 +777,12 @@ export function Models({
                     required={!managed(c) && !["compatible", "detector"].includes(c.kind)}
                     value={c.key}
                     onChange={(e) => update(c.id, { key: e.target.value })}
-                    placeholder={managed(c) ? "Leave blank to use the host account" : "In memory only"}
+                    placeholder={managed(c) ? "Leave blank to use the saved key" : "Kept until you reload"}
                   />
                 </label>
                 {managed(c) && (
                   <small className="accountReady">
-                    <Check /> Account configured on this host. The saved key stays on the server.
+                    <Check /> Connected on {computerName()}. The saved key stays there.
                   </small>
                 )}
               </>
@@ -745,7 +807,7 @@ export function Models({
             type="button"
             className="outline"
             onClick={() =>
-              changeConfigs([
+              setConfigs([
                 ...configs,
                 { ...initial, id: crypto.randomUUID(), kind: "openai", model: examples.openai },
               ])
@@ -758,60 +820,22 @@ export function Models({
       )}
       <label>
         Process
-        <select
-          value={scope}
-          onChange={(e) => {
-            authorize(0);
-            setScope(e.target.value);
-          }}
-        >
+        <select value={scope} onChange={(e) => setScope(e.target.value)}>
           {hasPhoto && <option value="current">Current image</option>}
           <option value="pending">All pending images</option>
           <option value="all">Entire project</option>
         </select>
       </label>
-      {relays > 0 ? (
-        <section className="relayNotice">
-          <strong>
-            <Cloud />
-            QDivZero via Cloudflare
-          </strong>
-          <p>
-            The relay forwards a copy of each image, the classes and your API key to QDivZero. The provider
-            may charge for each request.
-          </p>
-          {external.length > relays && (
-            <p>Other providers receive images and classes directly from this browser.</p>
-          )}
-          <label className="consent">
-            <input
-              type="checkbox"
-              required
-              disabled={!count || busy}
-              checked={count > 0 && authorizedCount === count}
-              onChange={(e) => authorize(e.target.checked ? count : 0)}
-            />
-            I authorize sending {count} {count === 1 ? "image" : "images"} · {count * relays}{" "}
-            {count * relays === 1 ? "request" : "requests"} to QDivZero
-          </label>
-          <small>The local service connects directly to QDivZero.</small>
-        </section>
-      ) : (
-        external.length > 0 && (
-          <p className="warning">
-            Selected services receive copies of your images and class names.{" "}
-            {cloud ? "This browser connects directly. Use a restricted key." : ""} Charges may apply.
-            Reloading clears manual keys.
-          </p>
-        )
+      {external.length > 0 && (
+        <p className="warning">
+          These services receive copies of your images and class names. Charges may apply. Keys typed here are
+          cleared when you reload.
+        </p>
       )}
-      <button
-        className="primary"
-        disabled={busy || !enabled.length || !count || (relays > 0 && authorizedCount !== count)}
-        type="submit"
-      >
+      <button className="primary" disabled={busy || !enabled.length || !count} type="submit">
         <Scan />
-        Auto-label · {count} × {enabled.length}
+        Auto-label {plural(count, "image")}
+        {enabled.length > 1 && ` with ${enabled.length} models`}
       </button>
     </form>
   );
@@ -824,46 +848,32 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
   const valid =
     ratios.train > 0 && ratios.val > 0 && ratios.test >= 0 && ratios.train + ratios.val + ratios.test === 100;
   const plan = valid && approved.length ? planPartitions(approved, ratios) : undefined;
-  const changed = plan
-    ? approved.filter((image) => plan.assignments.get(image.id) !== image.split).length
-    : 0;
+  const moves = approved.flatMap((image) => {
+    const split = plan?.assignments.get(image.id);
+    return split && split !== image.split ? [{ id: image.id, version: image.version, split }] : [];
+  });
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!plan) return;
         setBusy(true);
-        let completed = 0;
         try {
-          for (const image of approved) {
-            const split = plan.assignments.get(image.id);
-            if (!split || split === image.split) continue;
-            const detail = await api<Detail>(`detail?id=${image.id}`);
-            await api("review", {
-              id: image.id,
-              version: detail.image.version,
-              boxes: detail.image.boxes,
-              reviewed: true,
-              split,
-            });
-            completed++;
-          }
+          await api("studio", { project: pid, action: "assign_split", confirm: true, images: moves });
           finish(pid);
         } catch (e) {
-          report(`${completed} images updated before the error. ${(e as Error).message}`);
-        } finally {
+          report((e as Error).message);
           setBusy(false);
         }
       }}
     >
       <p>
-        Split the <strong>{approved.length} approved images</strong> using a repeatable rule. Groups stay
-        together. Boxes, classes and review status stay the same.
+        Split the <strong>{plural(approved.length, "approved image")}</strong> using a repeatable rule. Groups
+        stay together. Boxes, classes and review status stay the same.
       </p>
       <div className="partitionInputs">
         {(["train", "val", "test"] as const).map((split) => (
           <label key={split}>
-            {split === "train" ? "Training" : split === "val" ? "Validation" : "Test"} · %
+            {splits[split]} · %
             <input
               type="number"
               min={split === "test" ? 0 : 1}
@@ -882,12 +892,12 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
             <strong>Preview</strong>
             <div className="grow" />
             <small>
-              {plan.groups} groups · {changed} changes
+              {plural(plan.groups, "group")} · {plural(moves.length, "change")}
             </small>
           </div>
           {(["train", "val", "test"] as const).map((split) => (
             <div className="row" key={split}>
-              <span>{split === "train" ? "Training" : split === "val" ? "Validation" : "Test"}</span>
+              <span>{splits[split]}</span>
               <div className="grow" />
               <strong>{plan.counts[split]}</strong>
               <small>{Math.round((plan.counts[split] / approved.length) * 100)}%</small>
@@ -895,10 +905,18 @@ export function PartitionForm({ pid, images, finish, report }: Feedback & { pid:
           ))}
         </div>
       )}
-      <small>Pending images keep their split unless their group moves. Check the preview first.</small>
-      <button className="primary" disabled={!plan || !changed || busy} type="submit">
+      <small>
+        Pending images keep their split unless their group moves. Studio → Versions keeps the current split.
+      </small>
+      <button className="primary" disabled={!moves.length || busy} type="submit">
         <Check />
-        {busy ? "Applying split…" : changed ? `Update ${changed} images` : "Splits already match"}
+        {busy
+          ? "Applying split…"
+          : moves.length
+            ? `Move ${plural(moves.length, "image")}`
+            : approved.length
+              ? "Splits already match"
+              : "Approve images first"}
       </button>
     </form>
   );
@@ -940,13 +958,20 @@ export function Training({
   finish,
   report,
   prefs,
-  cloud,
   colabCli,
-}: Feedback & { pid: number; listing: Listing; prefs: Preferences; cloud: boolean; colabCli?: boolean }) {
+  available = ["cpu"],
+}: Feedback & {
+  pid: number;
+  listing: Listing;
+  prefs: Preferences;
+  colabCli?: boolean;
+  available?: string[];
+}) {
+  const local = available.includes(prefs.device) ? prefs.device : "cpu";
   const [model, setModel] = useState("yolo26n.pt"),
     [epochs, setEpochs] = useState(prefs.epochs),
     [size, setSize] = useState(prefs.size),
-    [device, setDevice] = useState(prefs.device);
+    [device, setDevice] = useState(prefs.device === "colab" ? "colab" : local);
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState({
     batch: prefs.batch,
@@ -960,7 +985,7 @@ export function Training({
   const colab = device === "colab";
   const [delivery, setDelivery] = useState("notebook");
   const [consent, setConsent] = useState(false);
-  const direct = colab && !cloud && colabCli && delivery !== "notebook";
+  const direct = colab && colabCli && delivery !== "notebook";
   const [access, setAccess] = useState("checking");
   useEffect(() => {
     if (!direct) return;
@@ -977,7 +1002,8 @@ export function Training({
       active = false;
     };
   }, [direct]);
-  const valid = listing.images.filter((i) => i.reviewed && i.count);
+  const approved = listing.images.filter((i) => i.reviewed);
+  const valid = approved.filter((i) => i.count);
   const ready = ["train", "val"].every((s) => valid.some((i) => i.split === s));
   if (prepared)
     return (
@@ -1033,6 +1059,12 @@ export function Training({
             <button
               type="button"
               className="preset"
+              aria-pressed={
+                epochs === preset.epochs &&
+                size === preset.size &&
+                options.batch === preset.batch &&
+                options.patience === preset.patience
+              }
               key={preset.id}
               onClick={() => {
                 setEpochs(preset.epochs);
@@ -1050,20 +1082,18 @@ export function Training({
         </div>
       </fieldset>
       <div className="radios">
-        {!cloud && (
-          <button
-            type="button"
-            className="outline"
-            aria-pressed={!colab}
-            onClick={() => {
-              setConsent(false);
-              setDevice(prefs.device === "colab" ? "cpu" : prefs.device);
-            }}
-          >
-            <Cpu />
-            This computer
-          </button>
-        )}
+        <button
+          type="button"
+          className="outline"
+          aria-pressed={!colab}
+          onClick={() => {
+            setConsent(false);
+            setDevice(local);
+          }}
+        >
+          <Cpu />
+          On {computerName()}
+        </button>
         <button
           type="button"
           className="outline"
@@ -1074,10 +1104,10 @@ export function Training({
           }}
         >
           <Cloud />
-          Google Colab
+          On Google Colab
         </button>
       </div>
-      {colab && !cloud && colabCli && (
+      {colab && colabCli && (
         <label>
           Connection method
           <select
@@ -1088,9 +1118,12 @@ export function Training({
               setConsent(false);
             }}
           >
-            <option value="notebook">Google notebook · manual ZIP</option>
-            <option value="colab-cpu">From Cota · Colab CPU</option>
-            <option value="colab-t4">From Cota · NVIDIA T4 GPU</option>
+            <option value="notebook">Google notebook · Upload a ZIP</option>
+            {["colab-cpu", "colab-t4"].map((id) => (
+              <option key={id} value={id}>
+                {devices[id]}
+              </option>
+            ))}
           </select>
         </label>
       )}
@@ -1115,7 +1148,7 @@ export function Training({
             : "Cota saves a snapshot of approved images. Later edits apply to your next run."}
         </p>
       )}
-      {colab && (cloud || !colabCli) && (
+      {colab && !colabCli && (
         <small>
           For direct training, connect Google Colab in Settings → Connections using the{" "}
           <a target="_blank" rel="noreferrer" href="https://github.com/googlecolab/google-colab-cli">
@@ -1171,9 +1204,11 @@ export function Training({
         <label>
           Device
           <select value={device} onChange={(e) => setDevice(e.target.value)}>
-            <option value="cpu">CPU</option>
-            <option value="mps">Apple Silicon · MPS</option>
-            <option value="0">NVIDIA · CUDA 0</option>
+            {available.map((id) => (
+              <option key={id} value={id}>
+                {devices[id]}
+              </option>
+            ))}
           </select>
         </label>
       )}
@@ -1223,21 +1258,21 @@ export function Training({
       </small>
       <div className="trainingData">
         {(["train", "val", "test"] as const).map((split) => {
-          const count = valid.filter((i) => i.split === split);
-          const boxes = count.reduce((n, image) => n + image.count, 0);
+          const images = approved.filter((i) => i.split === split);
+          const boxes = images.reduce((n, image) => n + image.count, 0);
           return (
             <div key={split}>
-              <small>{split === "train" ? "Training" : split === "val" ? "Validation" : "Test"}</small>
-              <strong>{count.length}</strong>
-              <span>{boxes} boxes</span>
+              <small>{splits[split]}</small>
+              <strong>{images.length}</strong>
+              <span>{plural(boxes, "box", "boxes")}</span>
             </div>
           );
         })}
       </div>
       {!ready && (
         <p className="warning">
-          Approve at least one image with boxes in each of the training and validation splits. You can change
-          splits in the editor.
+          Approve at least one image with boxes in the training split and one in validation. Use Split dataset
+          to assign them.
         </p>
       )}
       {direct && (

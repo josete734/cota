@@ -3,7 +3,10 @@ import hashlib
 import io
 import json
 import math
+import re
+import shutil
 import sqlite3
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,6 +26,11 @@ def clean(value, size=80):
     require(isinstance(value, str) and 0 < len(value.strip()) <= size
             and all(c.isprintable() for c in value), "Empty, invalid or excessively long text.")
     return value.strip()
+
+
+def printable(name):
+    """A file can have any name. Keep what prints, so macOS screenshots and emoji import too."""
+    return "".join(c if c.isprintable() else " " for c in name).strip()[:250].strip() or "image"
 
 
 def catalog(raw):
@@ -117,6 +125,9 @@ class Workspace:
         with self.db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            # Runs from 1.0 kept the raw Ultralytics metric names.
+            db.execute("""UPDATE jobs SET message=replace(replace(message,'mAP50-95(B)','mAP50–95'),'mAP50(B)','mAP50')
+                          WHERE kind='train' AND message LIKE '%(B)%'""")
             db.execute("""UPDATE jobs SET status='stopped', message='Service restarted'
                           WHERE status IN ('queued','running','stopping')""")
 
@@ -158,6 +169,48 @@ class Workspace:
                     require(type(changes[field]) is bool, "Invalid setting.")
                     db.execute(f"UPDATE project_settings SET {field}=? WHERE project=?",(changes[field],pid))
 
+    def delete(self, pid):
+        """Erase an archived project with its versions and runs. Trained weights stay in the model list."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT archived FROM project_settings WHERE project=?", (pid,)).fetchone()
+            require(row and row["archived"], "Archive the project before deleting it.")
+            jobs = db.execute("SELECT id,status FROM jobs WHERE project=?", (pid,)).fetchall()
+            require(all(r["status"] not in ("queued","running","stopping") for r in jobs),
+                    "Cancel this project's jobs or wait for them to finish.")
+            for table in ("predictions", "prediction_requests"):
+                db.execute(f"DELETE FROM {table} WHERE job IN (SELECT id FROM jobs WHERE project=?)", (pid,))
+            for table in ("versions", "project_settings"):
+                db.execute(f"DELETE FROM {table} WHERE project=?", (pid,))
+            # Detached jobs keep their IDs taken, so cota-12.pt always comes from job 12.
+            for table in ("images", "jobs"):
+                db.execute(f"UPDATE {table} SET project=NULL WHERE project=?", (pid,))
+            db.execute("DELETE FROM projects WHERE id=?", (pid,))
+        for row in jobs:
+            shutil.rmtree(self.root/"runs"/str(row["id"]), ignore_errors=True)
+        self.purge()
+
+    def purge(self):
+        """Erase the photos that no project or saved version uses."""
+        with self.db() as db:
+            # The write lock keeps an import from reusing a file that is about to go.
+            db.execute("BEGIN IMMEDIATE")
+            ids = set()
+            digests = {r[0] for r in db.execute("SELECT digest FROM images WHERE project IS NOT NULL")}
+            for (payload,) in db.execute("SELECT payload FROM versions"):
+                for image in json.loads(zlib.decompress(payload))["images"]:
+                    ids.add(image["id"])
+                    digests.add(image["digest"])
+            unused = [(r[0],) for r in db.execute("""SELECT id FROM images WHERE project IS NULL
+                      AND id NOT IN (SELECT image FROM predictions)""") if r[0] not in ids]
+            db.executemany("DELETE FROM provenance WHERE image=?", unused)
+            db.executemany("DELETE FROM images WHERE id=?", unused)
+            for file in (self.root/"images").glob("*.jpg"):
+                digest = file.name.partition(".")[0]
+                if re.fullmatch("[a-f0-9]{64}", digest) and digest not in digests:
+                    db.execute("DELETE FROM embeddings WHERE digest=?", (digest,))
+                    file.unlink(missing_ok=True)
+
     def project(self, pid):
         with self.db() as db:
             row = db.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
@@ -182,7 +235,8 @@ class Workspace:
         self.project(pid)
         with self.db() as db:
             rows = db.execute("""SELECT i.id,name,width,height,batch,split,reviewed,version,
-                    json_array_length(i.boxes) AS count, count(p.job) AS predictions
+                    json_array_length(i.boxes) AS count, count(p.job) AS predictions,
+                    coalesce(sum(json_array_length(p.boxes)),0) AS suggestions
                     FROM images i LEFT JOIN predictions p ON p.image=i.id
                     WHERE i.project=? GROUP BY i.id ORDER BY i.id""", (pid,))
             images = [dict(r) for r in rows]
@@ -197,9 +251,10 @@ class Workspace:
     def path(self, digest, thumb=False):
         return self.root/"images"/(digest + (".thumb.jpg" if thumb else ".jpg"))
 
-    def add_image(self, pid, name, data, batch="", *, provenance=None, boxes=None, partition=None):
+    def add_image(self, pid, name, data, batch="", *, provenance=None, boxes=None, partition=None, encoded=False):
+        """Store a normalized JPEG. `encoded` keeps the bytes of a photo Cota normalized before."""
         self.project(pid)
-        name = clean(name, 250)
+        name = printable(name)
         with self.db() as db:
             prior=db.execute("SELECT id FROM images WHERE project=? AND digest=?",
                              (pid,hashlib.sha256(data).hexdigest())).fetchone()
@@ -214,14 +269,16 @@ class Workspace:
                 image.info.clear()
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as exc:
             raise Invalid("Could not read JPEG, PNG or WebP image.") from exc
-        buf = io.BytesIO()
         # Flat tiles can have identical pixels at distinct locations. Only an opaque ID goes in the JPEG.
         metadata = {}
         if provenance and provenance.get("provider")=="orthophoto":
             location=json.dumps([provenance["originalSha256"],provenance["offset"],provenance["bounds"]])
             metadata["comment"]=hashlib.sha256(location.encode()).hexdigest().encode()
-        image.save(buf, format="JPEG", quality=96, subsampling=0, **metadata)
-        digest = hashlib.sha256(buf.getvalue()).hexdigest()
+        if not encoded:
+            buf = io.BytesIO()
+            image.save(buf, format="JPEG", quality=96, subsampling=0, **metadata)
+            data = buf.getvalue()
+        digest = hashlib.sha256(data).hexdigest()
         width, height = image.size
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -238,7 +295,7 @@ class Workspace:
             if existing:
                 return dict(id=existing[0], duplicate=True)
             if not self.path(digest).exists() or not self.path(digest, True).exists():
-                self.path(digest).write_bytes(buf.getvalue())
+                self.path(digest).write_bytes(data)
                 image.thumbnail((220, 160))
                 image.save(self.path(digest, True), quality=85)
             group = db.execute("SELECT split FROM images WHERE project=? AND batch=? AND batch<>'' LIMIT 1",
@@ -263,7 +320,7 @@ class Workspace:
 
     def image(self, iid):
         with self.db() as db:
-            row = db.execute("SELECT * FROM images WHERE id=?", (iid,)).fetchone()
+            row = db.execute("SELECT * FROM images WHERE id=? AND project IS NOT NULL", (iid,)).fetchone()
             require(row, "Image not found.")
             return serialize(row, "boxes")
 

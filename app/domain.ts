@@ -21,6 +21,7 @@ export type Photo = {
   version: number;
   count: number;
   predictions: number;
+  suggestions: number;
   provenance?: {
     provider: string;
     author: string;
@@ -60,10 +61,16 @@ export type Project = {
 export type ProviderAccount = { configured: boolean; models: string[] };
 export type Session = {
   cloud: boolean;
+  linkedHost?: string;
+  computer?: string;
+  remote?: boolean;
+  webAccount?: string;
   authenticated: boolean;
   account: string;
   name: string;
+  own?: boolean;
   colabCli?: boolean;
+  devices?: string[];
   lan?: boolean;
   accounts?: Partial<Record<Config["kind"], ProviderAccount>>;
 };
@@ -97,7 +104,53 @@ export const states = {
   partial: "Partial",
   error: "Error",
 };
-export function pending(j: Job) {
+export const jobKinds: Record<Job["kind"], string> = {
+  predict: "Auto-labeling",
+  train: "Training",
+  arena: "Model arena",
+  benchmark: "Benchmark",
+  export: "Model export",
+};
+export const devices: Record<string, string> = {
+  cpu: "CPU",
+  mps: "Apple Silicon · MPS",
+  "0": "NVIDIA · CUDA 0",
+  "colab-cpu": "Google Colab · CPU",
+  "colab-t4": "Google Colab · T4 GPU",
+};
+export const deviceName = (id: string) => devices[id] ?? id;
+export const kinds = {
+  yolo: "Local YOLO",
+  qdivzero: "QDivZero",
+  nan: "NaN",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  anthropic: "Anthropic",
+  compatible: "OpenAI compatible",
+  detector: "HTTP detector",
+};
+// Jobs store "yolo · yolo26n.pt" or "yolo26n.pt · 640px · cpu".
+export function runName(source: string) {
+  const [first, ...rest] = source.split(" · ");
+  const name = (kinds as Record<string, string>)[first] ?? first;
+  return [name, ...rest.map((part) => deviceName(part.replace(/^(\d+)px$/, "$1 px")))].join(" · ");
+}
+export const origins: Record<string, string> = {
+  synthetic: "Cota generator",
+  local: "Local",
+  commons: "Wikimedia Commons",
+  met: "The Met",
+  orthophoto: "Orthophoto",
+};
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+// The database keeps UTC dates without a zone.
+export const when = (utc: string) =>
+  new Date(`${utc.replace(" ", "T")}Z`).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+export const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-US");
+// The palette and editor shortcuts follow the visitor's keyboard, not the computer running Cota.
+export const modKey = () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+");
+export function pending(j: Pick<Job, "status">) {
   return ["queued", "running", "stopping"].includes(j.status);
 }
 export function clamp(n: number, min = 0, max = 1) {
@@ -174,10 +227,48 @@ export function color(labels: string[], label: string) {
     Math.max(0, labels.indexOf(label)) % 6
   ];
 }
-export async function api<T>(url: string, body?: unknown): Promise<T> {
-  if (offlineStore && url !== "session") return (await import("./browser")).request(url, body) as Promise<T>;
-  const response = await fetch(
-    `/api/${url}`,
+type StudioTransport = (path: string, init?: RequestInit) => Promise<Response>;
+let remote: StudioTransport | undefined;
+let computer = "this computer";
+let relayed = false;
+// Cota Web goes through Cloudflare, which refuses larger requests.
+export const largestFile = (local = "4 GiB") => (relayed ? "100 MB" : local);
+export const inStudio = () => !!remote;
+export const computerName = () => computer;
+export const nameComputer = (name: string) => {
+  computer = name;
+};
+export function setHostTransport(transport: StudioTransport, name: string, relay = false) {
+  remote = transport;
+  computer = name;
+  relayed = relay;
+}
+export const unreachable = () => `Cannot reach Cota on ${computer}. Check that it is running.`;
+async function send(path: string, init?: RequestInit) {
+  try {
+    // Session checks always go to the original web login. Project traffic never falls back to it.
+    return await (remote && path !== "session" ? remote(path, init) : fetch(`/api/${path}`, init));
+  } catch (error) {
+    // fetch reports an unreachable server as a bare TypeError.
+    throw error instanceof TypeError ? new Error(unreachable()) : error;
+  }
+}
+async function reason(response: Response, fallback: string) {
+  const value = await response.json().catch(() => undefined);
+  return new Error(value?.error || fallback);
+}
+export async function studioFile(path: string, signal?: AbortSignal) {
+  const response = await send(path, { signal });
+  if (!response.ok) throw await reason(response, "Download failed.");
+  return response;
+}
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  // The server has the same limits. Checking first avoids a long upload that ends in an error.
+  const limit = path.startsWith("upload?") ? 32 : path.startsWith("import-raster?") ? 160 : 4096;
+  if (body instanceof File && body.size > limit * 1024 ** 2)
+    throw new Error(`This file is larger than ${limit === 4096 ? "4 GiB" : `${limit} MiB`}.`);
+  const response = await send(
+    path,
     body === undefined
       ? { cache: "no-store" }
       : {
@@ -189,22 +280,8 @@ export async function api<T>(url: string, body?: unknown): Promise<T> {
           body: body instanceof File ? body : JSON.stringify(body),
         },
   );
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || "Operation failed.");
-  return value;
+  if (!response.ok) throw await reason(response, "Operation failed.");
+  return response.json();
 }
-
-export async function datasetFile(pid: number, kind: string) {
-  if (browserOnly()) return (await import("./browser")).exportData(pid, kind);
-  const result = await fetch(`/api/export?project=${pid}&format=${kind}`);
-  if (!result.ok) throw new Error((await result.json()).error || "Could not prepare the dataset.");
-  return result.blob();
-}
-let offlineStore = false;
-export function browserOnly() {
-  return offlineStore;
-}
-export async function activateBrowser(account: string) {
-  await (await import("./browser")).connect(account);
-  offlineStore = true;
-}
+export const datasetFile = async (pid: number, kind: string) =>
+  (await studioFile(`export?project=${pid}&format=${kind}`)).blob();

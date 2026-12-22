@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 // A projected height field. Each column keeps only the visible side of the ridge.
-export function Coast({ portrait = false }: { portrait?: boolean }) {
+export function Coast() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -68,7 +68,7 @@ export function Coast({ portrait = false }: { portrait?: boolean }) {
     };
   }, []);
   return (
-    <div className={portrait ? "coast portrait" : "coast"} aria-hidden="true">
+    <div className="coast" aria-hidden="true">
       <canvas ref={ref} />
       <div className="summit">
         <span>Ridge</span>

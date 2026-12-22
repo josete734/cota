@@ -4,30 +4,42 @@ import mimetypes
 import os
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 import threading
 import time
 import webbrowser
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from http.server import BaseHTTPRequestHandler
-from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 
 from .dataset import archive, backup, restore
-from . import __version__, accounts, colab, lan, library, insights, sample, studio, media, deploy, aerial
+from . import __version__, accounts, colab, lan, library, insights, sample, studio, media, deploy, aerial, usage
 from .formats import import_zip
-from .jobs import Queue
+from .jobs import Queue, devices
 from .store import Invalid, Workspace, require
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT/"out"
+LARGE = 4*1024**3  # Cameras split long recordings at this size.
+RESERVE = 1024**3
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
+
+    def finish(self):
+        super().finish()
+        # Closing with unread bytes resets the connection before the client reads the error.
+        with suppress(OSError):
+            self.connection.shutdown(socket.SHUT_WR)
+            self.connection.settimeout(1)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and self.connection.recv(1 << 20):
+                pass
 
     def reply(self, code, mime, size, download=None):
         self.send_response(code)
@@ -87,15 +99,23 @@ class Handler(BaseHTTPRequestHandler):
     def get(self, path):
         q = self.query
         if path == "/api/connections":
-            from cloud.peer import connections
-            require(not isinstance(self.server,lan.LanServer), "Use the host to manage keys.")
-            self.send_json(connections(accounts.PATH.parent,None,accounts.PATH)[1])
+            self.host_only()
+            self.send_json(accounts.manage())
+        elif path == "/api/usage":
+            self.send_json(usage.activity(self.ws))
+        elif path == "/api/provider-usage":
+            self.send_json(usage.provider())
         elif path == "/api/session":
             remote = isinstance(self.server, lan.LanServer)
+            try:
+                saved = accounts.public()
+            except Invalid:
+                # Connections explains a damaged accounts file. The studio must open regardless.
+                saved = {}
             self.send_json(dict(cloud=False, version=__version__,authenticated=True, account="local",
-                                name="Network host" if remote else "Local computer",
+                                name="Host computer" if remote else "Local computer", own=not remote,
                                 lan=remote or bool(getattr(self.server, "lan", None)),
-                                colabCli=bool(colab.executable()), accounts=accounts.public()))
+                                colabCli=bool(colab.executable()), devices=devices(), accounts=saved))
         elif path == "/api/agent-setup":
             from . import mcp_server
             profile = mcp_server.setup_profile()
@@ -165,37 +185,54 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json({"error":"Not found."},404)
 
+    def host_only(self):
+        require(not isinstance(self.server, lan.LanServer),
+                "Open Cota on its own computer or through Cota Web to manage accounts.")
+
+    def receive(self, file, length):
+        """Write a large upload to disk without holding it in memory."""
+        with file.open("wb") as output:
+            while length:
+                chunk = self.rfile.read(min(1 << 20, length))
+                require(chunk, "The upload was interrupted.")
+                output.write(chunk)
+                length -= len(chunk)
+        return file
+
+    def large(self, path, file):
+        q = self.query
+        if path == "/api/restore":
+            return restore(self.ws, file)
+        if path == "/api/import-zip":
+            return import_zip(self.ws, int(q["project"]), file, q["format"])
+        return media.import_video(self.ws, int(q["project"]), file, float(q.get("interval",1)),
+                                  int(q.get("limit",60)), float(q.get("change",0)))
+
     def post(self, path):
         length = int(self.headers["Content-Length"])
         if path == "/api/connections":
-            from cloud.peer import connections
-            require(not isinstance(self.server,lan.LanServer) and 0 < length <= 512000, "Use the host to manage keys.")
-            status,result=connections(accounts.PATH.parent,self.rfile.read(length),accounts.PATH)
-            require(status==200,result.get("error","Could not update connection."))
-            return result
+            self.host_only()
+            require(0 < length <= accounts.LIMIT, "Too many saved models. Shorten the model list.")
+            return accounts.manage(json.loads(self.rfile.read(length)))
         if path == "/api/colab-account":
             from . import colab_account
-            require(not isinstance(self.server, lan.LanServer) and "?" not in self.path,
-                    "Use the local computer or the linked studio to manage Colab.")
-            require(0 < length <= 4096, "Invalid Colab request.")
-            return colab_account.handle(json.loads(self.rfile.read(length)), self.queue)
-        if path == "/api/restore":
-            require(0<length<=160*1024**2, "Backup exceeds 160 MiB.")
-            return restore(self.ws, self.rfile.read(length))
+            require(0 < length <= 4096 and "?" not in self.path, "Invalid Colab request.")
+            payload = json.loads(self.rfile.read(length))
+            if payload.get("action") != "status":
+                self.host_only()
+            return colab_account.handle(payload, self.queue)
+        if path in ("/api/restore","/api/import-zip","/api/import-video"):
+            require(0<length<=LARGE, "Choose a file up to 4 GiB.")
+            require(shutil.disk_usage(self.ws.root).free>length+RESERVE, "Free some disk space before importing this file.")
+            with tempfile.TemporaryDirectory(dir=self.ws.root) as tmp:
+                return self.large(path, self.receive(Path(tmp)/"upload", length))
         if path == "/api/import-raster":
             require(0<length<=160*1024**2, "Orthophoto exceeds 160 MiB.")
             bounds=json.loads(self.query.get("bounds","null"))
             return aerial.raster(self.ws,int(self.query["project"]),self.rfile.read(length),
                                  int(self.query.get("size",1280)),bounds)
-        if path == "/api/import-video":
-            require(0<length<=160*1024**2, "Video exceeds 160 MiB.")
-            return media.import_video(self.ws,int(self.query["project"]),self.rfile.read(length),
-                                      float(self.query.get("interval",1)),int(self.query.get("limit",60)),float(self.query.get("change",0)))
-        if path == "/api/import-zip":
-            require(0<length<=160*1024**2, "ZIP exceeds 160 MiB.")
-            return import_zip(self.ws,int(self.query["project"]), self.rfile.read(length),self.query["format"])
         upload = path == "/api/upload"
-        require(0 < length <= (32*1024*1024 if upload else 2_000_000), "Unsupported size. Each image must be 32 MiB or smaller.")
+        require(0 < length <= 32*1024**2, "Each image must be 32 MiB or smaller." if upload else "This request is too large.")
         data = self.rfile.read(length)
         if upload:
             q = self.query
@@ -207,18 +244,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"id":self.ws.create(payload["name"],payload["labels"])}
         if path == "/api/sample":
             return {"id":sample.generate(self.ws)}
-        if path == "/api/demo":
-            assets = Path(find_spec("ultralytics").origin).parent/"assets"
-            pid = self.ws.create("City streets", ["Person","Bus","Tie"])
-            for name in ("bus.jpg","zidane.jpg"):
-                self.ws.add_image(pid,name,(assets/name).read_bytes())
-            self.queue.predict(pid, [dict(kind="yolo",model="yolo26n.pt")], "all")
-            return {"id":pid}
         if path == "/api/review":
             return self.ws.review(payload["id"],payload["version"],payload["boxes"],
                                   payload["reviewed"],payload["split"])
         if path == "/api/stop":
             return self.queue.stop(payload["job"])
+        if path == "/api/quit":
+            require(not isinstance(self.server, lan.LanServer), "Quit Cota on its own computer.")
+            require(payload.get("force") is True or not self.queue.events,
+                    "Jobs are still running. Quitting stops them.")
+            # Answer first. Stopping the server ends the process.
+            threading.Timer(.3, self.server.shutdown).start()
+            return None
         pid = int(payload["project"])
         if path == "/api/configure":
             return self.ws.configure(pid, payload["changes"])
@@ -258,7 +295,8 @@ def serve(root, port, open_browser=False, *, address=None, cert=None, key=None, 
             stack.callback(thread.join)
             stack.callback(server.lan.shutdown)
         url = f"http://127.0.0.1:{server.server_port}"
-        print(f"Cota · {url}", flush=True)
+        # Plain ASCII, because some Windows code pages lack the middle dot and the start would fail.
+        print(f"Cota: {url}", flush=True)
         if open_browser:
             webbrowser.open(url)
         try:

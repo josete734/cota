@@ -8,7 +8,7 @@ Cota keeps a model’s predictions separate from a reviewer’s annotations. Tha
 2. **Predict.** [Provider adapters](cota/providers.py) convert model-specific output into normalized top-left boxes. Each job has a source and its own prediction layer.
 3. **Review.** [The editor](app/editor.tsx) supports direct manipulation and a keyboard workflow. Saving checks the image version to catch concurrent edits.
 4. **Freeze.** [Dataset preparation](cota/dataset.py) builds a snapshot of approved images. Training and validation both require at least one labeled object.
-5. **Train.** [The queue](cota/jobs.py) runs training separately from interactive requests. The best checkpoint can assist with the next batch.
+5. **Train.** [The queue](cota/jobs.py) runs training separately from interactive requests. The best weights can assist with the next batch.
 
 ## Prior art
 
@@ -18,7 +18,7 @@ These references informed the design. This list describes engineering choices an
 | --- | --- | --- |
 | [CVAT](https://docs.cvat.ai/docs/annotation/auto-annotation/automatic-annotation/) | How should detector classes map to a project? | Map aliases to an ordered class list. |
 | [Label Studio](https://labelstud.io/guide/ml) | How can predictions stay inspectable after review? | Preserve each prediction run and keep a reference on accepted boxes. |
-| [Roboflow](https://docs.roboflow.com/) | How can a trained model help on the next batch? | Put successful checkpoints back in the model picker. |
+| [Roboflow](https://docs.roboflow.com/) | How can a trained model help on the next batch? | Put trained weights back in the model picker. |
 | [X-AnyLabeling](https://github.com/CVHub520/X-AnyLabeling) and [AnyLabeling](https://github.com/vietanhdev/anylabeling) | How can the editor support new model families? | Use a narrow HTTP contract for box detectors. |
 | [FiftyOne](https://github.com/voxel51/fiftyone) | How should reviewers look for data quality problems? | Surface repeated boxes, tiny objects, missing classes and split coverage. |
 | [Autodistill](https://github.com/autodistill/autodistill) | Must the labeling model also be the training target? | Let independent models propose boxes for one YOLO training dataset. |
@@ -34,6 +34,6 @@ Measure whether suggestions reduce review effort without hiding missed objects.
 4. Record correction time per image, manual additions and provider cost per 100 images. Inspect some frames where all models agreed or returned nothing.
 5. Compare the resulting detectors on the same held-out split. Prefer the least review effort that meets the quality target on the classes that matter.
 
-Exact deduplication can miss visually similar frames. Group related captures before splitting. A future similarity check should measure how often it catches leakage and how often it flags distinct scenes.
+Exact deduplication can miss visually similar frames. Group related captures before splitting. **Dataset doctor** compares color and difference hashes to flag likely leaks between splits, but similar backgrounds can confuse it.
 
 [Data preparation](docs/DATASETS.md) · [Detector contract](docs/PROVIDERS.md#http-detector) · [Contributing](CONTRIBUTING.md)

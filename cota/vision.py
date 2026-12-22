@@ -11,6 +11,12 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .store import require
 
+SPLITS = dict(train="Training", val="Validation", test="Test")
+
+
+def count(boxes):
+    return f"{len(boxes)} {'box' if len(boxes) == 1 else 'boxes'}"
+
 
 def render(ws, pid, args, *, panels=None, version=None):
     ids = args["ids"]
@@ -68,9 +74,9 @@ def render(ws, pid, args, *, panels=None, version=None):
                     tx = max(x, min(l, x + frame.width - draw.textlength(title, font=font) - 6))
                     draw.rectangle((tx, ty, tx + draw.textlength(title, font=font) + 6, ty + 18), fill=color)
                     draw.text((tx + 3, ty), title, fill="#131719", font=font)
-        caption = f"#{iid}    {row['split'].upper()}    {len(row['boxes'])} boxes    v{row['version']}"
+        caption = f"#{iid}    {SPLITS[row['split']]}    {count(row['boxes'])}    v{row['version']}"
         if panels:
-            caption = f"#{iid} v{version} · {panels[ix][0][:34]} · {len(panels[ix][1])} boxes"
+            caption = f"#{iid} v{version} · {panels[ix][0][:34]} · {count(panels[ix][1])}"
         draw.text((ix % columns * size + 10, ix // columns * (height + 30) + height + 5), caption, font=font)
         summary.append(
             dict(

@@ -1,12 +1,11 @@
 import {
+  Activity,
   Archive,
   ArrowUpRight,
   Boxes,
   ChevronRight,
   CircleCheck,
-  Cloud,
   CodeXml,
-  Cpu,
   FileDown,
   FileUp,
   Folder,
@@ -21,16 +20,19 @@ import {
   Search,
   Settings,
   Star,
+  Trash2,
   Undo2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { Coast } from "./coast";
-import { api, type Project, type Session } from "./domain";
-import { examples, Modal } from "./forms";
-import { PhotoImage } from "./photo";
+import { ColabAccount } from "./colab";
+import { api, computerName, devices, kinds, modKey, type Project, plural, type Session } from "./domain";
+import { Ask, examples, Modal } from "./forms";
+import { rememberLink } from "./peer";
+import { FileLink, PhotoImage, Report } from "./photo";
 import { defaults, type Preferences } from "./preferences";
-import { download } from "./zip";
+import { HostSummary, Usage } from "./usage";
 
 export function Brand() {
   return (
@@ -52,51 +54,88 @@ export function Brand() {
   );
 }
 
-const providers = {
-  qdivzero: "QDivZero",
-  nan: "NaN",
-  openai: "OpenAI",
-  anthropic: "Anthropic",
-  gemini: "Gemini",
-};
+const repository = "https://github.com/josete734/cota";
+
+export function SignIn({ error }: { error: string }) {
+  useEffect(rememberLink, []);
+  return (
+    <main className="signin">
+      <section>
+        <Brand />
+        <div className="loginCopy">
+          <div className="caption">Computer vision studio</div>
+          <h1>
+            Label images.
+            <br />
+            Train YOLO.
+          </h1>
+          <p>Sign in with Cometa to connect your computer and work on the same projects from any device.</p>
+          <a className="primary" href="/auth/continue">
+            Continue with Cometa <ArrowUpRight />
+          </a>
+          <div className="loginProviders">
+            <a className="outline" href="/auth/google">
+              Google
+            </a>
+            <a className="outline" href="/auth/github">
+              GitHub
+            </a>
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer>
+          <small>Your computer runs Cota. Your account connects you to it.</small>
+          <a href={repository}>
+            <CodeXml /> Source code <ArrowUpRight />
+          </a>
+        </footer>
+      </section>
+      <div className="loginArt">
+        <Coast />
+      </div>
+    </main>
+  );
+}
+
+const { qdivzero, nan, openai, anthropic, gemini } = kinds;
+const providers = { qdivzero, nan, openai, anthropic, gemini };
 type Provider = keyof typeof providers;
 type Snapshot = { warning?: string; revision: string; accounts: NonNullable<Session["accounts"]> };
 
 export function Connections({
   session,
   changed,
+  onColab,
 }: {
   session: Session;
   changed: (accounts: Snapshot["accounts"]) => void;
+  onColab: (connected: boolean) => void;
 }) {
+  // A device paired over the local network can use the saved accounts but not change them.
+  const manage = !!(session.own || session.linkedHost);
+  const [turn, again] = useState(0);
   const [revision, version] = useState("");
   const [editing, select] = useState<Provider>();
   const [remove, ask] = useState(false);
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const [notice, notify] = useState("");
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    let active = true;
+  const load = useCallback(() => {
+    version("");
     api<Snapshot>("connections")
       .then((data) => {
-        if (active) {
-          version(data.revision);
-          changed(data.accounts);
-        }
+        version(data.revision);
+        changed(data.accounts);
       })
-      .catch(() => {
-        if (active)
-          fail(
-            attempt
-              ? "Connections unavailable. Enable account management on the host."
-              : "Could not load connections. Check the bridge on your computer.",
-          );
-      });
-    return () => {
-      active = false;
-    };
-  }, [changed, attempt]);
+      .catch((e) => fail(e.message));
+  }, [changed]);
+  useEffect(() => {
+    if (manage) load();
+  }, [load, manage]);
   function choose(kind?: Provider, confirm = false) {
     select(kind);
     ask(confirm);
@@ -129,8 +168,8 @@ export function Connections({
       notify(
         data.warning ||
           (remove
-            ? `${providers[kind]} disconnected from this computer.`
-            : `${providers[kind]} saved · ${data.accounts[kind]?.models.length} models. Choose one in Auto-label.`),
+            ? `${providers[kind]} disconnected from ${computerName()}.`
+            : `${providers[kind]} saved · ${plural(data.accounts[kind]?.models.length ?? 0, "model")}. Choose one in Auto-label.`),
       );
     } catch (e) {
       fail(e instanceof Error ? e.message : "Could not save this connection.");
@@ -149,15 +188,17 @@ export function Connections({
           disabled={busy}
           onClick={() => {
             choose();
-            version("");
-            retry((x) => x + 1);
+            if (manage) load();
+            again(turn + 1);
           }}
         >
           Refresh
         </button>
       </div>
+      {!manage && <small>Manage these accounts on {computerName()} or through Cota Web.</small>}
       {notice && <small role="status">{notice}</small>}
-      {!revision && !error && <small role="status">Reading connections…</small>}
+      {manage && !revision && !error && <small role="status">Reading connections…</small>}
+      <ColabAccount key={turn} manage={manage} remote={session.remote} onStatus={onColab} />
       {(Object.keys(providers) as Provider[]).map((kind) => {
         const account = session.accounts?.[kind],
           name = providers[kind];
@@ -167,13 +208,11 @@ export function Connections({
               <div>
                 <strong>{name}</strong>
                 <small>
-                  {account
-                    ? `Configured · ${account.models.length} model${account.models.length === 1 ? "" : "s"}`
-                    : "Not configured"}
+                  {account ? `Connected · ${plural(account.models.length, "model")}` : "Not connected"}
                 </small>
               </div>
               <div className="grow" />
-              {editing !== kind && (
+              {manage && editing !== kind && (
                 <button
                   className="outline"
                   aria-label={`${account ? "Manage" : "Connect"} ${name}`}
@@ -196,8 +235,8 @@ export function Connections({
               >
                 {remove ? (
                   <p>
-                    Remove the saved {name} key and model list from this computer? This affects all devices
-                    and agents. Your provider account stays active.
+                    Remove the saved {name} key and model list from {computerName()}? This affects every
+                    device and agent that uses this Cota. Your provider account stays active.
                   </p>
                 ) : (
                   <>
@@ -231,8 +270,9 @@ export function Connections({
                       />
                     </label>
                     <small>
-                      One model ID per line. Keys are saved on this computer. Discovery requests only model
-                      names.
+                      One model ID per line. {session.remote && "New keys pass through Cota Web over HTTPS. "}
+                      Keys are saved on {computerName()} and never sent back to the browser. Fetching models
+                      requests only their names.
                     </small>
                   </>
                 )}
@@ -279,29 +319,35 @@ export function Connections({
     </section>
   );
 }
+
 export function PreferencesForm({
   value,
   session,
   save,
+  closed,
 }: {
   value: Preferences;
   session: Session;
   save: (prefs: Preferences) => void;
+  closed: () => void;
 }) {
-  const [p, set] = useState(value);
-  const [used, estimate] = useState("");
-  useEffect(() => {
-    if (!session.cloud || !navigator.storage?.estimate) return;
-    navigator.storage
-      .estimate()
-      .then(({ usage, quota }) => {
-        if (usage !== undefined && quota)
-          estimate(
-            `${(usage / 1024 ** 2).toFixed(1)} MB used · ${(quota / 1024 ** 3).toFixed(1)} GB site quota`,
-          );
-      })
-      .catch(() => {});
-  }, [session.cloud]);
+  const ask = useContext(Ask);
+  const report = useContext(Report);
+  async function quit(force = false): Promise<void> {
+    try {
+      await api("quit", { force });
+      closed();
+    } catch (e) {
+      const text = (e as Error).message;
+      if (force || !text.startsWith("Jobs")) report(text);
+      else if (await ask({ title: "Quit Cota?", text, action: "Quit anyway", danger: true }))
+        await quit(true);
+    }
+  }
+  // Settings follow the account, so another computer may lack the saved device.
+  const [p, set] = useState(
+    [...(session.devices ?? ["cpu"]), "colab"].includes(value.device) ? value : { ...value, device: "cpu" },
+  );
   return (
     <form
       className="prefs"
@@ -311,16 +357,18 @@ export function PreferencesForm({
       }}
     >
       <div className="identity">
-        <span className="avatar">{session.cloud ? <Cloud /> : <Monitor />}</span>
+        <span className="avatar">
+          <Monitor />
+        </span>
         <div>
           <strong>{session.name}</strong>
-          <p>
-            {session.cloud
-              ? "Data lives in this browser. Download a backup before clearing site data."
-              : "Files and models live in the Cota data directory."}
-          </p>
-          {used && <small>{used}</small>}
+          <p>Projects, files and models are saved on {computerName()}.</p>
         </div>
+        {session.own && (
+          <button type="button" className="outline" onClick={() => quit()}>
+            Quit Cota
+          </button>
+        )}
       </div>
       {session.lan && (
         <a className="outline" href="/lan">
@@ -333,8 +381,8 @@ export function PreferencesForm({
       <div className="radios">
         {[
           ["lagoon", "Cobalt", "#203ce1"],
-          ["iris", "Indigo", "#5255c9"],
-          ["ember", "Clay", "#bd4e24"],
+          ["iris", "Indigo", "#5353c3"],
+          ["ember", "Clay", "#b64920"],
         ].map(([accent, title, color]) => (
           <button
             type="button"
@@ -353,13 +401,11 @@ export function PreferencesForm({
         <label>
           Device
           <select value={p.device} onChange={(e) => set({ ...p, device: e.target.value })}>
-            {!session.cloud && (
-              <>
-                <option value="cpu">Local CPU</option>
-                <option value="mps">Apple · MPS</option>
-                <option value="0">NVIDIA · CUDA</option>
-              </>
-            )}
+            {(session.devices ?? ["cpu"]).map((id) => (
+              <option key={id} value={id}>
+                {devices[id]}
+              </option>
+            ))}
             <option value="colab">Google Colab</option>
           </select>
         </label>
@@ -396,24 +442,18 @@ export function PreferencesForm({
           />
         </label>
       </div>
-      {!session.cloud && (
-        <label>
-          Default YOLO confidence · {Math.round(p.confidence * 100)}%
-          <input
-            type="range"
-            min={1}
-            max={99}
-            value={Math.round(p.confidence * 100)}
-            onChange={(e) => set({ ...p, confidence: +e.target.value / 100 })}
-          />
-        </label>
-      )}
+      <label>
+        Default YOLO confidence · {Math.round(p.confidence * 100)}%
+        <input
+          type="range"
+          min={1}
+          max={99}
+          value={Math.round(p.confidence * 100)}
+          onChange={(e) => set({ ...p, confidence: +e.target.value / 100 })}
+        />
+      </label>
       <div className="row wrap">
-        <button
-          type="button"
-          className="link"
-          onClick={() => set({ ...defaults, device: session.cloud ? "colab" : "cpu" })}
-        >
+        <button type="button" className="link" onClick={() => set(defaults)}>
           Reset
         </button>
         <div className="grow" />
@@ -425,14 +465,25 @@ export function PreferencesForm({
   );
 }
 
+export const sections = ["projects", "favorites", "archived", "usage"] as const;
+export type Section = (typeof sections)[number];
+const titles: Record<Section, string> = {
+  projects: "Projects",
+  favorites: "Favorites",
+  archived: "Archived",
+  usage: "AI usage",
+};
 type Props = {
   projects: Project[];
   session: Session;
   busy: boolean;
+  section: Section;
+  show: (section: Section) => void;
   settings: () => void;
+  commands: () => void;
   create: () => void;
-  demo: (synthetic: boolean) => void;
-  select: (id: number) => void;
+  sample: () => void;
+  select: (id: number, tab?: "Activity") => void;
   refresh: () => Promise<void>;
   report: (msg: string) => void;
   prefs: Preferences;
@@ -442,16 +493,19 @@ export function Hub({
   projects,
   session,
   busy,
+  section,
+  show,
   settings,
+  commands,
   create,
-  demo,
+  sample,
   select,
   refresh,
   report,
   prefs,
   save,
 }: Props) {
-  const [section, view] = useState("Projects");
+  const ask = useContext(Ask);
   const [query, search] = useState("");
   const [editing, edit] = useState<Project>();
   const [copying, copy] = useState(false);
@@ -460,7 +514,7 @@ export function Hub({
   const active = projects.filter((p) => !p.archived);
   const pinned = active.filter((p) => p.favorite);
   const archived = projects.filter((p) => p.archived);
-  const items = section === "Archived" ? archived : section === "Favorites" ? pinned : active;
+  const items = section === "archived" ? archived : section === "favorites" ? pinned : active;
   const visible = items
     .filter((p) =>
       [p.name, p.description, ...p.labels]
@@ -475,8 +529,9 @@ export function Hub({
           ? b.total - a.total
           : b.id - a.id,
     );
-  const total = active.reduce((a, p) => a + p.total, 0),
-    approved = active.reduce((a, p) => a + p.approved, 0);
+  const sum = (list: Project[], key: "total" | "approved" | "boxes") => list.reduce((n, p) => n + p[key], 0);
+  const total = sum(active, "total"),
+    approved = sum(active, "approved");
   async function change(project: number, changes: Record<string, string | boolean>) {
     try {
       await api("configure", { project, changes });
@@ -486,49 +541,62 @@ export function Hub({
       (editing ? warn : report)((e as Error).message);
     }
   }
+  async function erase(p: Project) {
+    if (
+      !(await ask({
+        title: `Delete ${p.name}?`,
+        text: `This permanently deletes ${plural(p.total, "image")}, ${plural(p.boxes, "box", "boxes")}, versions and training runs from ${computerName()}. Trained weights stay in your model list. Download a backup first if you may need the project again.`,
+        action: "Delete project",
+        danger: true,
+      }))
+    )
+      return;
+    try {
+      await api("studio", { action: "delete_project", project: p.id, confirm: true });
+      await refresh();
+    } catch (e) {
+      report((e as Error).message);
+    }
+  }
   const menus = [
-    ["Projects", FolderOpen, active.length],
-    ["Favorites", Star, pinned.length],
-    ["Archived", Archive, archived.length],
+    ["projects", FolderOpen, active.length],
+    ["favorites", Star, pinned.length],
+    ["archived", Archive, archived.length],
+    ["usage", Activity, undefined],
   ] as const;
   const bannerKey = `cota.hide-sample.${session.account}`;
-  const [hidden, hide] = useState(() => localStorage.getItem(bannerKey) === "yes");
+  const [hidden, hide] = useState(() => localStorage.getItem(bannerKey) !== "no");
   const cards = prefs.layout === "cards";
   return (
     <div className="hub">
       <aside className="side">
         <Brand />
-        <div className="find sideSearch">
+        <button type="button" className="sideSearch" onClick={commands}>
           <Search />
-          <input
-            aria-label="Search workspace"
-            placeholder="Search workspace"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          <kbd>⌘K</kbd>
-        </div>
-        <div className="menu">
-          {menus.map(([title, Icon, count]) => (
+          <span>Search</span>
+          <kbd>{modKey()}K</kbd>
+        </button>
+        <nav className="menu" aria-label="Workspace">
+          {menus.map(([id, Icon, count]) => (
             <button
-              key={title}
+              key={id}
               type="button"
-              aria-pressed={section === title}
+              aria-current={section === id ? "page" : undefined}
               onClick={() => {
-                view(title);
+                show(id);
                 search("");
               }}
             >
               <Icon />
-              {title}
-              <span>{count}</span>
+              {titles[id]}
+              {count !== undefined && <span>{count}</span>}
             </button>
           ))}
-        </div>
+        </nav>
         {!!active.length && (
           <section className="sidePulse" aria-label="Workspace review progress">
             <div className="row">
-              <small>Review progress</small>
+              <small>Approved</small>
               <div className="grow" />
               <strong>{total ? Math.round((approved / total) * 100) : 0}%</strong>
             </div>
@@ -545,7 +613,7 @@ export function Hub({
               ))}
             </div>
             <small>
-              {approved.toLocaleString("en-US")} of {total.toLocaleString("en-US")} images
+              {approved.toLocaleString("en-US")} of {plural(total, "image")}
             </small>
           </section>
         )}
@@ -562,286 +630,294 @@ export function Hub({
         )}
         <div className="grow" />
         <div className="sideFoot">
-          <a href="https://github.com/josete734/cota" target="_blank" rel="noreferrer">
+          <a href={repository} target="_blank" rel="noreferrer">
             <CodeXml />
             GitHub <ArrowUpRight />
           </a>
-          <button type="button" onClick={settings} title="Settings">
-            <Settings />
-            <span>Settings</span>
-          </button>
         </div>
-        <button type="button" className="profile" onClick={settings}>
-          <span className="avatar">{session.cloud ? <Cloud /> : <Cpu />}</span>
+        <button type="button" className="profile" onClick={settings} title="Settings">
+          <span className="avatar">
+            <Monitor />
+          </span>
           <span className="truncate">
             {session.name}
-            <small>{session.cloud ? "Browser" : "Local mode"}</small>
+            <small>
+              {session.linkedHost
+                ? `${computerName()} · ${session.remote ? "Cota Web" : "Tailscale"}`
+                : session.own
+                  ? "On this computer"
+                  : "Local network"}
+            </small>
           </span>
-          <ChevronRight />
+          <Settings />
         </button>
       </aside>
-      <main className="desk">
-        <div className="row deskHead">
-          <div>
-            <h1>{section}</h1>
-            <p>
-              {active.length ? (
-                <>
-                  {total.toLocaleString("en-US")} images · {approved.toLocaleString("en-US")} approved ·{" "}
-                  {active.reduce((n, p) => p.boxes + n, 0).toLocaleString("en-US")} objects
-                </>
-              ) : (
-                "Computer vision studio"
-              )}
-            </p>
-          </div>
-          <div className="grow" />
-          <label title="Restore project backup" className="outline filePick restore">
-            <FileUp />
-            <span>{copying ? "Restoring…" : "Restore backup"}</span>
-            <input
-              aria-label="Restore project backup"
-              accept=".zip"
-              type="file"
-              disabled={copying}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                e.target.value = "";
-                copy(true);
-                try {
-                  const id = session.cloud
-                    ? (await (await import("./browser")).restore(file)).id
-                    : (await api<{ id: number }>("restore", file)).id;
-                  await refresh();
-                  select(id);
-                } catch (e) {
-                  report((e as Error).message);
-                } finally {
-                  copy(false);
-                }
-              }}
-            />
-          </label>
-          <button type="button" className="primary" onClick={create}>
-            <Plus />
-            New project
-          </button>
-        </div>
-        {section === "Projects" && !query && (!active.length || !hidden) && (
-          <div className={active.length ? "feature compact" : "feature"}>
-            {!!active.length && (
-              <button
-                type="button"
-                className="hideSample"
-                aria-label="Hide sample"
-                title="Hide sample"
-                onClick={() => {
-                  hide(true);
-                  localStorage.setItem(bannerKey, "yes");
+      {section === "usage" ? (
+        <Usage open={(id) => select(id, "Activity")} />
+      ) : (
+        <main className="desk">
+          <div className="row deskHead">
+            <div>
+              <h1>{titles[section]}</h1>
+              <p>
+                {items.length
+                  ? `${plural(sum(items, "total"), "image")} · ${sum(items, "approved").toLocaleString("en-US")} approved · ${plural(sum(items, "boxes"), "box", "boxes")}`
+                  : "Computer vision studio"}
+              </p>
+            </div>
+            <div className="grow" />
+            <label title="Restore project backup" className="outline filePick restore">
+              <FileUp />
+              <span>{copying ? "Restoring…" : "Restore backup"}</span>
+              <input
+                aria-label="Restore project backup"
+                accept=".zip"
+                type="file"
+                disabled={copying}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  e.target.value = "";
+                  copy(true);
+                  try {
+                    const { id } = await api<{ id: number }>("restore", file);
+                    await refresh();
+                    select(id);
+                  } catch (e) {
+                    report((e as Error).message);
+                  } finally {
+                    copy(false);
+                  }
                 }}
-              >
-                <X />
+              />
+            </label>
+            {(section !== "projects" || !!active.length) && (
+              <button type="button" className="primary" onClick={create}>
+                <Plus />
+                New project
               </button>
             )}
-            <div className="featureCopy">
-              <div className="caption">
-                <span /> {active.length ? "Sample project" : "First training run"}
-              </div>
-              <h2>
-                {active.length ? (
-                  <>
-                    Train on the <em>sample dataset</em>
-                  </>
-                ) : (
-                  <>
-                    Train your first <em>object detector</em>
-                  </>
-                )}
-                <b>.</b>
-              </h2>
-              <p>
-                {active.length
-                  ? "60 synthetic images with boxes for four classes, ready for YOLO."
-                  : "Create a project or start with 60 labeled synthetic images."}
-              </p>
-              <div className="row wrap">
-                <button type="button" disabled={busy} onClick={() => demo(true)}>
-                  <Boxes />
-                  {busy ? "Preparing…" : "Create sample"}
-                  <ChevronRight />
-                </button>
-                {!session.cloud && (
-                  <button type="button" disabled={busy} onClick={() => demo(false)}>
-                    Try two photos
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="featureArt">
-              <Coast />
-            </div>
           </div>
-        )}
-        {!active.length && section === "Projects" && !query ? (
-          <div className="onboard">
-            <h2>How it works</h2>
-            <div>
-              {(
-                [
-                  [
-                    ImageIcon,
-                    "01",
-                    "Collect images",
-                    "Import images and annotations or use the sample dataset.",
-                  ],
-                  [Layers, "02", "Review boxes", "Compare model suggestions and choose what to keep."],
-                  [
-                    CircleCheck,
-                    "03",
-                    "Train and evaluate",
-                    session.cloud
-                      ? "Prepare a dataset for Colab and import the results."
-                      : "Train locally or on Colab and compare per-class metrics.",
-                  ],
-                ] as const
-              ).map(([Icon, n, title, desc]) => (
-                <article key={n}>
-                  <Icon />
-                  <small>{n}</small>
-                  <h3>{title}</h3>
-                  <p>{desc}</p>
-                </article>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="hubTools">
-              {hidden && section === "Projects" && (
+          {section === "projects" && !query && !!active.length && (
+            <HostSummary onUsage={() => show("usage")} open={(id) => select(id, "Activity")} />
+          )}
+          {section === "projects" && !query && (!active.length || !hidden) && (
+            <div className={active.length ? "feature compact" : "feature"}>
+              {!!active.length && (
                 <button
                   type="button"
-                  title="Show sample"
-                  className="outline"
+                  className="hideSample"
+                  aria-label="Hide sample"
+                  title="Hide sample"
                   onClick={() => {
-                    hide(false);
+                    hide(true);
                     localStorage.removeItem(bannerKey);
                   }}
                 >
-                  <Boxes />
-                  Sample
+                  <X />
                 </button>
               )}
-              <div className="find">
-                <Search />
-                <input
-                  placeholder="Find a project or class"
-                  aria-label="Find a project or class"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-                {query && (
-                  <button type="button" aria-label="Clear search" onClick={() => search("")}>
-                    <X />
+              <div className="featureCopy">
+                <div className="caption">
+                  <span /> {active.length ? "Sample project" : "First training run"}
+                </div>
+                <h2>
+                  {active.length ? (
+                    <>
+                      Train on the <em>sample dataset</em>
+                    </>
+                  ) : (
+                    <>
+                      Train your first <em>object detector</em>
+                    </>
+                  )}
+                  <b>.</b>
+                </h2>
+                <p>
+                  {active.length
+                    ? "60 synthetic images with boxes for four classes, ready for YOLO."
+                    : `Create a project on ${computerName()} or explore 60 labeled images.`}
+                </p>
+                <div className="row wrap">
+                  {!active.length && (
+                    <button type="button" disabled={busy} onClick={create}>
+                      New project
+                      <ChevronRight />
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={sample}>
+                    <Boxes />
+                    {busy ? "Preparing…" : "Create sample"}
+                    <ChevronRight />
                   </button>
-                )}
+                </div>
               </div>
-              <div className="grow" />
-              <select value={sort} aria-label="Sort projects" onChange={(e) => order(e.target.value)}>
-                <option value="recent">Most recent</option>
-                <option value="name">Name</option>
-                <option value="size">Most images</option>
-              </select>
-              <div className="seg">
-                {[
-                  ["cards", Grid2X2, "Grid"],
-                  ["list", List, "List"],
-                ].map(([mode, Icon, title]) => (
-                  <button
-                    type="button"
-                    aria-label={String(title)}
-                    aria-pressed={prefs.layout === mode}
-                    key={String(mode)}
-                    onClick={() => save({ ...prefs, layout: String(mode) })}
-                  >
+              <div className="featureArt">
+                <Coast />
+              </div>
+            </div>
+          )}
+          {!active.length && section === "projects" && !query ? (
+            <div className="onboard">
+              <h2>How it works</h2>
+              <div>
+                {(
+                  [
+                    [
+                      ImageIcon,
+                      "01",
+                      "Collect images",
+                      "Import images and annotations or use the sample dataset.",
+                    ],
+                    [Layers, "02", "Review boxes", "Compare model suggestions and choose what to keep."],
+                    [
+                      CircleCheck,
+                      "03",
+                      "Train and evaluate",
+                      `Train on ${computerName()} or Google Colab and compare metrics by class.`,
+                    ],
+                  ] as const
+                ).map(([Icon, n, title, desc]) => (
+                  <article key={n}>
                     <Icon />
-                  </button>
+                    <small>{n}</small>
+                    <h3>{title}</h3>
+                    <p>{desc}</p>
+                  </article>
                 ))}
               </div>
             </div>
-            <div className={cards ? "projectGrid" : "projectGrid rows"}>
-              {visible.map((p) => (
-                <article key={p.id} className="projectCard">
-                  <button type="button" className="projectMain" onClick={() => select(p.id)}>
-                    <span className="cover">
-                      {p.cover ? <PhotoImage id={p.cover} thumb /> : <Folder />}
-                      <span>
-                        {p.labels.length} {p.labels.length === 1 ? "class" : "classes"}
-                      </span>
-                    </span>
-                    <span className="projectInfo">
-                      <strong className="truncate">{p.name}</strong>
-                      <small className="truncate">
-                        {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
-                      </small>
-                      <span className="projectStats">
-                        <span>{p.total} images</span>
-                        <span>{p.boxes} objects</span>
-                      </span>
-                      <progress max={Math.max(1, p.total)} value={p.approved} />
-                      <small>
-                        {p.approved} of {p.total} approved
-                      </small>
-                    </span>
+          ) : (
+            <>
+              <div className="hubTools">
+                {hidden && section === "projects" && (
+                  <button
+                    type="button"
+                    title="Show sample"
+                    className="outline"
+                    onClick={() => {
+                      hide(false);
+                      localStorage.setItem(bannerKey, "no");
+                    }}
+                  >
+                    <Boxes />
+                    Sample
                   </button>
-                  <div className="cardActions">
+                )}
+                <div className="find">
+                  <Search />
+                  <input
+                    placeholder="Find a project or class"
+                    aria-label="Find a project or class"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  {query && (
+                    <button type="button" aria-label="Clear search" onClick={() => search("")}>
+                      <X />
+                    </button>
+                  )}
+                </div>
+                <div className="grow" />
+                <select value={sort} aria-label="Sort projects" onChange={(e) => order(e.target.value)}>
+                  <option value="recent">Most recent</option>
+                  <option value="name">Name</option>
+                  <option value="size">Most images</option>
+                </select>
+                <div className="seg">
+                  {[
+                    ["cards", Grid2X2, "Grid"],
+                    ["list", List, "List"],
+                  ].map(([mode, Icon, title]) => (
                     <button
                       type="button"
-                      aria-pressed={!!p.favorite}
-                      title={p.favorite ? "Remove from favorites" : "Add to favorites"}
-                      onClick={() => change(p.id, { favorite: !p.favorite })}
+                      aria-label={String(title)}
+                      aria-pressed={prefs.layout === mode}
+                      key={String(mode)}
+                      onClick={() => save({ ...prefs, layout: String(mode) })}
                     >
-                      <Star fill={p.favorite ? "currentColor" : "none"} />
+                      <Icon />
                     </button>
-                    <button
-                      type="button"
-                      title="Edit project"
-                      onClick={() => {
-                        warn("");
-                        edit(p);
-                      }}
-                    >
-                      <PencilLine />
-                    </button>
-                    <button
-                      type="button"
-                      title={p.archived ? "Restore project" : "Archive project"}
-                      onClick={() => change(p.id, { archived: !p.archived })}
-                    >
-                      {p.archived ? <Undo2 /> : <Archive />}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-            {!visible.length && (
-              <div className="empty">
-                <FolderOpen />
-                <h2>
-                  {query ? "No matches" : section === "Archived" ? "No archived projects" : "No favorites"}
-                </h2>
-                <p>
-                  {query
-                    ? "Try a different name or class."
-                    : section === "Favorites"
-                      ? "Star a project to keep it handy."
-                      : "Restore archived projects here."}
-                </p>
+                  ))}
+                </div>
               </div>
-            )}
-          </>
-        )}
-      </main>
+              <div className={cards ? "projectGrid" : "projectGrid rows"}>
+                {visible.map((p) => (
+                  <article key={p.id} className="projectCard">
+                    <button type="button" className="projectMain" onClick={() => select(p.id)}>
+                      <span className="cover">
+                        {p.cover ? <PhotoImage id={p.cover} thumb /> : <Folder />}
+                        <span>{plural(p.labels.length, "class", "classes")}</span>
+                      </span>
+                      <span className="projectInfo">
+                        <strong className="truncate">{p.name}</strong>
+                        <small className="truncate">
+                          {p.description || p.labels.map((l) => l.split("=")[0]).join(" · ")}
+                        </small>
+                        <span className="projectStats">
+                          <span>{plural(p.total, "image")}</span>
+                          <span>{plural(p.boxes, "box", "boxes")}</span>
+                        </span>
+                        <progress max={Math.max(1, p.total)} value={p.approved} />
+                        <small>
+                          {p.approved} of {p.total} approved
+                        </small>
+                      </span>
+                    </button>
+                    <div className="cardActions">
+                      <button
+                        type="button"
+                        aria-pressed={!!p.favorite}
+                        title={p.favorite ? "Remove from favorites" : "Add to favorites"}
+                        onClick={() => change(p.id, { favorite: !p.favorite })}
+                      >
+                        <Star fill={p.favorite ? "currentColor" : "none"} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Edit project"
+                        onClick={() => {
+                          warn("");
+                          edit(p);
+                        }}
+                      >
+                        <PencilLine />
+                      </button>
+                      <button
+                        type="button"
+                        title={p.archived ? "Restore project" : "Archive project"}
+                        onClick={() => change(p.id, { archived: !p.archived })}
+                      >
+                        {p.archived ? <Undo2 /> : <Archive />}
+                      </button>
+                      {!!p.archived && (
+                        <button type="button" title="Delete project" onClick={() => erase(p)}>
+                          <Trash2 />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {!visible.length && (
+                <div className="empty">
+                  <FolderOpen />
+                  <h2>
+                    {query ? "No matches" : section === "archived" ? "No archived projects" : "No favorites"}
+                  </h2>
+                  <p>
+                    {query
+                      ? "Try a different name or class."
+                      : section === "favorites"
+                        ? "Star a project to keep it handy."
+                        : "Archive a project to hide it from the list without deleting anything."}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      )}
       {editing && (
         <Modal title="Edit project" close={() => edit(undefined)}>
           <form
@@ -867,35 +943,10 @@ export function Hub({
                 onChange={(e) => edit({ ...editing, description: e.target.value })}
               />
             </label>
-            {session.cloud ? (
-              <button
-                type="button"
-                className="outline"
-                disabled={copying}
-                onClick={async () => {
-                  copy(true);
-                  warn("");
-                  try {
-                    download(
-                      await (await import("./browser")).backup(editing.id),
-                      `cota-project-${editing.id}.zip`,
-                    );
-                  } catch (e) {
-                    warn((e as Error).message);
-                  } finally {
-                    copy(false);
-                  }
-                }}
-              >
-                <FileDown />
-                {copying ? "Preparing…" : "Download project backup"}
-              </button>
-            ) : (
-              <a className="outline" href={`/api/backup?project=${editing.id}`}>
-                <FileDown />
-                Download project backup
-              </a>
-            )}
+            <FileLink path={`backup?project=${editing.id}`}>
+              <FileDown />
+              Download project backup
+            </FileLink>
             <small>
               Includes images, classes, groups, boxes, splits and drafts. Excludes keys, prediction jobs and
               reports.

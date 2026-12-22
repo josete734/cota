@@ -125,5 +125,14 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(self.call("/api/sample","{}",Cookie=cookie,Origin="")[0],400)
         self.assertTrue(json.loads(self.call("/api/session",Cookie=cookie)[2])["lan"])
         self.assertIn("Private project",self.call("/api/projects",Cookie=cookie)[2])
+        # A paired device can use the accounts on the computer but not change them.
+        trusted={"Cookie":cookie,"X-Cota":"1"}
+        with patch("cota.colab.executable",return_value=None):
+            self.assertEqual(json.loads(self.call("/api/colab-account",'{"action":"status"}',**trusted)[2]),
+                             {"status":"missing"})
+            for path,data in (("colab-account",'{"action":"start"}'),("connections","{}"),("quit","{}")):
+                status,_,body=self.call("/api/"+path,data,**trusted)
+                self.assertEqual((status,"on its own computer" in body),(400,True),path)
+        self.assertEqual(self.call("/api/connections",Cookie=cookie)[0],400)
         self.assertEqual(self.call("/lan/revoke","",True)[0],200)
         self.assertEqual(self.call("/api/projects",Cookie=cookie)[0],401)

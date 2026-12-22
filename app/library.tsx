@@ -10,7 +10,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
-import { api, browserOnly } from "./domain";
+import { api, largestFile, plural } from "./domain";
+import { HostImage } from "./photo";
 
 type Source = {
   provider: string;
@@ -87,7 +88,9 @@ export function Library({ pid, finish, report }: Props) {
     setBusy(false);
     confirm(false);
     setSelected(failed);
-    setProgress(`${count} added · ${duplicates} duplicates · ${failed.length} failed`);
+    setProgress(
+      `${plural(count, "image")} added · ${plural(duplicates, "duplicate")} skipped · ${failed.length} failed`,
+    );
     if (reason) report(reason);
     else if (!duplicates) finish();
   }
@@ -149,7 +152,7 @@ export function Library({ pid, finish, report }: Props) {
       {found && (
         <>
           <div className="row">
-            <strong>{found.items.length} verified results</strong>
+            <strong>{plural(found.items.length, "verified result")}</strong>
             <div className="grow" />
             <button
               type="button"
@@ -190,15 +193,7 @@ export function Library({ pid, finish, report }: Props) {
                       setProgress("");
                     }}
                   >
-                    <img
-                      alt=""
-                      loading="lazy"
-                      src={
-                        browserOnly()
-                          ? `/api/catalog?provider=${s.provider}&id=${s.id}&thumb=1`
-                          : `/api/library-thumb?provider=${s.provider}&id=${s.id}`
-                      }
-                    />
+                    <HostImage path={`library-thumb?provider=${s.provider}&id=${s.id}`} alt="" />
                     <span>{checked && <Check />}</span>
                     <strong className="truncate" title={s.title}>
                       {s.title}
@@ -234,7 +229,7 @@ export function Library({ pid, finish, report }: Props) {
               onClick={add}
             >
               <ArrowDownToLine />
-              Import {selected.length}
+              Import {plural(selected.length, "image")}
             </button>
           </div>
           {progress && <p role="status">{progress}</p>}
@@ -259,7 +254,7 @@ export function ZipForm({ pid, finish, report }: Props) {
         file,
       );
       setResult(
-        `${row.added} images added · ${row.boxes} boxes · ${row.duplicates} duplicates. Review drafts before training.`,
+        `${plural(row.added, "image")} added · ${plural(row.boxes, "box", "boxes")} · ${plural(row.duplicates, "duplicate")} skipped. Review drafts before training.`,
       );
     } catch (e) {
       report((e as Error).message);
@@ -291,18 +286,18 @@ export function ZipForm({ pid, finish, report }: Props) {
           disabled={busy || !!result}
           onChange={(e) => setFile(e.target.files?.[0])}
         />
-        <small>160 MiB compressed · 512 MiB extracted</small>
+        <small>Up to {largestFile()} · 40,000 files</small>
       </label>
       {result ? (
         <>
           <p>{result}</p>
-          <button type="button" className="primary" onClick={finish}>
+          <button type="button" className="primary" onClick={() => finish()}>
             Review images
           </button>
         </>
       ) : (
         <button type="button" className="primary" disabled={!file || busy} onClick={upload}>
-          {busy ? "Importing…" : "Import dataset"}
+          {busy ? "Importing…" : "Import labeled ZIP"}
         </button>
       )}
     </div>

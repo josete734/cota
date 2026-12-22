@@ -10,14 +10,14 @@ body:
     id: version
     attributes:
       label: Cota version or commit
-      placeholder: v0.7.0
+      placeholder: 1.1.0
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: Environment
-      description: Include your OS, browser or MCP client, Python version and installation method.
+      description: Include your OS, browser or MCP client, and whether you use the launcher, a manual installation or Cota Web.
     validations:
       required: true
   - type: textarea

@@ -73,13 +73,54 @@ class McpTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-m", "cota.mcp_server"], cwd=ROOT, timeout=10,
             input='{"jsonrpc":"2.0","id":1,"method":"ping"}\n{\n[]\n'
+                  '{"jsonrpc":"2.0","method":"nothing"}\n'
+                  '{"jsonrpc":"2.0","id":3,"method":"nothing"}\n'
+                  '{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"x"}}\n'
                   '{"jsonrpc":"2.0","id":2,"method":"ping"}\n',
             capture_output=True, text=True, check=True,
         )
         rows = [json.loads(line) for line in result.stdout.splitlines()]
-        self.assertEqual([row["id"] for row in rows], [1, None, None, 2])
-        self.assertEqual(rows[1]["error"]["code"], -32700)
-        self.assertEqual(rows[2]["error"]["code"], -32600)
+        self.assertEqual([row["id"] for row in rows], [1, None, None, 3, 4, 2])
+        self.assertEqual([row["error"]["code"] for row in rows[1:5]], [-32700, -32600, -32601, -32602])
+
+    @patch("cota.mcp_server.api")
+    def test_arguments_must_match_the_published_schema(self, api):
+        labels = dict(name="Birds", confirm=True)
+        for name, arguments, message in [
+            ("projects", dict(extra=1), "Unknown"),
+            ("detail", {}, "Missing"),
+            ("detail", dict(id="7"), "integer"),
+            ("detail", dict(id=True), "integer"),
+            ("create_project", dict(labels, labels="Owl"), "array"),
+            ("create_project", dict(labels, labels=["Owl", 3]), "string"),
+            ("export", dict(project=1, format="zip", confirm=True), "one of"),
+            ("diff_versions", dict(project=1), "Missing"),
+        ]:
+            with self.subTest(name=name, arguments=arguments), self.assertRaisesRegex(Invalid, message):
+                mcp_server.call("cota_" + name, arguments)
+        api.assert_not_called()
+        # Every tool must accept its own schema, so no published keyword goes unchecked.
+        known = {"type", "enum", "minimum", "maximum", "minItems", "maxItems", "uniqueItems", "items", "oneOf",
+                 "properties", "required", "additionalProperties", "description", "default", "title"}
+        def keywords(schema):
+            yield from schema.keys()
+            children = [schema["items"]] if "items" in schema else []
+            for child in [*children, *schema.get("properties", {}).values(), *schema.get("oneOf", ())]:
+                yield from keywords(child)
+        for tool in mcp_server.schemas():
+            self.assertLessEqual(set(keywords(tool["inputSchema"])), known, tool["name"])
+
+    def test_summary_bounds_its_lists_and_reports_the_totals(self):
+        ids = list(range(500))
+        data = dict(
+            classes=[dict(name="Owl", train=5, val=0, test=0), dict(name="Hen", train=1, val=0, test=0)],
+            classImages={"Owl": ids, "Hen": [1]}, negative=ids, tiny=[], duplicates=ids,
+        )
+        with patch("cota.mcp_server.api", return_value=data):
+            result = mcp_server.call("cota_summary", dict(project=1, classLimit=1))
+        self.assertEqual(len(result["negative"]), mcp_server.MAX_IDS)
+        self.assertEqual((result["negativeTotal"], result["tinyTotal"]), (500, 0))
+        self.assertEqual({k: len(v) for k, v in result["classImages"].items()}, {"Owl": mcp_server.MAX_IDS})
 
     def test_expensive_actions_require_confirmation_and_never_accept_keys(self):
         with self.assertRaisesRegex(Invalid, "confirm:true"):
@@ -120,6 +161,25 @@ class McpTests(unittest.TestCase):
         self.assertEqual(result, {"jobs": [42]})
         self.assertEqual(calls[0][0], "predict")
         self.assertNotIn("key", json.dumps(calls[0][1]))
+
+    @patch("cota.mcp_server.api", return_value={"job": 9})
+    def test_long_runs_only_continue_an_interrupted_one(self, api):
+        args = dict(project=1, model="yolo26n.pt", epochs=300, size=640, device="cpu", confirm=True)
+        with self.assertRaisesRegex(Invalid, "200 epochs"):
+            mcp_server.call("cota_train", args)
+        api.assert_not_called()
+        # The server only resumes with the epochs of the original run, up to 1,000.
+        mcp_server.call("cota_train", dict(args, options={"resume": 4}))
+        self.assertEqual(api.call_args.args[1]["epochs"], 300)
+
+    def test_answers_are_utf8_on_every_system(self):
+        message = dict(jsonrpc="2.0", id=1, method="resources/read", params=dict(uri=mcp_server.APP_URI))
+        result = subprocess.run(
+            [sys.executable, "-m", "cota.mcp_server"], cwd=ROOT, timeout=10, capture_output=True, check=True,
+            input=json.dumps(message).encode() + b"\n", env=dict(os.environ, PYTHONIOENCODING="cp1252"),
+        )
+        self.assertTrue(result.stdout.endswith(b"}\n"))
+        self.assertIn("·", json.loads(result.stdout)["result"]["contents"][0]["text"])
 
     def test_newline_delimited_stdio_protocol(self):
         env = dict(os.environ, COTA_URL="http://127.0.0.1:1", COTA_MCP_READ_ONLY="1")

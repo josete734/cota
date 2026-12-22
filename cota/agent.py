@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import stat
 
+from . import support
 from .store import require
 
 
@@ -69,9 +70,7 @@ def estimate(configs, count, budget):
 
 
 def location():
-    return Path(
-        os.environ.get("COTA_MCP_LOG", Path.home() / "Library/Application Support/Cota/agent-activity.jsonl")
-    )
+    return Path(os.environ.get("COTA_MCP_LOG") or support() / "agent-activity.jsonl")
 
 
 def record(action, params, accepted, result):

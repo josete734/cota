@@ -1,8 +1,7 @@
 import { ArrowUpRight, ChartNoAxesCombined, Download, FileUp, LoaderCircle } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, type Project } from "./domain";
-import type { Run } from "./metrics";
-import { RunDetails } from "./metrics";
+import { useCallback, useEffect, useState } from "react";
+import { api, computerName, type Project } from "./domain";
+import { type Run, RunDetails } from "./metrics";
 import { download, type Entry, hash, unzip, zip } from "./zip";
 
 export const notebook =
@@ -103,8 +102,11 @@ export function ColabResults({ project, account }: { project: Project; account: 
   const [busy, wait] = useState(false);
   const key = `cota.colab.${account}.${project.id}`;
   useEffect(() => {
-    const data = localStorage.getItem(key);
-    if (data) setRun(JSON.parse(data));
+    try {
+      setRun(JSON.parse(localStorage.getItem(key) || "null") || undefined);
+    } catch {
+      localStorage.removeItem(key);
+    }
   }, [key]);
   async function read(file: File) {
     wait(true);
@@ -112,7 +114,11 @@ export function ColabResults({ project, account }: { project: Project; account: 
     try {
       const result = await parseResult(file, project);
       setRun(result);
-      localStorage.setItem(key, JSON.stringify(result));
+      try {
+        localStorage.setItem(key, JSON.stringify(result));
+      } catch {
+        warn("This browser has no space left for the report. It stays visible until you reload.");
+      }
     } catch (e) {
       warn((e as Error).message);
     } finally {
@@ -120,7 +126,7 @@ export function ColabResults({ project, account }: { project: Project; account: 
     }
   }
   return (
-    <article className="job colabResult">
+    <article className="job">
       <div className="row wrap">
         <ChartNoAxesCombined />
         <strong>Google Colab</strong>
@@ -140,8 +146,8 @@ export function ColabResults({ project, account }: { project: Project; account: 
         </label>
       </div>
       <p>
-        Choose the ZIP from the notebook. This browser keeps only the latest report. The weights stay in your
-        ZIP.
+        Choose the results ZIP from the notebook to see its metrics here. This browser keeps the latest
+        report. The weights stay in your ZIP.
       </p>
       {error && <p className="error">{error}</p>}
       {run && (
@@ -181,9 +187,11 @@ type ColabState = {
   flow?: string;
 };
 export function ColabAccount({
+  manage,
   remote = false,
   onStatus,
 }: {
+  manage: boolean;
   remote?: boolean;
   onStatus: (ok: boolean) => void;
 }) {
@@ -191,32 +199,19 @@ export function ColabAccount({
   const [busy, work] = useState(true);
   const [error, fail] = useState("");
   const [confirm, ask] = useState(false);
-  const [refresh, check] = useState(0);
-  useEffect(() => {
-    let active = true;
+  const load = useCallback(() => {
     work(true);
+    fail("");
+    set(undefined);
     api<ColabState>("colab-account", { action: "status" })
       .then((s) => {
-        if (active) {
-          set(s);
-          onStatus(s.status === "connected");
-        }
+        set(s);
+        onStatus(s.status === "connected");
       })
-      .catch(() => {
-        if (active)
-          fail(
-            refresh
-              ? "Still unavailable. Update Cota and the host bridge, then retry."
-              : "Unable to check Colab. Check the host network, keyring and Cota version.",
-          );
-      })
-      .finally(() => {
-        if (active) work(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [refresh, onStatus]);
+      .catch((e) => fail(e.message))
+      .finally(() => work(false));
+  }, [onStatus]);
+  useEffect(load, [load]);
   async function run(action: string, code?: string) {
     if (busy) return;
     work(true);
@@ -241,7 +236,7 @@ export function ColabAccount({
     }
   }
   return (
-    <section className="googleAccount" aria-label="Google Colab">
+    <div className="providerRow">
       <div className="row wrap">
         <div>
           <strong>Google Colab</strong>
@@ -259,35 +254,33 @@ export function ColabAccount({
           </small>
         </div>
         <div className="grow" />
-        {!confirm && state?.status !== "pending" && (
+        {manage && state?.status === "disconnected" && (
           <button
-            className="link"
             type="button"
+            className="outline"
+            aria-label="Connect Google Colab"
             disabled={busy}
-            onClick={() => {
-              fail("");
-              set(undefined);
-              check((n) => n + 1);
-            }}
+            onClick={() => run("start")}
           >
-            Refresh Colab
+            Connect
           </button>
         )}
-        {state?.status === "disconnected" && (
-          <button type="button" className="outline" disabled={busy} onClick={() => run("start")}>
-            Connect Colab
-          </button>
-        )}
-        {state?.status === "connected" && !confirm && (
-          <button type="button" className="outline" disabled={busy} onClick={() => ask(true)}>
-            Disconnect Colab
+        {manage && state?.status === "connected" && !confirm && (
+          <button
+            type="button"
+            className="outline"
+            aria-label="Disconnect Google Colab"
+            disabled={busy}
+            onClick={() => ask(true)}
+          >
+            Disconnect
           </button>
         )}
       </div>
       {state?.status === "missing" && (
         <p>
-          Install the official CLI on the computer running Cota, then refresh. Use a desktop keyring on macOS
-          or Linux. The notebook works without the CLI.<code>uv tool install google-colab-cli</code>
+          To train on Colab from Cota, install the official CLI on {computerName()}, then refresh. It needs a
+          system keyring. The notebook works without it. <code>uv tool install google-colab-cli</code>
         </p>
       )}
       {state?.status === "pending" && (
@@ -302,8 +295,8 @@ export function ColabAccount({
           }}
         >
           <p>
-            Sign in with Google and paste the one-time code within five minutes. This connects the shared
-            Colab CLI on this computer. {remote ? "The code passes through the HTTPS relay." : ""}
+            Sign in with Google and paste the one-time code within five minutes. This connects the Colab CLI
+            on {computerName()}. {remote && "The code passes through Cota Web over HTTPS."}
           </p>
           <a className="outline" target="_blank" rel="noopener noreferrer" href={state.url}>
             Continue with Google <ArrowUpRight />
@@ -325,7 +318,7 @@ export function ColabAccount({
       {confirm && (
         <div>
           <p>
-            This signs the shared Colab CLI out on this computer, including terminal access. It does not stop
+            This signs out the Colab CLI on {computerName()}, including terminal access. It does not stop
             running Google sessions or revoke Google permissions.
           </p>
           <div className="row wrap">
@@ -333,7 +326,7 @@ export function ColabAccount({
               Cancel
             </button>
             <button className="primary" type="button" onClick={() => run("disconnect")}>
-              Confirm Colab disconnect
+              Confirm disconnect
             </button>
           </div>
         </div>
@@ -343,6 +336,6 @@ export function ColabAccount({
           {error}
         </small>
       )}
-    </section>
+    </div>
   );
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { type Box, iou, merge, move, type Prediction, planPartitions, rectangle, votes } from "../app/domain";
+import {
+  type Box,
+  iou,
+  merge,
+  move,
+  type Prediction,
+  planPartitions,
+  rectangle,
+  runName,
+  votes,
+} from "../app/domain";
 
 const b: Box = { label: "bird", x: 0.25, y: 0.25, w: 0.5, h: 0.5, ref: "1.0" };
 describe("dataset partitions", () => {
@@ -20,6 +30,17 @@ describe("dataset partitions", () => {
     expect(() => planPartitions([], { train: 70, val: 20, test: 10 })).toThrow();
     expect(() => planPartitions([{ id: 1, batch: "" }], { train: 90, val: 20, test: 0 })).toThrow();
     expect(() => planPartitions([{ id: 1, batch: "" }], { train: 100, val: 0, test: 0 })).toThrow();
+  });
+});
+
+describe("job names", () => {
+  it("shows the provider, size and device in words", () => {
+    expect(runName("yolo · yolo26n.pt")).toBe("Local YOLO · yolo26n.pt");
+    expect(runName("yolo26n.pt · 640px · cpu")).toBe("yolo26n.pt · 640 px · CPU");
+    expect(runName("yolo11n.pt · 640px · colab-t4 · cota-1")).toBe(
+      "yolo11n.pt · 640 px · Google Colab · T4 GPU · cota-1",
+    );
+    expect(runName("Tracking · image 12")).toBe("Tracking · image 12");
   });
 });
 

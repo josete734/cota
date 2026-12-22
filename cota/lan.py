@@ -2,6 +2,7 @@
 import hashlib
 import html
 import ipaddress
+import os
 import re
 import secrets
 import socket
@@ -15,6 +16,8 @@ from urllib.parse import parse_qs
 from .store import require
 
 COOKIE = "__Host-cota-lan"
+MARK = ('<svg viewBox="0 0 36 36" width="28" height="28" fill="none" stroke="currentColor" stroke-width="3.5" '
+        'aria-hidden="true"><path d="M13 4H4v9m19-9h9v9M4 23v9h9m10 0h9v-9"/><path d="M23 13a7 7 0 1 0 0 10"/></svg>')
 SESSION_TTL = 12 * 3600
 PRIVATE = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
@@ -82,7 +85,7 @@ class LanServer(StudioServer):
     def __init__(self, address, port, handler, cert, key, name=None):
         if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.local", name, re.I):
             raise ValueError("The network name must end in .local.")
-        if key.stat().st_mode & 0o077:
+        if os.name != "nt" and key.stat().st_mode & 0o077:
             raise ValueError("Restrict the TLS key to its owner (chmod 600).")
         self.network = address.network
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -123,21 +126,22 @@ def page(handler, title, content, status=200):
 <title>{title} · Cota</title>
 <style>
 *{{box-sizing:border-box}}body{{margin:0;min-height:100svh;display:grid;place-items:center;
-background:#f2f6f7;color:#172635;font:16px/1.5 system-ui,sans-serif;padding:16px}}
-main{{background:white;border:1px solid #dfe5eb;border-radius:20px;padding:clamp(20px,5vw,36px);
-width:min(100%,490px);min-width:0;box-shadow:0 12px 40px #1726350b}}
-header{{display:flex;align-items:center;gap:12px;font-weight:740;font-size:23px;letter-spacing:-.04em}}
-header i{{width:32px;height:32px;border:6px solid #06736f;border-radius:11px;display:grid;place-items:center}}
-i:after{{content:'';width:10px;height:10px;background:#ff7849;border-radius:50%}}
-header span{{margin-left:auto;background:#e2f5f2;color:#086862;font-size:12px;letter-spacing:0;padding:5px 10px;border-radius:20px}}
-h1{{font-size:26px;letter-spacing:-.04em;margin:28px 0 10px;line-height:1.2}}
-p,details{{font-size:14px;color:#516370}}a{{color:#086862;overflow-wrap:anywhere}}
+background:#f3f4f7;color:#101013;font:16px/1.5 system-ui,sans-serif;padding:16px}}
+main{{background:white;border:1px solid #dedee4;border-radius:16px;padding:clamp(20px,5vw,36px);
+width:min(100%,490px);min-width:0}}
+header{{display:flex;align-items:center;gap:10px;font-weight:650;font-size:20px}}svg{{color:#203ce1}}
+header span{{margin-left:auto;background:#edf0ff;color:#142cbf;font-size:12px;font-weight:500;padding:4px 10px;border-radius:20px}}
+h1{{font-size:26px;font-weight:600;letter-spacing:-.02em;margin:28px 0 10px;line-height:1.2}}
+p,label,details{{font-size:14px;color:#626573}}a{{color:#142cbf;overflow-wrap:anywhere}}
 code{{display:block;font-size:13px;overflow-wrap:anywhere;margin:8px 0}}
-form{{margin:16px 0}}button,input,output{{display:block;width:100%;border-radius:10px;padding:12px;
-font:inherit;text-align:center}}input,output{{border:1px solid #b5c8cd;font:600 24px monospace;
-letter-spacing:.16em;margin:6px 0 12px}}button{{background:#06736f;color:white;border:0;cursor:pointer;font-weight:600}}
-.secondary{{color:#25384d;background:#edf2f6}}summary{{cursor:pointer}}output{{background:#e2f5f2;border:none;color:#086862}}
-</style><main><header><i></i>Cota<span>Local network</span></header><h1>{title}</h1>{content}</main></html>""".encode()
+form{{margin:16px 0}}button,input,output{{display:block;width:100%;border-radius:8px;padding:12px;
+font:inherit;text-align:center}}input,output{{border:1px solid #b9bdc9;color:#101013;font:600 24px ui-monospace,monospace;
+letter-spacing:.16em;margin:6px 0 12px}}button{{background:#101013;color:white;border:1px solid #101013;cursor:pointer;font-weight:600}}
+button:hover{{background:#203ce1;border-color:#203ce1}}.secondary{{color:#101013;background:white;border-color:#dedee4}}
+.secondary:hover{{background:#ebedf1;border-color:#dedee4}}
+:focus-visible{{outline:2px solid #203ce1;outline-offset:2px}}
+summary{{cursor:pointer}}output{{background:#edf0ff;border-color:#edf0ff;color:#142cbf}}
+</style><main><header>{MARK}Cota<span>Local network</span></header><h1>{title}</h1>{content}</main></html>""".encode()
     handler.reply(status, "text/html; charset=utf-8", len(body))
     handler.wfile.write(body)
 
@@ -174,13 +178,13 @@ def admin(handler, lan, action):
 
 
 def login(handler, failed=False):
-    message = "<p role='alert'>Invalid or expired code. Generate a new one on the host.</p>" if failed else ""
+    message = "<p role='alert'>Invalid or expired code. Generate a new one on the host computer.</p>" if failed else ""
     page(handler, "Pair this device", f"""
 <p>On the computer running Cota, open <b>Settings → Local network</b> and generate a code.</p>{message}
 <form method="post" action="/lan/join"><label>One-time code
 <input name="code" type="text" inputmode="numeric" pattern="[0-9]{{8}}" maxlength="8" autocomplete="one-time-code" autofocus required></label>
 <button>Open Cota</button></form>
-<p>Sessions last 12 hours. You will work on projects stored on the host.</p>""",
+<p>Sessions last 12 hours. Projects stay on the host computer.</p>""",
          403 if failed else 200)
 
 
@@ -216,7 +220,7 @@ def authorize(handler, path):
                 handler.send_json({"error":"Pair the device again."},401)
             return False
         if path == "/lan" and not post:
-            page(handler, "Device paired", """<p>Projects are stored on the host.</p>
+            page(handler, "Device paired", """<p>Projects stay on the host computer.</p>
 <form method="post" action="/lan/leave"><button>Disconnect this device</button></form><a href="/">Back to Cota</a>""")
             return False
         if post and path == "/lan/leave":

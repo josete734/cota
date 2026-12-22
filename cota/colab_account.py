@@ -25,7 +25,7 @@ keyring.delete_password(auth.KEYRING_SERVICE_NAME, auth.KEYRING_USERNAME)
 """
 LOCK = threading.RLock()
 pending = None
-FAILURE = "Colab did not respond. Check your connection and the host keyring, then retry."
+FAILURE = "Colab did not respond. Check your connection and the computer's keyring, then retry."
 
 
 def stop():
@@ -129,7 +129,7 @@ def handle(data, queue):
                 finally:
                     close(process)
                 result = check(cli)
-                require(result["status"] == "connected", "Unlock the host keyring and try again.")
+                require(result["status"] == "connected", "Unlock the computer's keyring and try again.")
                 return result
             if action == "start":
                 stop()
@@ -147,7 +147,7 @@ def handle(data, queue):
                 result = subprocess.run([str(python), "-I", "-c", SIGN_OUT], timeout=35,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
-                require(result.returncode == 0, "Could not remove the CLI session. Check the host keyring.")
+                require(result.returncode == 0, "Could not remove the CLI session. Check the computer's keyring.")
                 return {"status":"disconnected"}
     except (OSError, subprocess.SubprocessError, UnicodeError):
         raise Invalid(FAILURE) from None

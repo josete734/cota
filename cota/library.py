@@ -12,12 +12,12 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import Request
 
 from PIL import Image, ImageOps
 
 from . import USER_AGENT
-from .providers import NoRedirect
+from .providers import connect
 from .store import Invalid, clean, require
 
 CC0 = "https://creativecommons.org/publicdomain/zero/1.0/"
@@ -58,7 +58,7 @@ def fetch(url, limit=4_000_000):
     req = Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
     timeout = 4.5 if url.startswith(OPENVERSE) else 14
     try:
-        with slots, build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=timeout) as response:
+        with slots, connect(req, timeout) as response:
             data = response.read(limit + 1)
             require(len(data) <= limit, "File exceeds download limit.")
             return data

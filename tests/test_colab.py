@@ -78,7 +78,8 @@ class ColabTests(unittest.TestCase):
             elif action == "download":
                 self.assertEqual(args[0], "content/output.zip")
                 with zipfile.ZipFile(args[-1], "w") as archive:
-                    for key, value in {"progress":"2", "metrics.json":'{"mAP":0.5}', "validation.json":"{}",
+                    metrics = '{"metrics/mAP50(B)":0.5,"metrics/mAP50-95(B)":0.25}'
+                    for key, value in {"progress":"2", "metrics.json":metrics, "validation.json":"{}",
                                        "fit/results.csv":"epoch\n1\n2", "fit/weights/best.pt":"weights"}.items():
                         archive.writestr(key, value)
             return True
@@ -87,6 +88,7 @@ class ColabTests(unittest.TestCase):
         status = self.wait()
         self.assertEqual(status["status"], "done", status)
         self.assertEqual(status["done"], 2)
+        self.assertEqual(status["message"], f"cota-{job}.pt · mAP50 0.500 · mAP50–95 0.250")
         self.assertEqual((self.root/f"models/cota-{job}.pt").read_text(), "weights")
         self.assertEqual([c.args[2] for c in command.call_args_list], ["new","upload","exec","download","stop"])
         self.assertEqual(len({c.args[1] for c in command.call_args_list}), 1)

@@ -1,6 +1,7 @@
 """MCP stdio server for a running Cota instance."""
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import __version__, agent, mcp_extra
+from . import __version__, agent, mcp_extra, support
 from .store import Invalid, require
 
 PROTOCOL = "2025-11-25"
@@ -16,22 +17,25 @@ SUPPORTED = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 BASE = os.environ.get("COTA_URL", "http://127.0.0.1:4918").rstrip("/")
 READ_ONLY = os.environ.get("COTA_MCP_READ_ONLY", "0") == "1"
 MAX_EXPORT = 600 * 1024**2
-EXPORT_DIR = Path(
-    os.environ.get(
-        "COTA_MCP_EXPORT_DIR",
-        str(Path.home() / "Library/Application Support/Cota/exports"),
-    )
-)
+MAX_IDS = 200
+EXPORT_DIR = Path(os.environ.get("COTA_MCP_EXPORT_DIR") or support() / "exports")
 
 
 def api(path, body=None, *, raw=False):
-    data = body if raw or isinstance(body,bytes) else (None if body is None else json.dumps(body).encode())
+    """Call the local service. `body` can be JSON, bytes or an open file, which is sent without loading it."""
     headers = {"X-Cota": "1"}
-    if not raw and body is not None and not isinstance(body,bytes):
+    if hasattr(body, "read"):
+        headers["Content-Length"] = str(os.fstat(body.fileno()).st_size)
+    if isinstance(body, bytes) or hasattr(body, "read"):
+        headers["Content-Type"] = "application/octet-stream"
+    elif body is not None:
+        body = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(f"{BASE}/api/{path}", data=data, headers=headers)
+    request = urllib.request.Request(f"{BASE}/api/{path}", data=body, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=600 if path=="studio" else 120) as response:
+        # Reads are quick. Exports, imports and analysis can take minutes.
+        slow = raw or body is not None
+        with urllib.request.urlopen(request, timeout=3600 if slow else 120) as response:
             if not raw:
                 return json.load(response)
             size = int(response.headers.get("Content-Length", 0))
@@ -46,10 +50,57 @@ def api(path, body=None, *, raw=False):
         except (ValueError, AttributeError):
             message = "Request rejected."
         raise Invalid(message) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except OSError as exc:
+        if isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+            raise Invalid(
+                "Cota did not answer in time and may still be working. Check the project before retrying."
+            ) from None
         raise Invalid(
             f"Cota is unavailable at {BASE}. Start the local service."
         ) from None
+
+
+class Unsupported(Invalid):
+    pass
+
+
+TYPES = dict(string=str, integer=int, number=(int, float), boolean=bool, array=list, object=dict)
+
+
+def check(schema, value, name="arguments"):
+    """Enforce the published schema. A wrong type must fail instead of changing the result."""
+    if "oneOf" in schema:
+        for option in schema["oneOf"]:
+            try:
+                return check(option, value, name)
+            except Invalid:
+                continue
+        raise Invalid(f"Check {name}.")
+    kind = schema.get("type")
+    # Python counts booleans as integers.
+    require(kind is None or isinstance(value, TYPES[kind]) and isinstance(value, bool) == (kind == "boolean"),
+            f"{name} must be of type {kind}.")
+    if "enum" in schema:
+        require(value in schema["enum"], f"{name} must be one of: {', '.join(schema['enum'])}.")
+    if kind in ("integer", "number"):
+        low, high = schema.get("minimum", -math.inf), schema.get("maximum", math.inf)
+        require(low <= value <= high, f"{name} is out of range.")
+    if kind == "array":
+        low, high = schema.get("minItems", 0), schema.get("maxItems", math.inf)
+        require(low <= len(value) <= high, f"{name} has {len(value)} items. Use {low} to {high}."
+                if high < math.inf else f"{name} needs at least {low} items.")
+        for item in value:
+            check(schema.get("items", {}), item, name)
+        require(not schema.get("uniqueItems") or len({json.dumps(v) for v in value}) == len(value),
+                f"{name} has repeated items.")
+    if kind == "object":
+        fields = schema.get("properties", {})
+        missing = [key for key in schema.get("required", ()) if key not in value]
+        require(not missing, f"Missing in {name}: {', '.join(missing)}.")
+        unknown = sorted(value.keys() - fields.keys())
+        require(not unknown or schema.get("additionalProperties", True), f"Unknown in {name}: {', '.join(unknown)}.")
+        for key in fields.keys() & value.keys():
+            check(fields[key], value[key], key)
 
 
 def confirm(arguments):
@@ -91,7 +142,6 @@ def export(arguments):
     project = int(arguments["project"])
     backup = arguments.get("backup") is True
     kind = arguments.get("format", "all")
-    require(kind in ("all", "yolo", "coco", "voc", "csv","segment","obb","classify"), "Unsupported format.")
     data = api(
         f"backup?project={project}"
         if backup
@@ -117,7 +167,7 @@ TOOLS = [
         "Check the service, configured models and overall review progress.",
         {},
     ),
-    ("projects", "List projects, classes, images, approvals and object counts.", {}),
+    ("projects", "List projects with their classes, image counts, approvals and box counts.", {}),
     (
         "images",
         "List images by project with filtering and pagination.",
@@ -137,7 +187,7 @@ TOOLS = [
     ),
     (
         "summary",
-        "Inspect dataset quality, class coverage and splits.",
+        "Inspect dataset quality, class coverage and splits. Each group lists up to 200 image IDs next to its total.",
         dict(project={"type": "integer"}, classLimit={"type": "integer"}),
     ),
     (
@@ -156,7 +206,7 @@ TOOLS = [
     ),
     (
         "review",
-        "Save a draft or approve the full box list using the version from cota_detail. Requires confirm:true.",
+        "Save a draft or approve the full box list using the version from cota_detail. A new split also applies to the other images in the same capture group and raises their versions. Requires confirm:true.",
         dict(
             id={"type": "integer"},
             version={"type": "integer"},
@@ -307,21 +357,22 @@ def schemas():
 
 def call(name, arguments):
     action = name.removeprefix("cota_")
-    if action not in {tool[0] for tool in TOOLS} or not enabled(action):
-        raise Invalid("Unknown tool or unavailable in read-only mode.")
+    schema = next((t["inputSchema"] for t in schemas() if t["name"] == "cota_" + action), None)
+    require(schema, "Unknown tool or unavailable in read-only mode.")
     require(isinstance(arguments, dict), "Invalid arguments.")
+    # Some clients send null for the options they leave out.
+    arguments = {key: value for key, value in arguments.items() if value is not None}
     if action in WRITE_TOOLS:
         confirm(arguments)
+    check(schema, arguments)
     if action in ("auto_label","estimate_cost"):
         configs=arguments["configs"]
-        require(isinstance(configs,list) and 1<=len(configs)<=6,"Choose 1 to 6 models.")
-        require(all(isinstance(c,dict) and set(c)<={"kind","model","confidence","tile","url"} for c in configs),
-                "MCP does not accept keys. Configure providers.json on the host.")
+        require(1<=len(configs)<=6,"Choose 1 to 6 models.")
+        require(all(set(c)<={"kind","model","confidence","tile","url"} for c in configs),
+                "MCP does not accept keys. Connect accounts in Cota under Settings.")
         if action=="auto_label" and any(c.get("kind")!="yolo" for c in configs):
             require(agent.remote_allowed(),"The remote scope is required for external labeling.")
     if action in mcp_extra.SPECS:
-        _, fields, required, _ = mcp_extra.SPECS[action]
-        require(set(arguments) <= fields.keys() and set(required) <= arguments.keys(), "Check required arguments.")
         if action=="operation_history":
             return agent.history(arguments)
         if action=="estimate_cost":
@@ -368,6 +419,11 @@ def call(name, arguments):
             key=lambda c: c["train"] + c["val"] + c["test"],
             reverse=True,
         )[:limit]
+        kept = {c["name"] for c in data["classes"]}
+        data["classImages"] = {k: v[:MAX_IDS] for k, v in data["classImages"].items() if k in kept}
+        for key in ("negative", "tiny", "duplicates"):
+            data[key + "Total"] = len(data[key])
+            data[key] = data[key][:MAX_IDS]
         return data
     if action == "jobs":
         rows = api(f"list?project={int(arguments['project'])}")["jobs"]
@@ -377,7 +433,6 @@ def call(name, arguments):
             "project", {"name": arguments["name"], "labels": arguments["labels"]}
         )
     if action == "review":
-        require(type(arguments.get("version")) is int, "Use the image version from cota_detail.")
         return api(
             "review",
             dict(
@@ -403,7 +458,7 @@ def call(name, arguments):
         if arguments["device"] in ("colab-cpu","colab-t4"):
             require(agent.remote_allowed(),"The remote scope is required for Colab.")
         require(
-            int(arguments["epochs"]) <= 200,
+            int(arguments["epochs"]) <= 200 or "resume" in arguments.get("options", {}),
             "MCP limits each training run to 200 epochs.",
         )
         require(
@@ -448,6 +503,18 @@ def call(name, arguments):
             ),
         )
     raise Invalid("Unknown tool.")
+
+
+def owner(action, arguments, data):
+    """The history is read by project, but these two calls do not name it."""
+    try:
+        if action=="create_project":
+            return dict(project=data["id"])
+        if action=="review":
+            return dict(project=api(f"detail?id={int(arguments['id'])}")["image"]["project"])
+    except (Invalid,KeyError,TypeError,ValueError,OSError):
+        pass
+    return {}
 
 
 PROMPTS={
@@ -530,12 +597,12 @@ def handle(message):
         finally:
             if action in WRITE_TOOLS and isinstance(arguments,dict):
                 try:
-                    agent.record(action,arguments,accepted,data)
+                    agent.record(action,{**arguments,**owner(action,arguments,data)},accepted,data)
                 except (OSError,ValueError):
                     print("Cota could not write the private agent history.",file=sys.stderr)
-    if method and method.startswith("notifications/"):
+    if method.startswith("notifications/"):
         return None
-    raise Invalid("Unsupported method.")
+    raise Unsupported("Unsupported method.")
 
 
 def main():
@@ -544,37 +611,35 @@ def main():
             return
         if not raw.strip():
             continue
-        message = None
+        message, code = None, -32700
         try:
-            message = json.loads(raw)
+            try:
+                message = json.loads(raw)
+            except ValueError:
+                raise Invalid("Parse error.") from None
+            code = -32600
             require(
                 isinstance(message, dict)
                 and message.get("jsonrpc") == "2.0"
                 and isinstance(message.get("method"), str),
                 "Invalid message.",
             )
-            result = handle(message)
-            if result is not None and "id" in message:
-                response = {"jsonrpc": "2.0", "id": message["id"], "result": result}
-            elif result is not None:
-                continue
-            else:
-                continue
-        except (Invalid, json.JSONDecodeError, TypeError, ValueError) as exc:
-            parse_error = isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError))
-            has_id = isinstance(message, dict) and "id" in message
+            code = -32602
+            response = {"result": handle(message)}
+        except (Invalid, TypeError, ValueError) as exc:
             response = {
-                "jsonrpc": "2.0",
-                "id": message["id"] if has_id else None,
                 "error": {
-                    "code": -32700 if parse_error else -32601 if has_id else -32600,
-                    "message": "Parse error." if parse_error else str(exc),
-                },
+                    "code": -32601 if isinstance(exc, Unsupported) else code,
+                    "message": str(exc) if isinstance(exc, Invalid) else "Invalid parameters.",
+                }
             }
-        sys.stdout.write(
-            json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n"
-        )
-        sys.stdout.flush()
+        # A valid message without an ID is a notification and never gets an answer.
+        if code == -32602 and "id" not in message:
+            continue
+        response = {"jsonrpc": "2.0", "id": message.get("id") if isinstance(message, dict) else None, **response}
+        # Bytes, because the text layer of Windows neither writes UTF-8 nor keeps the line ending.
+        sys.stdout.buffer.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")).encode() + b"\n")
+        sys.stdout.buffer.flush()
 
 
 if __name__ == "__main__":

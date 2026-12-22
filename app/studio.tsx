@@ -10,10 +10,21 @@ import {
   Radar,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AgentSetup } from "./agents";
 import { ArenaForm } from "./arena";
-import { api, type Listing, type Project } from "./domain";
+import {
+  api,
+  deviceName,
+  type Listing,
+  largestFile,
+  type Project,
+  plural,
+  runName,
+  splits,
+  when,
+} from "./domain";
+import { Ask } from "./forms";
 import { PhotoImage } from "./photo";
 import { download } from "./zip";
 
@@ -49,30 +60,33 @@ type Result = {
 type Props = {
   project: Project;
   listing: Listing;
-  cloud: boolean;
+  online: boolean;
+  view: StudioView;
+  show: (view: StudioView) => void;
   choose: (id: number) => void;
   refresh: (target?: number) => void;
   activity: () => void;
 };
-const views = [
-  ["Dataset doctor", Radar],
-  ["Review queue", ListChecks],
-  ["Video & examples", Film],
-  ["Versions", GitBranch],
-  ["Experiments", SlidersHorizontal],
-  ["Model delivery", Boxes],
-  ["Drone mode", MapPinned],
-  ["Agents & MCP", Cable],
+export const studioViews = [
+  ["doctor", "Dataset doctor", Radar],
+  ["queue", "Review queue", ListChecks],
+  ["video", "Video & examples", Film],
+  ["versions", "Versions", GitBranch],
+  ["experiments", "Experiments", SlidersHorizontal],
+  ["delivery", "Model delivery", Boxes],
+  ["drone", "Drone mode", MapPinned],
+  ["agents", "Agents & MCP", Cable],
 ] as const;
+export type StudioView = (typeof studioViews)[number][0];
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-export function Studio({ project, listing, cloud, choose, refresh, activity }: Props) {
+export function Studio({ project, listing, online, view, show, choose, refresh, activity }: Props) {
   const { images, models } = listing;
-  const [view, setView] = useState(0),
-    [busy, working] = useState(false),
+  const ask = useContext(Ask);
+  const [busy, working] = useState(false),
     [message, notify] = useState(""),
     [error, fail] = useState("");
-  const [health, show] = useState<Health>(),
+  const [health, diagnose] = useState<Health>(),
     [plan, preview] = useState<SplitPlan>(),
     [pairs, pair] = useState<{ ids: number[]; crossSplit: boolean }[]>();
   const [versions, list] = useState<Version[]>([]),
@@ -96,6 +110,15 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
     [raster, pickRaster] = useState<File>(),
     [bounds, extent] = useState(""),
     [tile, tileSize] = useState(1280);
+  // The palette, the Back button and this rail can all change the view.
+  const [opened, reset] = useState(view);
+  if (opened !== view) {
+    reset(view);
+    notify("");
+    fail("");
+    turn(0);
+    search("");
+  }
   const pid = project.id;
   const call = useCallback(
     <T,>(action: string, params: object = {}) => api<T>("studio", { project: pid, action, ...params }),
@@ -104,11 +127,11 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
   const [updated, revise] = useState(0);
   useEffect(() => {
     let current = true;
-    if (updated > 0) show(undefined);
+    if (updated > 0) diagnose(undefined);
     Promise.all([call<Health>("audit_dataset"), call<{ items: Version[] }>("versions")])
       .then(([h, v]) => {
         if (current) {
-          show(h);
+          diagnose(h);
           list(v.items);
         }
       })
@@ -160,13 +183,17 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
   const targets = (selected.length ? selected : pending)
     .filter((i) => i.id !== ref && i.split !== "test")
     .slice(0, 300);
+  const sample = selection.length ? selection : images.slice(0, 16).map((i) => i.id);
   const sequence = targets.filter((i) => i.batch === source?.batch && i.id > ref).sort((a, b) => a.id - b.id);
-  function batch(reviewed: boolean) {
+  async function batch(reviewed: boolean) {
     const empty = selected.filter((i) => !i.count).length;
+    const action = reviewed ? "Approve" : "Reopen";
     if (
-      !window.confirm(
-        `${reviewed ? "Approve" : "Reopen"} ${selection.length} images? ${empty} have no saved boxes. Suggestions are excluded. A checkpoint will be saved.`,
-      )
+      !(await ask({
+        title: `${action} ${plural(selected.length, "image")}?`,
+        text: `${empty ? `${empty} without saved boxes. ` : ""}Suggestions are not included. Cota saves a version first.`,
+        action,
+      }))
     )
       return;
     run(async () => {
@@ -174,7 +201,27 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
         confirm: true,
         edits: selected.map((i) => ({ id: i.id, version: i.version, reviewed })),
       });
-      update(`Saved ${selected.length} images · checkpoint #${result.checkpoint}`);
+      update(
+        `${reviewed ? "Approved" : "Reopened"} ${plural(selected.length, "image")}. Version #${result.checkpoint} keeps the previous state.`,
+      );
+    });
+  }
+  async function discard() {
+    if (
+      !(await ask({
+        title: `Delete ${plural(selected.length, "image")}?`,
+        text: "Boxes and suggestions go with them. Cota saves a version first, so you can recover them from Versions.",
+        action: "Delete",
+        danger: true,
+      }))
+    )
+      return;
+    run(async () => {
+      const result = await call<{ checkpoint: number }>("remove_images", {
+        confirm: true,
+        ids: selected.map((i) => i.id),
+      });
+      update(`Deleted ${plural(selected.length, "image")}. Version #${result.checkpoint} keeps them.`);
     });
   }
   const field = (
@@ -202,29 +249,21 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
   return (
     <main className="lab">
       <aside className="labRail">
-        <div className="caption">Studio / {cloud ? "Browser" : "Local"}</div>
-        {views.map(([label, Icon], index) =>
-          cloud && index > 3 && index !== 6 ? null : (
-            <button
-              type="button"
-              key={label}
-              aria-pressed={view === index}
-              onClick={() => {
-                setView(index);
-                notify("");
-                fail("");
-                turn(0);
-                search("");
-              }}
-            >
-              <Icon />
-              {label}
-              {index === 1 && !!selection.length && <small>{selection.length}</small>}
-            </button>
-          ),
-        )}
+        <div className="caption">Studio</div>
+        {studioViews.map(([id, label, Icon]) => (
+          <button
+            type="button"
+            key={id}
+            aria-current={view === id ? "page" : undefined}
+            onClick={() => show(id)}
+          >
+            <Icon />
+            {label}
+            {id === "queue" && !!selection.length && <small>{selection.length}</small>}
+          </button>
+        ))}
         <div className="labSignal">
-          <small>Review progress</small>
+          <small>Approved</small>
           <strong>{health?.images ? pct(1 - health.pending / health.images) : "—"}</strong>
           <div className="labBars">
             {Array.from({ length: 24 }, (_, n) => {
@@ -250,7 +289,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
       <section className="labMain">
         <div className="labTitle">
           <div className="caption">{project.name}</div>
-          <h1>{views[view][0]}</h1>
+          <h1>{studioViews.find(([id]) => id === view)?.[1]}</h1>
         </div>
         {message && (
           <p role="status" className="labNote">
@@ -263,11 +302,11 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
           </p>
         )}
         <fieldset disabled={busy} aria-busy={busy}>
-          {view === 0 && health && (
+          {view === "doctor" && health && (
             <>
               <div className="labStats">
                 {[
-                  [`${health.sharedClasses}/${health.trainClasses}`, "Classes in train and validation"],
+                  [`${health.sharedClasses}/${health.trainClasses}`, "Classes in training and validation"],
                   [health.noExamples.length, "Without examples"],
                   [health.pending, "Pending review"],
                 ].map(([value, label]) => (
@@ -278,31 +317,25 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                 ))}
               </div>
               <div className="row wrap">
-                {!cloud && (
-                  <>
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => run(async () => preview(await call<SplitPlan>("suggest_split")))}
-                    >
-                      Preview split changes <ChevronRight />
-                    </button>
-                    <button
-                      type="button"
-                      className="outline"
-                      onClick={() =>
-                        run(async () =>
-                          pair(
-                            (await call<{ matches: NonNullable<typeof pairs> }>("find_duplicates")).matches,
-                          ),
-                        )
-                      }
-                    >
-                      Find similar pairs
-                    </button>
-                  </>
-                )}
-                <button type="button" className="outline" onClick={() => setView(1)}>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => run(async () => preview(await call<SplitPlan>("suggest_split")))}
+                >
+                  Preview split changes <ChevronRight />
+                </button>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() =>
+                    run(async () =>
+                      pair((await call<{ matches: NonNullable<typeof pairs> }>("find_duplicates")).matches),
+                    )
+                  }
+                >
+                  Find similar pairs
+                </button>
+                <button type="button" className="outline" onClick={() => show("queue")}>
                   Review images <ArrowUpRight />
                 </button>
               </div>
@@ -316,8 +349,8 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   <p>Only approved groups of equal size can move. Test images stay fixed.</p>
                   {plan.swaps.map((s) => (
                     <div className="labLine" key={s.toTrain.join()}>
-                      <span>To train · #{s.toTrain.join(", ")}</span>
-                      <span>To val · #{s.toVal.join(", ")}</span>
+                      <span>To training · #{s.toTrain.join(", #")}</span>
+                      <span>To validation · #{s.toVal.join(", #")}</span>
                       <b>+ {s.gained.join(", ")}</b>
                     </div>
                   ))}
@@ -332,7 +365,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                         })
                       }
                     >
-                      Apply {plan.swaps.length} swaps
+                      Apply {plural(plan.swaps.length, "swap")}
                     </button>
                   )}
                 </div>
@@ -362,9 +395,9 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   <thead>
                     <tr>
                       <th>Class</th>
-                      <th>Train</th>
-                      <th>Validation</th>
-                      <th>Test</th>
+                      {Object.values(splits).map((name) => (
+                        <th key={name}>{name}</th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -384,7 +417,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 1 && (
+          {view === "queue" && (
             <>
               <div className="row wrap">
                 <input
@@ -397,50 +430,46 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                     turn(0);
                   }}
                 />
-                {!cloud && (
-                  <button
-                    type="button"
-                    title="Local CLIP search. First use downloads 338 MiB of weights."
-                    className="outline"
-                    disabled={!filter.trim()}
-                    onClick={() =>
-                      run(async () => {
-                        const results = await call<{ matches: NonNullable<typeof priority> }>(
-                          "semantic_search",
-                          { query: filter, confirm: true, limit: 100 },
-                        );
-                        rank(results.matches);
-                        turn(0);
-                        notify(`CLIP · Top ${results.matches.length} matches for “${filter}”`);
-                      })
-                    }
-                  >
-                    Search by meaning
-                  </button>
-                )}
-                {!cloud && (
-                  <button
-                    type="button"
-                    className="outline"
-                    onClick={() =>
-                      run(async () => {
-                        turn(0);
-                        search("");
-                        rank(
-                          priority
-                            ? undefined
-                            : (
-                                await call<{ items: NonNullable<typeof priority> }>("active_learning", {
-                                  limit: 100,
-                                })
-                              ).items,
-                        );
-                      })
-                    }
-                  >
-                    {priority ? "All images" : "Prioritize uncertain images"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  title="Local CLIP search. First use downloads 338 MiB of weights."
+                  className="outline"
+                  disabled={!filter.trim()}
+                  onClick={() =>
+                    run(async () => {
+                      const results = await call<{ matches: NonNullable<typeof priority> }>(
+                        "semantic_search",
+                        { query: filter, confirm: true, limit: 100 },
+                      );
+                      rank(results.matches);
+                      turn(0);
+                      notify(`CLIP · Top ${results.matches.length} matches for “${filter}”`);
+                    })
+                  }
+                >
+                  Search by meaning
+                </button>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() =>
+                    run(async () => {
+                      turn(0);
+                      search("");
+                      rank(
+                        priority
+                          ? undefined
+                          : (
+                              await call<{ items: NonNullable<typeof priority> }>("active_learning", {
+                                limit: 100,
+                              })
+                            ).items,
+                      );
+                    })
+                  }
+                >
+                  {priority ? "All images" : "Prioritize uncertain images"}
+                </button>
               </div>
               <p>
                 {priority?.[0]?.similarity !== undefined
@@ -467,6 +496,9 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   Clear · {selected.length}
                 </button>
                 <div className="grow" />
+                <button type="button" className="outline" disabled={!selected.length} onClick={discard}>
+                  Delete
+                </button>
                 <button
                   type="button"
                   className="outline"
@@ -490,22 +522,26 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                     <button type="button" onClick={() => choose(i.id)}>
                       <PhotoImage id={i.id} name={i.name} thumb />
                       <span>
-                        #{i.id} · {i.split} · {i.count} boxes
+                        #{i.id} · {splits[i.split]} · {plural(i.count, "box", "boxes")}
                       </span>
                     </button>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={selection.includes(i.id)}
-                        disabled={selected.length >= 200 && !selection.includes(i.id)}
-                        onChange={(e) =>
-                          select(
-                            e.target.checked ? [...selection, i.id] : selection.filter((id) => id !== i.id),
-                          )
-                        }
-                      />
-                      {i.reviewed ? "Approved" : "Pending"}
-                    </label>
+                    <div className="row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${i.name}`}
+                          checked={selection.includes(i.id)}
+                          disabled={selected.length >= 200 && !selection.includes(i.id)}
+                          onChange={(e) =>
+                            select(
+                              e.target.checked ? [...selection, i.id] : selection.filter((id) => id !== i.id),
+                            )
+                          }
+                        />
+                        Select
+                      </label>
+                      <small className={i.reviewed ? "ok" : ""}>{i.reviewed ? "Approved" : "Pending"}</small>
+                    </div>
                   </article>
                 ))}
               </div>
@@ -527,22 +563,27 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 2 && (
+          {view === "video" && (
             <>
               <h3>Extract frames</h3>
-              <p>Choose a clip up to 160 MiB. Frames from the same clip stay in one split.</p>
-              <input
-                type="file"
-                accept="video/mp4,video/quicktime,video/x-msvideo"
-                onChange={(e) => attach(e.target.files?.[0])}
-              />
+              <p>Frames from the same clip stay in one split.</p>
+              <label className="drop">
+                <Film />
+                {clip?.name ?? "Choose video"}
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/x-msvideo,video/x-m4v"
+                  onChange={(e) => attach(e.target.files?.[0])}
+                />
+                <small>MP4, MOV or AVI · Up to {largestFile()}</small>
+              </label>
               <div className="labFields">
                 <label>
                   Interval in seconds
                   <input
                     type="number"
                     step=".1"
-                    value={interval}
+                    value={interval || ""}
                     min=".1"
                     max="600"
                     onChange={(e) => rate(+e.target.value)}
@@ -552,7 +593,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   Maximum samples
                   <input
                     type="number"
-                    value={limit}
+                    value={limit || ""}
                     min="1"
                     max="300"
                     onChange={(e) => cap(+e.target.value)}
@@ -580,75 +621,75 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                       `import-video?project=${pid}&interval=${interval}&limit=${limit}&change=${change}`,
                       clip,
                     );
-                    update(`Imported ${r.added} new frames · ${r.skipped} similar samples skipped.`);
+                    update(
+                      `Imported ${plural(r.added, "new frame")} · ${plural(r.skipped, "similar sample")} skipped.`,
+                    );
                   })
                 }
               >
                 Import frames
               </button>
-              {!cloud && (
-                <div className="labBlock">
-                  <h3>Label by example</h3>
-                  <p>
-                    Pick a saved example. YOLOE suggests objects in selected images or the first 300 pending
-                    images. Tracking uses later frames of the same sequence. Both leave approval to you.
-                  </p>
-                  <label>
-                    Reference image
-                    <select value={ref} onChange={(e) => reference(+e.target.value)}>
-                      <option value={0}>Select an image with saved boxes</option>
-                      {images
-                        .filter((i) => i.count && i.split !== "test")
-                        .map((i) => (
-                          <option value={i.id} key={i.id}>
-                            #{i.id} · {i.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {source && (
-                    <div className="labLine">
-                      <PhotoImage id={ref} thumb />
-                      <span>{source.count} saved boxes</span>
-                    </div>
-                  )}
-                  <div className="row wrap">
-                    <button
-                      type="button"
-                      className="outline"
-                      disabled={!source || !targets.length}
-                      onClick={() =>
-                        queue("label_by_example", {
-                          id: ref,
-                          version: source?.version,
-                          ids: targets.map((i) => i.id),
-                        })
-                      }
-                    >
-                      YOLOE · {targets.length} images
-                    </button>
-                    <button
-                      type="button"
-                      className="outline"
-                      disabled={!source?.batch || !sequence.length}
-                      onClick={() =>
-                        queue("propagate_labels", {
-                          id: ref,
-                          version: source?.version,
-                          ids: sequence.map((i) => i.id),
-                        })
-                      }
-                    >
-                      Track · {sequence.length} frames
-                    </button>
+              <div className="labBlock">
+                <h3>Label by example</h3>
+                <p>
+                  Pick a saved example. YOLOE suggests objects in selected images or the first 300 pending
+                  images. Tracking uses later frames of the same sequence. Both leave approval to you.
+                </p>
+                <label>
+                  Reference image
+                  <select value={ref} onChange={(e) => reference(+e.target.value)}>
+                    <option value={0}>Select an image with saved boxes</option>
+                    {images
+                      .filter((i) => i.count && i.split !== "test")
+                      .map((i) => (
+                        <option value={i.id} key={i.id}>
+                          #{i.id} · {i.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {source && (
+                  <div className="labLine">
+                    <PhotoImage id={ref} thumb />
+                    <span>{plural(source.count, "saved box", "saved boxes")}</span>
                   </div>
+                )}
+                <div className="row wrap">
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={!source || !targets.length}
+                    onClick={() =>
+                      queue("label_by_example", {
+                        id: ref,
+                        version: source?.version,
+                        ids: targets.map((i) => i.id),
+                      })
+                    }
+                  >
+                    YOLOE · {plural(targets.length, "image")}
+                  </button>
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={!source?.batch || !sequence.length}
+                    onClick={() =>
+                      queue("propagate_labels", {
+                        id: ref,
+                        version: source?.version,
+                        ids: sequence.map((i) => i.id),
+                      })
+                    }
+                  >
+                    Track · {plural(sequence.length, "frame")}
+                  </button>
                 </div>
-              )}
+              </div>
             </>
           )}
-          {view === 3 && (
+          {view === "versions" && (
             <>
-              <h3>Save a checkpoint</h3>
+              <h3>Save a version</h3>
               <p>
                 Keep classes, annotations and splits. Restore into a new project at any time. Download a
                 backup to keep a separate copy of the images.
@@ -670,7 +711,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                       await call("create_version", { confirm: true, name });
                       rename("");
                       revise((n) => n + 1);
-                      notify("Checkpoint saved.");
+                      notify("Version saved.");
                     })
                   }
                 >
@@ -678,7 +719,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                 </button>
               </div>
               <div className="labBlock">
-                {versions.length === 0 && <p>No checkpoints yet.</p>}
+                {versions.length === 0 && <p>No versions yet.</p>}
                 {versions.map((v) => (
                   <div className="labLine" key={v.id}>
                     <div className="grow">
@@ -686,7 +727,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                         #{v.id} · {v.name}
                       </b>
                       <small>
-                        {v.images} images · {v.created.slice(0, 16).replace("T", " ")} UTC
+                        {plural(v.images, "image")} · {when(v.created)}
                       </small>
                     </div>
                     <button
@@ -694,11 +735,13 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                       className="outline"
                       onClick={() =>
                         run(async () => {
-                          const diff = await call<Record<string, number[]>>("diff_versions", {
-                            version: v.id,
-                          });
+                          const diff = await call<
+                            Record<"added" | "removed" | "boxes" | "split" | "reviewed", number[]> & {
+                              labelsChanged: boolean;
+                            }
+                          >("diff_versions", { version: v.id });
                           notify(
-                            `Since #${v.id} · ${diff.added.length} added · ${diff.boxes.length} images with box changes · ${diff.split.length} split changes · ${diff.reviewed.length} approval changes`,
+                            `Since #${v.id} · ${plural(diff.added.length, "image")} added · ${diff.removed.length} deleted · ${plural(diff.boxes.length, "image")} with box changes · ${plural(diff.split.length, "split change")} · ${plural(diff.reviewed.length, "approval change")}${diff.labelsChanged ? " · class list changed" : ""}`,
                           );
                         })
                       }
@@ -726,7 +769,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 4 && !cloud && (
+          {view === "experiments" && (
             <>
               <h3>Plan a training run</h3>
               <p>
@@ -754,14 +797,16 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               {pipeline && (
                 <div className="labBlock">
                   <h3>
-                    {pipeline.recipe.model} · {pipeline.recipe.epochs} epochs · {pipeline.recipe.size}px · CPU
+                    {pipeline.recipe.model} · {plural(pipeline.recipe.epochs, "epoch")} ·{" "}
+                    {pipeline.recipe.size} px · {deviceName(pipeline.recipe.device)}
                   </h3>
                   <p>
-                    {pipeline.imageEpochs} training image passes. {pipeline.warnings}
+                    {plural(pipeline.imageEpochs, "training image pass", "training image passes")}.{" "}
+                    {pipeline.warnings}
                   </p>
                   {pipeline.steps.map((s, i) => (
                     <div className="labLine" key={s.tool}>
-                      <small>0{i + 1}</small>
+                      <small>{i + 1}</small>
                       <span>{s.instruction}</span>
                     </div>
                   ))}
@@ -790,6 +835,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                 </div>
               )}
               <ArenaForm
+                key={models.join()}
                 models={models}
                 count={images.filter((i) => i.reviewed && i.split === "val").length}
                 queue={queue}
@@ -811,8 +857,8 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                 )}
                 {evaluation?.models.map((m) => (
                   <div className="labLine" key={m.source}>
-                    <b>{m.source}</b>
-                    {m.images} images · precision {pct(m.precision)} · recall {pct(m.recall)}
+                    <b>{runName(m.source)}</b>
+                    {plural(m.images, "image")} · precision {pct(m.precision)} · recall {pct(m.recall)}
                   </div>
                 ))}
                 {evaluation?.errors.map((e) => (
@@ -822,13 +868,13 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                     key={`${e.job}-${e.id}`}
                     onClick={() => choose(e.id)}
                   >
-                    #{e.id} · {e.source} · {e.fp} extra · {e.fn} missed <ArrowUpRight />
+                    #{e.id} · {runName(e.source)} · {e.fp} extra · {e.fn} missed <ArrowUpRight />
                   </button>
                 ))}
               </div>
             </>
           )}
-          {view === 5 && !cloud && (
+          {view === "delivery" && (
             <>
               <h3>Run local inference</h3>
               {field}
@@ -845,9 +891,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                     queue("benchmark", {
                       model,
                       size,
-                      ids: (selection.length ? selection : images.map((i) => i.id))
-                        .slice(0, 100)
-                        .slice(0, selection.length || 16),
+                      ids: sample.slice(0, 100),
                     })
                   }
                 >
@@ -861,7 +905,7 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                     queue("predict", {
                       model,
                       tile: size,
-                      ids: selection.length ? selection : images.slice(0, 16).map((i) => i.id),
+                      ids: sample,
                     })
                   }
                 >
@@ -893,26 +937,28 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
               </div>
             </>
           )}
-          {view === 7 && !cloud && <AgentSetup project={pid} />}
-          {view === 6 && (
+          {view === "agents" && <AgentSetup project={pid} online={online} />}
+          {view === "drone" && (
             <>
               <h3>Import an orthophoto</h3>
               <p>
-                {cloud
-                  ? "Choose a north-up orthophoto and supply verified outer bounds in WGS84. Tiles stay in this browser."
-                  : "Use a north-up WGS84 GeoTIFF or provide the verified outer bounds for an orthorectified image."}{" "}
+                Use a north-up WGS84 GeoTIFF or provide the verified outer bounds for an orthorectified image.
                 Cota keeps the tiles in one split. The dataset manifest and backups will contain precise
                 locations.
               </p>
-              <input
-                type="file"
-                accept={cloud ? ".jpg,.jpeg,.png,.webp" : ".tif,.tiff,.jpg,.jpeg,.png,.webp"}
-                aria-label="Orthophoto"
-                onChange={(e) => pickRaster(e.target.files?.[0])}
-              />
+              <label className="drop">
+                <MapPinned />
+                {raster?.name ?? "Choose orthophoto"}
+                <input
+                  type="file"
+                  accept=".tif,.tiff,.jpg,.jpeg,.png,.webp"
+                  onChange={(e) => pickRaster(e.target.files?.[0])}
+                />
+                <small>GeoTIFF, JPG, PNG or WebP · 84 MP · Up to {largestFile("160 MiB")}</small>
+              </label>
               {raster && !/\.tiff?$/i.test(raster.name) && <TilePreview file={raster} size={tile} />}
               <label>
-                Outer bounds {cloud ? "(required)" : "(optional for GeoTIFF)"}
+                Outer bounds (optional for GeoTIFF)
                 <input
                   value={bounds}
                   onChange={(e) => extent(e.target.value)}
@@ -929,11 +975,11 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                   ))}
                 </select>
               </label>
-              <div className="row wrap">
+              <div>
                 <button
                   type="button"
                   className="primary"
-                  disabled={!raster || (cloud && !bounds.trim())}
+                  disabled={!raster}
                   onClick={() =>
                     run(async () => {
                       const params = new URLSearchParams({ project: String(pid), size: String(tile) });
@@ -947,13 +993,14 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                         `import-raster?${params}`,
                         raster,
                       );
-                      update(`Imported ${result.added} tiles · ${result.duplicates} duplicates`);
+                      update(
+                        `Imported ${plural(result.added, "tile")} · ${plural(result.duplicates, "duplicate")} skipped.`,
+                      );
                     })
                   }
                 >
                   Import tiles
                 </button>
-                <small>{cloud ? "36 MP · 64 MiB maximum" : "84 MP · 160 MiB maximum"}</small>
               </div>
               <div className="labBlock">
                 <h3>Export mapped objects</h3>
@@ -969,12 +1016,14 @@ export function Studio({ project, listing, cloud, choose, refresh, activity }: P
                       const data = await api<{ features: unknown[]; omitted: number }>(
                         `geojson?project=${pid}`,
                       );
+                      if (!data.features.length)
+                        throw new Error("No mapped objects. The approved tiles have no boxes.");
                       download(
                         new Blob([JSON.stringify(data)], { type: "application/geo+json" }),
                         `cota-${pid}.geojson`,
                       );
                       notify(
-                        `Exported ${data.features.length} objects · ${data.omitted} approved images without coordinates omitted.`,
+                        `Exported ${plural(data.features.length, "object")} · ${plural(data.omitted, "approved image")} without coordinates omitted.`,
                       );
                     })
                   }
@@ -1022,11 +1071,13 @@ function TilePreview({ file, size }: { file: File; size: number }) {
           context.strokeStyle = "#14161c99";
           context.stroke();
           context.lineWidth = 1.5;
-          context.strokeStyle = "#96f4d4";
+          context.strokeStyle = "white";
           context.stroke();
           const columns = Math.ceil(width / size),
             rows = Math.ceil(height / size);
-          setCaption(`${width} × ${height} px · ${columns} × ${rows} grid · ${columns * rows} tiles`);
+          setCaption(
+            `${width} × ${height} px · ${columns} × ${rows} grid · ${plural(columns * rows, "tile")}`,
+          );
         } finally {
           bitmap.close();
         }

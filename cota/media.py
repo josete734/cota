@@ -4,13 +4,11 @@ import hashlib
 from functools import partial
 import json
 import math
-import tempfile
-from pathlib import Path
 
 from .store import require, valid_box
 
 
-def import_video(ws, pid, data, interval, limit, change=0):
+def import_video(ws, pid, movie, interval, limit, change=0):
     import cv2
 
     ws.project(pid)
@@ -18,51 +16,53 @@ def import_video(ws, pid, data, interval, limit, change=0):
     last = None
     skipped = 0
     require(0.1 <= interval <= 600 and 1 <= limit <= 300, "Sample 1 to 300 frames, 0.1 to 600 seconds apart.")
-    require(
-        data[4:8] == b"ftyp" or data[:4] == b"RIFF" and data[8:12] == b"AVI ",
-        "Choose a local MP4, MOV or AVI file.",
-    )
-    group = "video-" + hashlib.sha256(data).hexdigest()[:20]
+    with movie.open("rb") as file:
+        head = file.read(12)
+        require(
+            head[4:8] == b"ftyp" or head[:4] == b"RIFF" and head[8:12] == b"AVI ",
+            "Choose a local MP4, MOV or AVI file.",
+        )
+        file.seek(0)
+        group = "video-" + hashlib.file_digest(file, "sha256").hexdigest()[:20]
+    # Some decoders pick the container from the extension.
+    movie = movie.rename(movie.with_suffix(".avi" if head[:4] == b"RIFF" else ".mp4"))
     ids = []
-    with tempfile.TemporaryDirectory(dir=ws.root) as tmp:
-        movie = Path(tmp) / ("clip.avi" if data[:4] == b"RIFF" else "clip.mp4")
-        movie.write_bytes(data)
-        reader = cv2.VideoCapture(str(movie))
-        try:
-            fps = reader.get(cv2.CAP_PROP_FPS)
-            count = int(reader.get(cv2.CAP_PROP_FRAME_COUNT))
-            area = reader.get(cv2.CAP_PROP_FRAME_WIDTH) * reader.get(cv2.CAP_PROP_FRAME_HEIGHT)
-            require(
-                reader.isOpened() and 0 < fps <= 500 and 0 < area <= 36_000_000 and count > 0,
-                "Unsupported video format, resolution or frame rate.",
-            )
-            previous = -1
-            added = 0
-            for index in range(limit):
-                number = round(index * interval * fps)
-                if number >= count:
-                    break
-                if number == previous:
+    reader = cv2.VideoCapture(str(movie))
+    try:
+        fps = reader.get(cv2.CAP_PROP_FPS)
+        count = int(reader.get(cv2.CAP_PROP_FRAME_COUNT))
+        area = reader.get(cv2.CAP_PROP_FRAME_WIDTH) * reader.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        require(
+            reader.isOpened() and 0 < fps <= 500 and 0 < area <= 36_000_000 and count > 0,
+            "Unsupported video format, resolution or frame rate.",
+        )
+        previous = -1
+        added = 0
+        for index in range(limit):
+            number = round(index * interval * fps)
+            if number >= count:
+                break
+            if number == previous:
+                continue
+            if number != previous + 1 and not reader.set(cv2.CAP_PROP_POS_FRAMES, number):
+                break
+            ok, frame = reader.read()
+            if not ok:
+                break
+            previous = number
+            if change:
+                small = cv2.resize(frame, (48, 32), interpolation=cv2.INTER_AREA)
+                if last is not None and float(cv2.absdiff(last, small).mean()) / 255 < change:
+                    skipped += 1
                     continue
-                if number != previous + 1 and not reader.set(cv2.CAP_PROP_POS_FRAMES, number):
-                    break
-                ok, frame = reader.read()
-                if not ok:
-                    break
-                previous = number
-                if change:
-                    small = cv2.resize(frame, (48, 32), interpolation=cv2.INTER_AREA)
-                    if last is not None and float(cv2.absdiff(last, small).mean()) / 255 < change:
-                        skipped += 1
-                        continue
-                    last = small
-                ok, blob = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 96])
-                require(ok, "Could not encode a frame.")
-                item = ws.add_image(pid, f"{group}-{number:09d}.jpg", blob.tobytes(), batch=group)
-                ids.append(item["id"])
-                added += not item["duplicate"]
-        finally:
-            reader.release()
+                last = small
+            ok, blob = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 96])
+            require(ok, "Could not encode a frame.")
+            item = ws.add_image(pid, f"{group}-{number:09d}.jpg", blob.tobytes(), batch=group)
+            ids.append(item["id"])
+            added += not item["duplicate"]
+    finally:
+        reader.release()
     require(ids, "No readable video frames.")
     return dict(batch=group, added=added, duplicates=len(ids) - added, ids=ids, fps=fps, skipped=skipped)
 

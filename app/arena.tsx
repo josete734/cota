@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "./domain";
+import { api, plural } from "./domain";
 
 export function ArenaForm({
   models,
@@ -26,8 +26,9 @@ export function ArenaForm({
     <section className="labBlock">
       <h3>Model arena</h3>
       <p>
-        Run both models on the same {Math.min(count, 200)} approved validation images at 640 px on CPU. Keep
-        test images untouched. Review the report in Activity before changing models.
+        {count
+          ? `Run both models on the same ${plural(Math.min(count, 200), "approved validation image")} at 640 px on CPU. Test images stay out. The report appears in Activity.`
+          : "Approve validation images first. Both models run on the same images, and test images stay out."}
       </p>
       <div className="labFields">
         <label>
@@ -174,8 +175,8 @@ export function ArenaReport({
         <>
           <h3>{result.challenger ? `Review ${result.challenger}` : "Keep the baseline"}</h3>
           <small>
-            {result.approved} validation images · {result.size} px · confidence {pct(result.confidence)} · IoU
-            0.5 · revision {result.revision}
+            {plural(result.approved, "validation image")} · {result.size} px · confidence{" "}
+            {pct(result.confidence)} · IoU 0.5 · revision {result.revision}
           </small>
           <p>
             Minimum F1 gain {pct(result.minGain)}

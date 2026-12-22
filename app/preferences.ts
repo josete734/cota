@@ -1,4 +1,4 @@
-import { type Config, initial } from "./domain";
+import type { Config } from "./domain";
 
 const configKinds: Config["kind"][] = [
   "yolo",
@@ -53,11 +53,10 @@ export const defaults = {
 };
 export type Preferences = typeof defaults;
 
-export function readPreferences(key: string, cloud: boolean): Preferences {
-  const fallback = { ...defaults, device: cloud ? "colab" : "cpu" };
+export function readPreferences(key: string): Preferences {
   try {
     const raw = JSON.parse(localStorage.getItem(key) || "{}");
-    const result = { ...fallback };
+    const result = { ...defaults };
     if (["lagoon", "iris", "ember"].includes(raw.accent)) result.accent = raw.accent;
     if (raw.layout === "list") result.layout = "list";
     if (Number.isInteger(raw.epochs) && raw.epochs >= 1 && raw.epochs <= 1000) result.epochs = raw.epochs;
@@ -65,14 +64,9 @@ export function readPreferences(key: string, cloud: boolean): Preferences {
     if ([128, 320, 640, 960, 1280].includes(raw.size)) result.size = raw.size;
     if (typeof raw.confidence === "number" && raw.confidence >= 0.01 && raw.confidence <= 0.99)
       result.confidence = raw.confidence;
-    if (!cloud && ["cpu", "mps", "0", "colab"].includes(raw.device)) result.device = raw.device;
+    if (["cpu", "mps", "0", "colab"].includes(raw.device)) result.device = raw.device;
     return result;
   } catch {
-    return fallback;
+    return { ...defaults };
   }
-}
-export function defaultModel(prefs: Preferences, cloud: boolean) {
-  return cloud
-    ? { ...initial, kind: "gemini" as const, model: "gemini-2.5-flash" }
-    : { ...initial, confidence: prefs.confidence };
 }

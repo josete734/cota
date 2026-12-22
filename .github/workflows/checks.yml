@@ -67,12 +67,13 @@ jobs:
       - *install
       - *build
       - run: .venv/bin/python .github/package_release.py --launchers
-      - name: Publish the verified studio and checksum
+      - name: Draft the release with the verified studio and checksums
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           awk '/^## / { if (++n == 2) exit; next } n == 1' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" "dist/cota-studio-$VERSION.zip" dist/Cota-*.zip dist/SHA256SUMS \
+          # It stays a draft until the Mac app is signed. CONTRIBUTING.md has the remaining steps.
+          gh release create "v$VERSION" "dist/cota-studio-$VERSION.zip" dist/Cota-*.zip dist/SHA256SUMS --draft \
             --target "$GITHUB_SHA" --title "Cota $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

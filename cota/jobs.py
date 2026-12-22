@@ -2,18 +2,32 @@
 import json
 import hashlib
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 from urllib.request import urlopen
 
 from . import accounts, agent, colab
 from .dataset import prepare, validate_training
-from .providers import normalize, predictor
+from .providers import normalize, predictor, save
 from .store import Invalid, require
+
+
+@cache
+def devices():
+    """Training devices on this computer. PyTorch loads only when an NVIDIA driver is installed."""
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        return ["cpu", "mps"]
+    if shutil.which("nvidia-smi"):
+        import torch
+        if torch.cuda.is_available():
+            return ["cpu", "0"]
+    return ["cpu"]
 
 
 class Queue:
@@ -22,6 +36,7 @@ class Queue:
         self.predictors = ThreadPoolExecutor(max_workers=4)
         self.trainer = ThreadPoolExecutor(max_workers=1)
         self.events = {}
+        self.futures = {}
         self.lock = threading.RLock()
         self.download = threading.Lock()
         self.inference_lock=threading.Lock()
@@ -44,7 +59,16 @@ class Queue:
             event = self.events.get(job)
             require(event, "Job already finished.")
             event.set()
-            self.update(job, status="stopping")
+            if self.futures[job].cancel():
+                # It was still waiting for the job ahead, so nothing else will close it.
+                self.update(job, status="stopped", message="Canceled")
+                self.forget(job)
+            else:
+                self.update(job, status="stopping")
+
+    def forget(self, job):
+        del self.events[job]
+        del self.futures[job]
 
     def weights(self, filename):
         target = self.ws.root/"models"/filename
@@ -56,7 +80,7 @@ class Queue:
                 temp = target.with_suffix(".download")
                 try:
                     with urlopen(url, timeout=60) as response, temp.open("wb") as file:
-                        shutil.copyfileobj(response, file)
+                        save(response, file)
                     temp.replace(target)
                 except OSError:
                     raise Invalid(f"Could not download {filename}. Copy the weights into data/models.") from None
@@ -74,7 +98,7 @@ class Queue:
                                (job,json.dumps(cfg),json.dumps([r[0] for r in args[2]])))
             event = self.events[job] = threading.Event()
             pool = self.trainer if kind in ("train","export","benchmark","arena") else self.predictors
-            pool.submit(self.execute, job, event, work, args)
+            self.futures[job] = pool.submit(self.execute, job, event, work, args)
         return job
 
     def execute(self, job, event, work, args):
@@ -96,7 +120,7 @@ class Queue:
                 if event.is_set() and not cleanup_failed:
                     state, message = "stopped", "Canceled"
                 self.update(job, status=state, message=message)
-                del self.events[job]
+                self.forget(job)
 
     def selection(self, pid, scope, image_id=None):
         require(scope in ("current", "pending", "all", "selection"), "Invalid selection.")
@@ -119,7 +143,7 @@ class Queue:
         labels = self.ws.project(pid)["labels"]
         selected = self.selection(pid,scope,image_id)
         quote = agent.estimate(configs,len(selected),budget or {})
-        require(quote["withinBudget"], "Remote call or estimated cost limit exceeded. Check cota_estimate_cost and the host rate.")
+        require(quote["withinBudget"], "Remote call or estimated cost limit exceeded. Check cota_estimate_cost and the limits set in the connector.")
         with self.lock:
             require(len(self.events)+len(configs)<=32, "Queue full. Wait for a job to finish.")
             jobs=[self.submit(pid,"predict",f'{cfg["kind"]} · {cfg["model"]}',len(selected),
@@ -164,8 +188,10 @@ class Queue:
 
     def recipe(self,snapshot,model,epochs,size,device,options=None,consent=False):
         require(model in self.ws.models(), "Invalid weights.")
-        require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280)
-                and device in ("cpu","mps","0",*colab.DEVICES), "Invalid training parameters.")
+        require(type(epochs) is int and 1 <= epochs <= 1000 and size in (128,320,640,960,1280),
+                "Invalid training parameters.")
+        require(device in (*devices(),*colab.DEVICES),
+                f"Unavailable training device. This computer has: {', '.join(devices())}.")
         if device in colab.DEVICES:
             require(consent is True, "Confirm the dataset transfer and use of Google Colab compute.")
             require(model in ("yolo26n.pt","yolo26x.pt","yolo11n.pt"), "Colab requires official weights.")
@@ -229,8 +255,8 @@ class Queue:
         os.replace(temp,target)
         self.update(job, done=int((run/"progress").read_text()) if (run/"progress").exists() else cfg["epochs"])
         stats = json.loads((run/"metrics.json").read_text())
-        metrics = " · ".join(f"{key.split('/')[-1]} {value:.3f}" for key,value in stats.items())
-        return "done", f"{name} · {metrics}"
+        names = {"metrics/mAP50(B)":"mAP50", "metrics/mAP50-95(B)":"mAP50–95"}
+        return "done", " · ".join([name, *(f"{label} {stats[key]:.3f}" for key,label in names.items() if key in stats)])
 
     def fit_local(self, job, event, run, cfg):
         weights = self.weights(cfg["model"])
@@ -272,6 +298,7 @@ class Queue:
             require(row and row["status"] in ("partial","error","stopped"),
                     "Choose a stopped or failed local YOLO job with a saved selection.")
             complete={r[0] for r in db.execute("SELECT image FROM predictions WHERE job=? AND error=''",(job,))}
-        ids=[i for i in json.loads(row["selection"]) if i not in complete]
+            current={r[0] for r in db.execute("SELECT id FROM images WHERE project=?",(pid,))}
+        ids=[i for i in json.loads(row["selection"]) if i in current and i not in complete]
         require(ids,"No unfinished images remain.")
         return dict(jobs=self.predict(pid,[json.loads(row["config"])],"selection",ids),remaining=len(ids))

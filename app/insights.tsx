@@ -13,9 +13,9 @@ import {
   Upload,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, browserOnly, datasetFile, type Listing, type Split, splits } from "./domain";
-import { PhotoImage } from "./photo";
-import { download } from "./zip";
+import { api, type Listing, origins, plural, type Split, splits } from "./domain";
+import type { Source } from "./forms";
+import { FileLink, PhotoImage } from "./photo";
 
 type Part = { images: number; boxes: number; negative: number };
 type Summary = {
@@ -37,20 +37,13 @@ type Summary = {
   origins: Record<string, number>;
 };
 const parts = Object.keys(splits) as Split[];
-const palette = { train: "#087c79", val: "#e78c3a", test: "#8988d9" };
-const legend = {
-  synthetic: "Cota generator",
-  local: "Local",
-  commons: "Wikimedia Commons",
-  met: "The Met",
-};
+const palette = { train: "var(--train)", val: "var(--val)", test: "var(--test)" };
 const percent = (n: number, total: number) => (total ? `${Math.round((n / total) * 100)}%` : "—");
 const fmt = (n: number) => n.toLocaleString("en-US");
-type Open = "train" | "library" | "zip" | "upload" | "labels" | "partition";
 type Props = {
   pid: number;
   listing: Listing;
-  open: (name: Open) => void;
+  open: (name: "train" | "labels" | "partition" | Extract<Source, "upload" | "zip">) => void;
   choose: (id: number) => void;
   revision: number;
 };
@@ -109,15 +102,15 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           ? b.train + b.val + b.test - (a.train + a.val + a.test)
           : a.train - b.train || a.train + a.val + a.test - (b.train + b.val + b.test),
     );
-  const sparse = data.classes.filter((c) => c.train > 0 && c.train < 5).length;
+  const sparse = data.classes.filter((c) => c.train < 5).length;
   const peak = Math.max(1, ...data.classes.map((c) => c.train + c.val + c.test));
   const hottest = Math.max(1, ...data.heat.flat());
   const empty = data.total === 0;
   const missing = data.missing.train;
   const issues = [
-    [!empty, `${fmt(data.total)} images · ${fmt(data.groups)} approved groups`],
-    [!!data.counts.train.boxes, "Approved objects in training"],
-    [!!data.counts.val.boxes, "Approved objects in validation"],
+    [!empty, `${plural(data.total, "image")} · ${plural(data.groups, "approved group")}`],
+    [!!data.counts.train.boxes, "Approved boxes in training"],
+    [!!data.counts.val.boxes, "Approved boxes in validation"],
     [
       !missing.length,
       missing.length ? `Missing from training · ${missing.join(", ")}` : "All classes in training",
@@ -128,10 +121,12 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         ? `Missing from validation · ${data.missing.val.join(", ")}`
         : "All classes in validation",
     ],
-    [!!data.counts.test.boxes, "Test split includes objects"],
+    [!!data.counts.test.boxes, "Approved boxes in test"],
     [
       !sparse,
-      sparse ? `${sparse} classes have fewer than 5 training boxes` : "At least 5 training boxes per class",
+      sparse
+        ? `${plural(sparse, "class", "classes")} with fewer than 5 training boxes`
+        : "At least 5 training boxes per class",
     ],
   ] as const;
   const clear = issues.every(([ok]) => ok) && !data.duplicates.length && !data.tiny.length;
@@ -142,11 +137,11 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         <div className="grow" />
         <button type="button" className="outline" onClick={() => open("upload")}>
           <Upload />
-          Images
+          Import images
         </button>
         <button type="button" className="outline" onClick={() => open("zip")}>
           <FileArchive />
-          Import ZIP
+          Import labeled ZIP
         </button>
         <button type="button" className="outline" disabled={!data.reviewed} onClick={() => open("partition")}>
           <Shuffle />
@@ -162,7 +157,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           ["Images", data.total, `${data.total - data.reviewed} pending`],
           ["Approved", data.reviewed, `${percent(data.reviewed, data.total)} of project`],
           [
-            "Objects",
+            "Boxes",
             data.boxes,
             `${data.accepted} from models · ${data.boxes - data.accepted} from other sources`,
           ],
@@ -176,7 +171,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
         ))}
       </div>
       <section className="dashboard">
-        <article className="panel distribution">
+        <article className="panel">
           <div className="row">
             <h3>Classes and splits</h3>
             <div className="grow" />
@@ -208,7 +203,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
               onChange={(e) => setClassSort(e.target.value)}
             >
               <option value="scarce">Fewest examples first</option>
-              <option value="count">Most objects first</option>
+              <option value="count">Most boxes first</option>
               <option value="name">Name</option>
             </select>
           </div>
@@ -229,7 +224,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                 >
                   <div className="row">
                     <strong>{c.name}</strong>
-                    <small>{c.images} images</small>
+                    <small>{plural(c.images, "image")}</small>
                     <div className="grow" />
                     <strong>{fmt(n)}</strong>
                   </div>
@@ -237,7 +232,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                     {parts.map((k) => (
                       <span
                         key={k}
-                        title={`${splits[k]} · ${c[k]} boxes`}
+                        title={`${splits[k]} · ${plural(c[k], "box", "boxes")}`}
                         style={{ background: palette[k], width: `${(c[k] / peak) * 100}%` }}
                       />
                     ))}
@@ -278,7 +273,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                   ? choose(pending.id)
                   : data.ready
                     ? open("train")
-                    : choose(approved[0].id)
+                    : open("partition")
             }
           >
             {empty
@@ -287,7 +282,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                 ? "Review next"
                 : data.ready
                   ? "Set up training"
-                  : "Review splits"}
+                  : "Split dataset"}
             <ArrowRight />
           </button>
         </article>
@@ -297,19 +292,25 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             <small>Centers of approved boxes</small>
             <div className="heat">
               {data.heat.map((r, y) =>
-                r.map((v, x) => (
-                  <span
-                    // biome-ignore lint/suspicious/noArrayIndexKey: Coordinates identify fixed grid cells.
-                    key={`${y}-${x}`}
-                    title={`Row ${y + 1}, column ${x + 1} · ${v} boxes`}
-                    style={{
-                      background: v ? `rgba(27,105,73,${0.16 + (0.84 * v) / hottest})` : "#eef1eb",
-                      color: v / hottest > 0.53 ? "white" : "#335342",
-                    }}
-                  >
-                    {v || ""}
-                  </span>
-                )),
+                r.map((v, x) => {
+                  // Five steps keep the number readable on every accent.
+                  const step = Math.ceil((5 * v) / hottest);
+                  return (
+                    <span
+                      // biome-ignore lint/suspicious/noArrayIndexKey: Coordinates identify fixed grid cells.
+                      key={`${y}-${x}`}
+                      title={`Row ${y + 1}, column ${x + 1} · ${plural(v, "box", "boxes")}`}
+                      style={{
+                        background: step
+                          ? `color-mix(in srgb, var(--accent) ${[15, 30, 50, 70, 95][step - 1]}%, white)`
+                          : undefined,
+                        color: step === 5 ? "white" : undefined,
+                      }}
+                    >
+                      {v || ""}
+                    </span>
+                  );
+                }),
               )}
             </div>
           </div>
@@ -332,7 +333,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <h3>Sources and quality</h3>
           {Object.entries(data.origins).map(([k, n]) => (
             <div className="row sourceLine" key={k}>
-              {legend[k as keyof typeof legend] ?? k}
+              {origins[k] ?? k}
               <div className="grow" />
               <strong>{n}</strong>
             </div>
@@ -349,7 +350,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
                   document.getElementById("approved")?.scrollIntoView();
                 }}
               >
-                {data[k].length} images with {k === "tiny" ? "boxes under 4 px" : "duplicate boxes"}
+                {plural(data[k].length, "image")} with {k === "tiny" ? "boxes under 4 px" : "duplicate boxes"}
                 <ArrowUpRight />
               </button>
             ))}
@@ -373,22 +374,13 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <option value="csv">CSV · pixels</option>
         </select>
         {data.reviewed ? (
-          <a
-            className="outline"
-            href={`/api/export?project=${pid}&format=${format}`}
-            onClick={async (e) => {
-              if (!browserOnly() && !["segment", "obb", "classify"].includes(format)) return;
-              e.preventDefault();
-              try {
-                download(await datasetFile(pid, format), `cota-${pid}-${format}.zip`);
-              } catch (e) {
-                window.alert((e as Error).message);
-              }
-            }}
+          <FileLink
+            path={`export?project=${pid}&format=${format}`}
+            check={["segment", "obb", "classify"].includes(format)}
           >
             <Download />
             Download ZIP
-          </a>
+          </FileLink>
         ) : (
           <button type="button" disabled>
             Download ZIP
@@ -442,7 +434,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
           <option value="all">All classes</option>
           {data.classes.map((c) => (
             <option value={c.name} key={c.name}>
-              {c.name} · {c.images} images
+              {c.name} · {plural(c.images, "image")}
             </option>
           ))}
         </select>
@@ -463,8 +455,12 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
       {!rows.length && (
         <div className="empty galleryEmpty">
           <Search />
-          <h3>No matching images</h3>
-          <p>Change the class, split or search term.</p>
+          <h3>{approved.length ? "No matching images" : "No approved images yet"}</h3>
+          <p>
+            {approved.length
+              ? "Change the class, split or search term."
+              : "Approve images in Label to see them here."}
+          </p>
         </div>
       )}
       <div className="gallery">
@@ -473,7 +469,7 @@ export function Dataset({ pid, listing, open, choose, revision }: Props) {
             <PhotoImage id={i.id} thumb />
             <strong className="truncate">{i.name}</strong>
             <small>
-              {splits[i.split]} · {i.count} boxes
+              {splits[i.split]} · {plural(i.count, "box", "boxes")}
             </small>
           </button>
         ))}

@@ -60,6 +60,22 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             self.w.add_image(self.pid,"fake.png",b"not an image")
 
+    def test_file_names_keep_what_prints(self):
+        names = {"Screenshot 9.41.12\u202fAM.png": "Screenshot 9.41.12 AM.png", "🦉 owl.png": "🦉 owl.png",
+                 "\u202e\n": "image", "x"*300: "x"*250}
+        for n,(given,kept) in enumerate(names.items()):
+            row = self.w.add_image(self.pid,given,png((n*60,0,0)))
+            self.assertEqual(self.w.image(row["id"])["name"],kept)
+
+    def test_listing_separates_models_from_suggested_boxes(self):
+        iid = self.add()
+        with self.w.db() as db:
+            for job,boxes in ((1,[BOX,BOX]),(2,[])):
+                db.execute("INSERT INTO jobs(id,project,kind,source,total) VALUES(?,?,'predict','x',1)",(job,self.pid))
+                db.execute("INSERT INTO predictions VALUES(?,?,?,'')",(job,iid,json.dumps(boxes)))
+        image, = self.w.listing(self.pid)["images"]
+        self.assertEqual((image["predictions"],image["suggestions"]),(2,2))
+
     def test_aliases_and_stable_training_ids(self):
         with self.assertRaises(Invalid):
             catalog(["Persona=person","Person"])
@@ -224,6 +240,27 @@ class WorkspaceTests(unittest.TestCase):
         queue.update(job,status="running")
         reopened=Workspace(self.w.root)
         self.assertEqual(reopened.listing(self.pid)["jobs"][0]["status"],"stopped")
+        with self.w.db() as db:
+            db.execute("UPDATE jobs SET kind='train',message='cota-1.pt · mAP50(B) 0.5 · mAP50-95(B) 0.2'")
+        self.assertEqual(Workspace(self.w.root).listing(self.pid)["jobs"][0]["message"],
+                         "cota-1.pt · mAP50 0.5 · mAP50–95 0.2")
+
+    def test_cancel_a_job_that_is_still_waiting(self):
+        queue = Queue(self.w)
+        self.addCleanup(queue.close)
+        release = threading.Event()
+        self.addCleanup(release.set)
+        def slow(*_):
+            release.wait(5)
+            return "done",""
+        first,second = (queue.submit(self.pid,"train","x",1,slow) for _ in range(2))
+        queue.stop(second)
+        status = lambda: {j["id"]: j["status"] for j in self.w.listing(self.pid)["jobs"]}
+        self.assertEqual(status()[second],"stopped")
+        self.assertNotIn(second,queue.events)
+        release.set()
+        self.wait(queue)
+        self.assertEqual(status(),{first:"done",second:"stopped"})
 
     def test_local_http_origin_and_upload(self):
         server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
@@ -248,6 +285,47 @@ class WorkspaceTests(unittest.TestCase):
                              headers={"X-Cota":"1"})) as response:
             self.assertFalse(json.load(response)["duplicate"])
         self.assertEqual(len(self.w.listing(self.pid)["images"]),1)
+        # A body the server never reads must not hide the reason behind a connection reset.
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(base+f"upload?project={self.pid}&name=big.png",data=bytes(32*1024**2+1),
+                            headers={"X-Cota":"1"}))
+        self.assertIn("32 MiB",error.exception.read().decode())
+        # Outlines make one image larger than a form. The editor sends all of its boxes.
+        outline=[[(i%23)/23,(i%19)/19] for i in range(512)]
+        boxes=[dict(label="Persona",x=.1,y=.1,w=.5,h=.5,polygon=outline)]*150
+        body=json.dumps(dict(id=1,version=0,boxes=boxes,reviewed=True,split="train")).encode()
+        self.assertGreater(len(body),2_000_000)
+        with urlopen(Request(base+"review",data=body,headers={"X-Cota":"1"})) as response:
+            self.assertEqual(json.load(response),{"ok":True})
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(base+"review",data=b"{}",headers={"X-Cota":"1","Content-Length":str(33*1024**2)}))
+        self.assertNotIn("image",error.exception.read().decode())
+        with urlopen(base+f"backup?project={self.pid}") as response:
+            copy=response.read()
+        with urlopen(Request(base+"restore",data=copy,headers={"X-Cota":"1"})) as response:
+            self.assertEqual(json.load(response)["added"],1)
+        self.assertFalse(list(self.w.root.glob("tmp*")))
+
+    def test_quit_waits_for_jobs_unless_forced(self):
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        server.workspace=self.w
+        server.queue=Queue(self.w)
+        self.addCleanup(server.queue.close)
+        self.addCleanup(server.server_close)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        def leave(**body):
+            return urlopen(Request(f"http://127.0.0.1:{server.server_port}/api/quit",data=json.dumps(body).encode(),
+                                   headers={"X-Cota":"1"}))
+        server.queue.events[1]=threading.Event()
+        with self.assertRaises(HTTPError) as error:
+            leave()
+        self.assertIn("Jobs are still running",error.exception.read().decode())
+        self.assertTrue(thread.is_alive())
+        with leave(force=True) as response:
+            self.assertTrue(json.load(response)["ok"])
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
 
 
 class ProjectSettingsTests(unittest.TestCase):

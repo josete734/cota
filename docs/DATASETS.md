@@ -16,16 +16,16 @@ Aliases are case-insensitive and must be unique. For a stable class index, add n
 
 ## Bring in images
 
-Upload still JPEG, PNG or WebP images up to 32 MiB and 36 megapixels each. Cota applies EXIF orientation, converts the working copy to RGB JPEG and strips metadata. It detects identical normalized images within the project. It can still miss near-duplicates.
+Choose **Import images** for still JPEG, PNG or WebP files up to 32 MiB and 36 megapixels each. Cota applies EXIF orientation, converts the working copy to RGB JPEG and strips metadata. It detects identical normalized images within the project. It can still miss near-duplicates.
 
-Use a source group for each flight, video, burst or scene. Related frames belong in the same split. A photo without a group counts as a separate unit. By default, every ten new units contribute seven to training, two to validation and one to test.
+Use a source group for each flight, video, burst or scene. Related frames belong in the same split. A photo without a group counts as a separate unit. By default, every ten new units contribute seven to training, two to validation and one to test. For clips and orthophotos, see the [Studio guide](STUDIO.md#video-and-masks).
 
 ### Import annotations
 
-Open **Dataset → Import ZIP**. Use orientation-corrected images and matching class names or aliases. Cota accepts up to 160 MiB compressed, 512 MiB extracted and 5,000 entries. Imported annotations start as drafts. Existing duplicate images keep their boxes and review status.
+Open **Dataset → Import labeled ZIP**. Use orientation-corrected images and matching class names or aliases. Cota accepts ZIP files up to 4 GiB with 40,000 entries and 8 GiB extracted. Each image can be up to 32 MiB and each annotation file up to 256 MiB. Files sent through the [Cota Web relay](../cloud/README.md#two-routes) can be up to 100 MB. Imported annotations start as drafts. Existing duplicate images keep their boxes and review status.
 
-- **YOLO** pairs files like `images/train/frame.jpg` and `labels/train/frame.txt`. Include `classes.txt` or a simple `names` list or numbered mapping in `data.yaml`. Without a list, Cota uses project order. Each detection has five fields. Use empty label files for negative examples.
-- **COCO** needs the referenced images and detection JSON with `images`, `categories` and `annotations`. Check image dimensions, paths and category names before import.
+- **YOLO** pairs files like `images/train/frame.jpg` and `labels/train/frame.txt`. Include `classes.txt` or a simple `names` list or numbered mapping in `data.yaml`. Without a list, Cota uses project order. Each line holds a class and either a box or a polygon, so YOLO Detect, Segment and OBB labels work. Cota keeps up to 512 points per outline. Use empty label files for negative examples.
+- **COCO** needs the referenced images and detection JSON with `images`, `categories` and `annotations`. Outlines and visible keypoints are kept. Check image dimensions, paths and category names before import.
 
 ## Review a frame
 
@@ -47,7 +47,7 @@ Press **H** to check the image without suggestions. Add missing boxes, remove fa
 
 ## Check the split
 
-Use **Dataset → Split dataset** to preview a new allocation. Percentages must total 100 and include training and validation. Cota assigns whole groups, so exact percentages may vary. Changing a single image’s split moves its group, including any pending siblings.
+Use **Dataset → Split dataset** to preview a new allocation. Percentages must total 100 and include training and validation. Cota assigns whole groups, so exact percentages may vary. Changing a single image’s split moves its group, including any pending siblings. **Studio → Versions** keeps the split you had before.
 
 Review scarce classes, tiny boxes, duplicate boxes and concentration near the center or edges. Keep entire locations or dates aside for final evaluation. Repeated views of the same scene in multiple splits can make performance look better than it is.
 
@@ -55,7 +55,8 @@ Review scarce classes, tiny boxes, duplicate boxes and concentration near the ce
 
 | Format | Import | Export | Bounding box convention |
 | --- | --- | --- | --- |
-| YOLO | Yes | Yes | Normalized center x, center y, width, height |
+| YOLO Detect | Yes | Yes | Normalized center x, center y, width, height |
+| YOLO Segment and OBB | Yes | Yes | Normalized outline or four corners |
 | COCO | Yes | Yes | Top-left x, y, width, height in pixels |
 | Pascal VOC | — | Yes | One-based inclusive pixel corners |
 | CSV | — | Yes | Zero-based pixel corners with optional prediction reference |
@@ -64,7 +65,7 @@ Each dataset ZIP includes approved images, `manifest.json` and `sources.csv`. Ch
 
 ## Image library and provenance
 
-**CC0 library** sends the query to the selected catalog. Review the source record for every image you plan to use. Filtering can reduce the number of results.
+**Image library** sends the query to the selected catalog and offers only works marked CC0. Review the source record for every image you plan to use. Filtering can reduce the number of results.
 
 - [Wikimedia Commons](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia) searches use [Openverse](https://openverse.org/). When Openverse times out, returns an error or limits requests, Cota searches the Commons CC-Zero category for filenames starting with your query. The studio shows a notice when this narrower search is active. It checks filenames and category tags for sensitive content, but direct results lack Openverse’s mature-content filter. Cota checks the Commons license fields, listed restrictions, host, dimensions and file revision. It compares the downloaded file with the published checksum.
 - [The Met Open Access](https://www.metmuseum.org/hubs/open-access) results come from the [museum API](https://metmuseum.github.io/). Cota checks the public domain flag, image host and current record at import time.

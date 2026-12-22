@@ -1,12 +1,44 @@
 # Changelog
 
-## 1.0.0 · Guided projects and desktop launchers
+## [1.1.0](https://github.com/josete734/cota/compare/v1.0.0...v1.1.0) · One studio on every device
+
+### Before you update
+
+- Cota 1.0.0 cannot close itself. Restart the computer, then open the new launcher. It keeps your projects.
+- If an agent uses Cota on this computer, copy its configuration again from **Studio → Agents & MCP**.
+- If you use Cota Web, start the bridge from the new version. To keep managing AI accounts from the web, run `cloud/peer.py --enable-connections` once.
+
+### New
+
+- The local app and Cota Web are now the same studio. The separate browser edition is retired. Download its projects from **Connection settings** and restore them on your computer.
+- Connect Claude Code, Codex, OpenCode, Antigravity, T3 Code and other agents with a ready-made command, on this computer or through Cota Web. Each app connected through the web needs your approval, which lasts 90 days and can be revoked from the computer.
+- Manage AI accounts, Google Colab and **AI usage** from the local app too.
+- Delete images from **Review queue** and projects from **Archived**. **Versions** brings back deleted images in a copy.
+- Close Cota from **Settings → Quit Cota**. A newer launcher closes the previous version, and an older one never replaces a newer one.
+- Import videos, dataset ZIPs and backups of up to 4 GiB. YOLO datasets keep their polygons, and a restored backup keeps every image byte for byte.
+- See only the training devices this computer has.
+
+### Improved
+
+- One visual style across the studio, setup and sign-in pages, on desktop and phones.
+- Dialogs, menus and editor shortcuts work with the keyboard and with screen readers.
+- MCP tools check their arguments against the published schema and explain what to fix. **Version** is now the only name for a saved state.
+
+### Fixed
+
+- The editor no longer loses edits after choosing to keep them, reopens approved images only when asked and reloads an image after a save conflict.
+- A failed import or restore no longer leaves a partial project behind.
+- A queued job stops as soon as you cancel it.
+- Access from other devices on your network starts on Windows.
+- File names with special spaces, such as macOS screenshots, import correctly.
+
+## [1.0.0](https://github.com/josete734/cota/compare/v0.9.7...v1.0.0) · Guided projects and desktop launchers
 
 - Launch Cota from Finder, Windows Explorer or a Linux file manager. First launch installs the core runtime. Unsigned binaries may require OS approval.
 - Choose from six project paths and follow the project guide from import to evaluation.
 - Manage AI accounts locally or remotely and discover model IDs from five providers. Review image support and access limits before running jobs.
 
-## 0.9.7 · Google Colab accounts
+## [0.9.7](https://github.com/josete734/cota/compare/v0.9.1...v0.9.7) · Google Colab accounts
 
 - Connect the official CLI from Settings, verify access before direct training and confirm before signing out.
 - Includes the optional private bridge, YOLO26x T4 training, live validation metrics and checkpoint recovery.

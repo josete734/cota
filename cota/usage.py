@@ -1,20 +1,17 @@
 """Read-only activity from Cota and independent provider-issued account totals."""
 
-from contextlib import closing
 import csv
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import re
-import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
 
-
-def config(folder):
-    return json.loads((folder / "usage.json").read_text())
+from . import USER_AGENT, accounts
+from .providers import connect
 
 
 def training(run):
@@ -58,11 +55,8 @@ def training(run):
     return result
 
 
-def activity(folder):
-    dbfile = Path(config(folder)["database"]).resolve(strict=True)
-    with closing(sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-        db.execute("PRAGMA query_only=ON")
-        db.row_factory = sqlite3.Row
+def activity(ws):
+    with ws.db() as db:
         rows = db.execute("""
             SELECT j.id,j.project,p.name AS projectName,j.kind,j.source,j.status,j.created,j.done,j.total,
                    count(r.image) AS attempts,
@@ -79,8 +73,11 @@ def activity(folder):
             item.update(
                 provider="yolo",
                 model=Path(parts[0]).name,
-                **training(dbfile.parent / "runs" / str(item["id"])),
+                **training(ws.root / "runs" / str(item["id"])),
             )
+        elif parts[0] in ("Tracking", "YOLOE"):
+            # Both run on this computer. The second part is the reference image.
+            item.update(provider="yolo", model=parts[0])
         else:
             item.update(
                 provider=parts[0] if len(parts) > 1 else "unknown",
@@ -90,23 +87,15 @@ def activity(folder):
     return {"jobs": jobs, "updated": int(time.time() * 1000)}
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 def fetch_usage(key, start, end, cursor):
     query = {"start_date": start, "end_date": end}
     if cursor:
         query["cursor"] = cursor
     req = Request(
         "https://api.nan.builders/v1/usage?" + urlencode(query),
-        headers={
-            "Authorization": "Bearer " + key,
-            "User-Agent": "Cota-Peer/1.0.0 (+https://github.com/josete734/cota)",
-        },
+        headers={"Authorization": "Bearer " + key, "User-Agent": USER_AGENT},
     )
-    with build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=10) as response:
+    with connect(req, 10) as response:
         return json.loads(response.read(4_000_000))
 
 
@@ -186,27 +175,21 @@ cache = {}
 lock = threading.Lock()
 
 
-def provider(folder):
-    # Only the provider receives its own key. Never persist responses, account or payment details.
+def provider():
+    """Totals of the saved NaN account. Never persist responses, account or payment details."""
+    key = accounts.key("nan")
+    now = int(time.time() * 1000)
+    if not key:
+        return {"status": "unconfigured", "updated": now}
+    today = datetime.now(timezone.utc).date()
     with lock:
-        today = datetime.now(timezone.utc).date()
-        if folder in cache:
-            expiry, day, report = cache[folder]
-            if day == today and expiry > time.monotonic():
-                return report
-        report = {"status": "unavailable"}
+        if cache.get("key") == key and cache["day"] == today and cache["expiry"] > time.monotonic():
+            return cache["report"]
         try:
-            path = Path(config(folder)["providers"])
-            if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 512000:
-                raise ValueError()
-            account = json.loads(path.read_text()).get("nan", {})
-            key = account.get("key")
-            if key:
-                report = {"status": "ready", **month(key, today)}
-            else:
-                report = {"status": "unconfigured"}
+            report = {"status": "ready", **month(key, today)}
         except (OSError, KeyError, ValueError, TypeError, AttributeError):
-            pass
-        report["updated"] = int(time.time() * 1000)
-        cache[folder] = (time.monotonic() + (300 if report["status"] == "ready" else 45), today, report)
+            report = {"status": "unavailable"}
+        report["updated"] = now
+        lifetime = 300 if report["status"] == "ready" else 45
+        cache.update(key=key, day=today, expiry=time.monotonic() + lifetime, report=report)
         return report

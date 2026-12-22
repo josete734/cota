@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import re
+import shutil
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -24,6 +25,18 @@ SERVICES = {
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def connect(request, timeout=60):
+    """Reach a service directly. A proxy or a redirect must never receive keys or images."""
+    return build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=timeout)
+
+
+def save(response, file):
+    """Copy a download. A dropped connection must never leave truncated weights behind."""
+    shutil.copyfileobj(response, file)
+    if response.length:
+        raise OSError("Incomplete download")
 
 
 def normalize(config, models):
@@ -129,7 +142,7 @@ def remote(cfg, path, labels):
         image.save(data, format="JPEG", quality=90)
     req = request_spec(cfg, data.getvalue(), [v.split("=")[0] for v in labels])
     try:
-        with build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=60) as response:
+        with connect(req) as response:
             payload = json.loads(response.read(4_000_000))
         if cfg["kind"] == "nan":
             require(payload.get("model", cfg["model"]) == cfg["model"],
@@ -156,7 +169,7 @@ def predictor(workspace, cfg, labels):
     model = YOLO(str(workspace.root/"models"/cfg["model"]))
     mapping = aliases(labels)
     require(any(name.casefold() in mapping for name in model.names.values()),
-            "No classes match YOLO. Add aliases such as Pedestrian=person.")
+            f"No project class matches {cfg['model']}. Add aliases such as Pedestrian=person.")
     def detect(path):
         result = model.predict(str(path), conf=cfg["confidence"], verbose=False, save=False,
                                **({"device":cfg["device"], "imgsz":cfg["size"]} if "device" in cfg else {}),

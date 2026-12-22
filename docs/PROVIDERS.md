@@ -1,6 +1,6 @@
 # Model connections
 
-Open **Auto-label** in a project. Enable up to six models and choose **Current image**, **All pending images** or **Entire project**. Start with one image to check box quality and cost. Cota runs up to four prediction jobs and one training job concurrently.
+Save provider accounts in [**Settings → Connections**](#saved-accounts), then open **Auto-label** in a project. Enable up to six models and choose **Current image**, **All pending images** or **Entire project**. Start with one image to check box quality and cost. Cota runs up to four prediction jobs and one training job concurrently.
 
 | Connection | Settings |
 | --- | --- |
@@ -11,21 +11,28 @@ Open **Auto-label** in a project. Enable up to six models and choose **Current i
 | OpenAI compatible | Enter the full chat completions URL, for example `http://127.0.0.1:11434/v1/chat/completions`. |
 | HTTP detector | Provide a model name and a URL that implements the [detector contract](#http-detector). |
 
-Local YOLO runs on the host. For remote inference the host sends the class names and a JPEG copy with a long edge of at most 1,800 pixels. Remote endpoints require HTTPS. Local loopback also accepts HTTP. Only use trusted endpoints. Requests already sent can finish and incur charges after cancellation.
+Local YOLO runs on the computer running Cota. For remote inference, that computer sends the class names and a JPEG copy with a long edge of at most 1,800 pixels. Remote endpoints require HTTPS. Local loopback also accepts HTTP. Only use trusted endpoints. Requests already sent can finish and incur charges after cancellation.
 
-## Host accounts
+## Saved accounts
 
-A manual key stays in the tab and the running job’s memory. Reloading the page clears the tab’s copy. For repeated use, configure a private file on the **machine running Cota**. Cota uses the following path on both macOS and Linux.
+Open **Settings → Connections**, choose **Connect** next to QDivZero, NaN, OpenAI, Anthropic or Gemini and paste an inference key. Cota fetches the models of that account. To restrict the list, turn off **Fetch all available models on save** and enter one model ID per line. Catalogs can include text-only models. Fetching requests only their names, so verify access by labeling a single image.
+
+Choose **Manage** to edit the model list or replace a key. Leave the key blank to keep the saved one. **Disconnect** removes the account from the computer for every device and agent. It does not revoke the key at the provider or cancel jobs in progress. Devices paired over the [local network](SETUP.md#private-network) can use these accounts but not change them.
+
+You can also enter a key in **Auto-label** for a single session. It stays in the tab and in the running job’s memory. Reloading the page clears it.
+
+### Accounts file
+
+Connections writes `providers.json` in [Cota’s support folder](MCP.md#files-on-the-computer), readable only by you. Edit it yourself if you prefer a terminal. This creates the file on macOS. On Linux, use `$HOME/.cota-studio` as the folder.
 
 ```sh
 account_dir="$HOME/Library/Application Support/Cota"
 mkdir -p "$account_dir"
-chmod 700 "$account_dir"
 touch "$account_dir/providers.json"
 chmod 600 "$account_dir/providers.json"
 ```
 
-Edit the file locally. Keep any existing accounts you still need. Replace these placeholders with your own values before loading Cota.
+Keep any existing accounts you still need. Replace these placeholders with your own values.
 
 ```json
 {
@@ -40,11 +47,11 @@ Edit the file locally. Keep any existing accounts you still need. Replace these 
 }
 ```
 
-Supported account names are `nan`, `qdivzero`, `openai`, `anthropic` and `gemini`. Each requires a key and a nonempty model allowlist. Cota rejects symlinks, files readable by other users and files over 16,000 bytes.
+Supported account names are `nan`, `qdivzero`, `openai`, `anthropic` and `gemini`. Each requires a key and a nonempty model allowlist. Cota rejects symlinks, files readable by other users and files over 512,000 bytes. Reload Cota after editing the file.
 
-Reload Cota and open **Auto-label**. A configured account means that the host has a matching entry. Verify access by running a single prediction. The browser receives the configured flag and allowed model IDs. The server supplies a key only when the model matches the allowlist and no manual key was supplied. The saved model selection excludes API keys.
+The browser receives only the provider names and allowed model IDs. The server supplies a key only when the model matches the allowlist and no manual key was supplied. The saved model selection excludes API keys.
 
-Keep credentials out of model IDs, URLs, issue reports and MCP requests. Anyone with access to this workspace can request predictions through its configured accounts.
+Keep credentials out of model IDs, URLs, issue reports and MCP requests. Anyone with access to this workspace can request predictions through its saved accounts.
 
 ## Compare suggestions
 

@@ -1,7 +1,7 @@
-node_modules/
+node_modules
 .next/
 out/
-.venv/
+.venv
 __pycache__/
 *.pyc
 *.tsbuildinfo
@@ -18,3 +18,7 @@ next-env.d.ts
 providers.json
 *.pem
 *.key
+
+.cloudflare/
+.dev.vars*
+.deploy.env*

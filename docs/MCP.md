@@ -1,60 +1,33 @@
-# Control Cota from an AI agent
+# Connect an agent to Cota
 
-The local [Model Context Protocol](https://modelcontextprotocol.io/) server connects an agent to the same projects you see in the browser. It uses standard input and output and needs no separate database, port or MCP dependency.
+Cota includes a [Model Context Protocol](https://modelcontextprotocol.io/) server with 66 tools. An agent can audit a dataset, find label errors, prepare a split or run a training plan on the same projects you see in the browser. Reading is open. Anything that changes data, runs a model, writes a file or shows image pixels needs your permission.
 
-## Connect a client
+[On this computer](#connect-on-this-computer) · [Through Cota Web](#remote-mcp-through-cota-web) · [Permissions](#permissions) · [Tools](#tools) · [Files](#files-on-the-computer) · [Examples](#examples)
 
-Start [Cota](../README.md#quick-start) first. In a separate terminal, change into the installation directory and run `pwd` to find its absolute path. Replace `/opt/cota` below with that path. The Python environment must have Cota’s requirements installed.
+## Connect on this computer
 
-On the host, open a project and select **Studio → Agents & MCP**. The configurator starts with read-only access. Select additional permissions to preview the available tools, then copy the client configuration. The directory describes the installed server. It cannot inspect a client's live settings. Changing this preview has no effect on existing clients. Paired browsers can search the directory without seeing the host’s filesystem paths.
+1. Start [Cota](../README.md#quick-start), open a project and choose **Studio → Agents & MCP**.
+2. Choose what the agent can do. The first connection is read-only.
+3. Select **Claude Code**, **Codex**, **OpenCode**, **Antigravity**, **T3 Code** or **Other** and copy the result. It already contains the paths of your installation.
+4. Run the command in a terminal. In T3 Code, ask an agent to add the server with `t3_mcp_server_update`. For another client, merge the JSON into its MCP configuration.
+5. Ask the agent to call `cota_status`.
 
-### T3 Code
+The page prepares a new connection. It cannot read or change one that a client already has. To change permissions later, copy a new command and replace the `cota` entry in the client. After an update with the launcher, do the same, because each version has its own folder. Browsers paired over your network can search the tools but not see the paths of the computer.
 
-Register a local stdio server named `cota` with the following fields. In T3 Code an agent can register it with `t3_mcp_server_update`.
+The client starts the server with Cota’s own Python and talks to it over standard input and output. It opens no port and needs no other package. These variables configure it.
 
-| Field | Value |
+| Variable | Effect |
 | --- | --- |
-| Command | `/opt/cota/.venv/bin/python` |
-| Arguments | `["-m", "cota.mcp_server"]` |
-| `PYTHONPATH` | `/opt/cota` |
-| `COTA_URL` | `http://127.0.0.1:4918` |
-| `COTA_MCP_READ_ONLY` | `1` for inspection or `0` to expose all tools |
+| `PYTHONPATH` | The installation folder. |
+| `COTA_URL` | Address of the running Cota. Defaults to `http://127.0.0.1:4918`. |
+| `COTA_MCP_READ_ONLY` | `1` hides every tool that needs confirmation. |
+| `COTA_MCP_PERMISSIONS` | Comma-separated [permissions](#permissions). Without it, every tool is available. |
+| `COTA_MCP_MAX_REMOTE_CALLS`, `COTA_MCP_REMOTE_CENTS`, `COTA_MCP_MAX_COST_CENTS` | [Limits for remote models](#limits-for-remote-models). |
+| `COTA_MCP_IMPORT_DIR`, `COTA_MCP_EXPORT_DIR`, `COTA_MCP_LOG` | [Files on the computer](#files-on-the-computer). |
 
-### OpenCode
+### Check the connection
 
-Run the following command from the installation directory. OpenCode writes the entry in the configuration format used by your client. If a separate tool generates your configuration, register the server in that source instead.
-
-```sh
-opencode mcp add cota --global \
-  --env "PYTHONPATH=$PWD" \
-  --env COTA_URL=http://127.0.0.1:4918 \
-  --env COTA_MCP_READ_ONLY=1 \
-  -- "$PWD/.venv/bin/python" -m cota.mcp_server
-opencode mcp list
-```
-
-Look for `cota` with status `connected`. OpenCode 2.6.4 stores the entry under `mcp.servers.cota`. Set `COTA_MCP_READ_ONLY` to `0` in the server environment and reconnect when you want to enable all 66 tools.
-
-## Remote MCP through Cota Web
-
-When a Cota host is linked to [Cota Web](https://entrena.cometapp.org) with remote access enabled, the same 66 tools are available over Streamable HTTP at:
-
-`https://entrena.cometapp.org/mcp`
-
-The endpoint uses OAuth 2.1 with dynamic client registration and PKCE. Each request is authenticated, checked against the linked Cometa account and relayed to the host bridge; the Worker stores no projects.
-
-To connect from Gemini Apps:
-
-1. Open [gemini.google.com](https://gemini.google.com) on a computer and go to **Settings → Connected Apps → Add a custom app**.
-2. Enter `https://entrena.cometapp.org/mcp` and choose **Next**. Leave the OAuth client fields empty: Gemini registers automatically.
-3. Sign in with the linked Cometa account if prompted and choose **Allow** on the Cota consent page.
-4. In a chat, type `@` and select the Cota app.
-
-Remote calls use the same confirmation rules as the local server: tools that change data, spend provider credits, train or export require `confirm: true`. The linked computer, Cota, the bridge and the connector must stay online. Disabling remote access or unlinking the account on the host rejects subsequent requests; removing the app in Gemini stops new requests from that client. Access tokens last one hour and refresh tokens thirty days.
-
-## Check the connection
-
-From the installation directory, run the following in a terminal. Expect an initialization reply, 32 available tools in read-only mode and the live workspace counts. The server uses newline-delimited JSON-RPC and declares protocol version `2025-11-25`.
+Run this in the installation folder on macOS or Linux. Expect an initialization reply, the 32 read-only tools and the totals of your workspace. The server reads one JSON-RPC message per line and speaks protocol version `2025-11-25`.
 
 ```sh
 printf '%s\n' \
@@ -65,46 +38,78 @@ printf '%s\n' \
   | COTA_MCP_READ_ONLY=1 .venv/bin/python -m cota.mcp_server
 ```
 
-Try asking the agent to list the projects, find the least represented training class and report which classes have no validation examples.
+## Remote MCP through Cota Web
 
-## Tool reference
+The same 66 tools are available from any device at `https://entrena.cometapp.org/mcp`. The computer needs a [Cota Web relay](../cloud/README.md#operate-a-relay), which the operator of the site sets up, and has to allow it.
 
-| Available in read-only mode | Purpose |
+| Client | Add the connection |
 | --- | --- |
-| `cota_status` | Check account metadata, session and workspace totals. |
-| `cota_projects` | List projects, classes, image counts and review progress. |
-| `cota_images` | Filter a project by query, status and split. Pages default to 50 images and allow up to 200. |
-| `cota_detail` | Read the image version, boxes, source information and predictions by image ID. |
-| `cota_summary` | Check coverage, training readiness, splits and dataset quality. |
-| `cota_jobs` | Inspect recent labeling and training jobs. |
-| `cota_library_search` | Search a catalog with `project`, `provider`, `term` and optional `page`. If the response includes `mode: "prefix"`, pass it on subsequent pages. The search term leaves the host. |
+| Claude Code | `claude mcp add cota --scope user --transport http https://entrena.cometapp.org/mcp` |
+| Codex | `codex mcp add cota --url https://entrena.cometapp.org/mcp` |
+| OpenCode | `opencode mcp add cota --global --url https://entrena.cometapp.org/mcp` |
+| Antigravity | `agy mcp add cota https://entrena.cometapp.org/mcp` |
+| T3 Code | Add a server named `cota` with that address as `url`. |
 
-| Requires `confirm: true` | Purpose |
-| --- | --- |
-| `cota_create_project` | Provide a name and a list of classes, including any aliases. |
-| `cota_review` | Save the complete box list with `id`, `version`, `reviewed` and `split`. |
-| `cota_auto_label` | Submit up to six model configurations for `current`, `selection`, `pending` or `all`. |
-| `cota_train` | Start up to 200 epochs on CPU, MPS, CUDA device 0, Colab CPU or Colab T4. |
-| `cota_export` | Write an approved dataset or project backup to a private ZIP on the host. |
-| `cota_library_import` | Import a reviewed source using its exact provider, ID and revision. |
+The client opens a page where you sign in with the linked Cometa account and approve access. If it does not open, start the sign-in from the client, for example with `claude mcp login cota`, `codex mcp login cota` or `opencode mcp auth cota`. In Gemini Apps:
 
-Read-only mode hides and rejects all 34 operations requiring confirmation, including requests to return image pixels. The default is full mode. The confirmation flag is an argument supplied by the client. Configure human approval in the client before enabling actions that spend money, change data or transfer images. Colab also requires `consent: true`.
+1. Open [gemini.google.com](https://gemini.google.com) on a computer and go to **Settings → Connected Apps → Add a custom app**.
+2. Enter the address and choose **Next**. Leave the OAuth fields empty.
+3. Sign in and choose **Allow** on the Cota page.
+4. In a chat, type `@` and select Cota.
 
-## Studio tools
+An approved app gets every tool, and calls that change something still need `confirm: true`. The computer, Cota, the bridge and the tunnel connector must be running. An approval ends after 90 days. To end all of them now, run `.venv/bin/python cloud/peer.py --disable-remote` on the computer or [unlink the account](../cloud/README.md#permissions).
 
-Use `COTA_MCP_PERMISSIONS` to allow a comma-separated subset of `read,pixels,import,review,jobs,train,export,remote`. Both discovery and execution enforce the list. Read-only mode takes precedence. The read scope includes catalog searches and file previews. For a strict offline setup avoid external catalogs and download model files ahead of time. The three prompts are `review-dataset`, `prepare-training` and `inspect-predictions`. Each takes a project ID.
+## Permissions
 
-Set `COTA_MCP_IMPORT_DIR` to a dedicated inbox. The default is `~/Library/Application Support/Cota/imports`. Use relative paths. Import previews hash the contents. Changes invalidate the preview. Limits are 2,000 files, 32 MiB per photo, 160 MiB per ZIP or clip, and 2 GiB per folder. Folder imports report individual failures. Keep originals until you verify the counts.
-
-Pixels can leave your computer through the connected agent. Grant the pixels scope only to clients you trust. Polygons and keypoints are arrays of normalized coordinate pairs relative to each bounding box. Model confidence and agreement inform draft suggestions. Keep a human review step before approval.
-
-| Tool | Scope | Operation |
+| Permission | In the configurator | Allows |
 | --- | --- | --- |
+| `read` | Always on | Project data, annotations, metrics, checks, plans, catalog searches and import previews. 32 tools. |
+| `pixels` | Share pixels | Send images to the agent. 3 tools. |
+| `review` | Edit labels | Create projects, save boxes, approve, split and save versions. 6 tools. |
+| `import` | Import files | Add images from the import folder or a catalog. 5 tools. |
+| `jobs` | Run models | Auto-label, segment, search, benchmark and compare models. 13 tools. |
+| `train` | Train | Start training. 3 tools. |
+| `export` | Export files | Write datasets, backups, models and GeoJSON to the export folder. 4 tools. |
+| `remote` | Remote providers & Colab | Adds remote models to `jobs` and Colab to `train`. |
+
+Permissions apply when tools are listed and when they run. Read-only mode wins over the list. Local YOLO never needs `remote`, although weights may download on first use. Catalog searches send the search term to the catalog.
+
+Every tool outside `read` requires `confirm: true`. The client sends that value, so set it to ask you before each call that spends money, changes data or shares images. Colab also requires `consent: true`. Pixels leave the computer through the connected agent. Allow them only for clients you trust. Never send a provider key in a tool call. Keys belong in **Settings → Connections**.
+
+### Limits for remote models
+
+Before a batch, call `cota_estimate_cost` with the project, scope and models. One remote model on three images counts as three requests. These variables limit each labeling request.
+
+| Variable | Effect |
+| --- | --- |
+| `COTA_MCP_MAX_REMOTE_CALLS` | Maximum requests across all remote models. Zero allows only local models. |
+| `COTA_MCP_REMOTE_CENTS` | Estimated cost of one image on one remote model, in whole cents. Use the rate of the most expensive provider. |
+| `COTA_MCP_MAX_COST_CENTS` | Maximum estimated cost. Without a rate, Cota blocks remote labeling. |
+
+An agent can lower these limits with `maxRemoteCalls` and `maxCostCents`, never raise them. Cota checks the final selection before queuing a job. Estimates exclude Colab and can differ from the provider’s charges. For a ceiling across requests and clients, set one with the provider.
+
+## Tools
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `cota_status` | `read` | Check the service, configured models and overall review progress. |
+| `cota_projects` | `read` | List projects with their classes, image counts, approvals and box counts. |
+| `cota_images` | `read` | List images by project with filtering and pagination. |
+| `cota_detail` | `read` | Read one image's version, boxes and suggestions. |
+| `cota_summary` | `read` | Inspect dataset quality, class coverage and splits. Each group lists up to 200 image IDs next to its total. |
+| `cota_jobs` | `read` | List prediction and training jobs for a project. |
+| `cota_create_project` | `review` | Create a project with classes and aliases. Requires confirm:true. |
+| `cota_review` | `review` | Save a draft or approve the full box list using the version from cota_detail. A new split also applies to the other images in the same capture group and raises their versions. Requires confirm:true. |
+| `cota_auto_label` | `jobs` | Request suggestions from configured models. Requires confirm:true. Never send keys. |
+| `cota_train` | `train` | Start YOLO training. Requires confirm:true and, for Colab, consent:true. |
+| `cota_export` | `export` | Save an approved dataset or project backup to a local ZIP. Requires confirm:true. |
+| `cota_library_search` | `read` | Search Commons or The Met for CC0 images. Pass the returned mode on subsequent pages. |
+| `cota_library_import` | `import` | Recheck the source and import one image. Requires its exact revision and confirm:true. |
 | `cota_audit_dataset` | `read` | All class counts by image, missing classes, split conflicts and readiness. |
 | `cota_suggest_split` | `read` | Preview conservative training and validation group swaps. Test stays fixed. |
-| `cota_apply_split` | `review` | Apply a suggested split using its revision and the same limit. Saves a checkpoint. Requires confirm:true. |
+| `cota_apply_split` | `review` | Apply a suggested split using its revision and the same limit. Saves a version first. Requires confirm:true. |
 | `cota_preview_review` | `read` | Validate up to 200 versioned edits before committing. Omit boxes to keep them. |
-| `cota_batch_review` | `review` | Atomically save edits and a checkpoint. Supplying boxes replaces all boxes. Defaults to draft. Requires confirm:true. |
+| `cota_batch_review` | `review` | Save all edits together, after saving a version. Supplying boxes replaces all boxes. Defaults to draft. Requires confirm:true. |
 | `cota_view_image` | `pixels` | Return a JPEG to the agent. Green saved boxes, orange predictions. Check permission to share pixels. Requires confirm:true. |
 | `cota_contact_sheet` | `pixels` | Return a visual grid of up to 16 selected images to the agent. Check permission to share pixels. Requires confirm:true. |
 | `cota_active_learning` | `read` | Prioritize pending images by uncertainty, disagreement and visual diversity. Excludes test. |
@@ -112,10 +117,10 @@ Pixels can leave your computer through the connected agent. Grant the pixels sco
 | `cota_find_similar` | `read` | Rank images by visual similarity to an image in this project. |
 | `cota_consensus` | `read` | Fuse overlapping boxes from distinct sources using class precision on other training images. |
 | `cota_evaluate_model` | `read` | Per-class precision, recall and mistakes on reviewed images with predictions at IoU 0.5. |
-| `cota_versions` | `read` | List recent annotation checkpoints. |
-| `cota_create_version` | `review` | Freeze annotations, splits and classes in a local checkpoint. Requires confirm:true. |
-| `cota_diff_versions` | `read` | Compare a checkpoint to the current dataset or another checkpoint. |
-| `cota_restore_version` | `review` | Restore a checkpoint into a new project without overwriting the original. Requires confirm:true. |
+| `cota_versions` | `read` | List the 100 most recent saved versions of a project. |
+| `cota_create_version` | `review` | Save annotations, splits and classes as a version. Requires confirm:true. |
+| `cota_diff_versions` | `read` | Compare a version to the current dataset or another version. |
+| `cota_restore_version` | `review` | Restore a version into a new project without overwriting the original. Requires confirm:true. |
 | `cota_run_metrics` | `read` | Read a training run, validation, optional test metrics and curves. |
 | `cota_compare_runs` | `read` | Compare validation results for two to eight runs. Returns a winner only for the same dataset. |
 | `cota_job_status` | `read` | Retrieve durable job progress, state and error count by ID. |
@@ -127,83 +132,85 @@ Pixels can leave your computer through the connected agent. Grant the pixels sco
 | `cota_import_folder` | `import` | Import JPEG, PNG or WebP files from the exact preview. Relative paths under COTA_MCP_IMPORT_DIR. Requires confirm:true. |
 | `cota_import_zip` | `import` | Import the previewed YOLO or COCO ZIP under COTA_MCP_IMPORT_DIR. Requires confirm:true. |
 | `cota_import_video` | `import` | Sample video as a single capture group. Preview the source first. Interval is in seconds. Requires confirm:true. |
-| `cota_segment` | `jobs` | Trace a box using GrabCut, SAM 2.1 or host-supplied SAM 3. Returns polygon vertices relative to the box. Does not save. Requires confirm:true. |
+| `cota_segment` | `jobs` | Trace a box using GrabCut, SAM 2.1 or your own SAM 3 weights. Returns polygon vertices relative to the box. Does not save. Requires confirm:true. |
 | `cota_label_by_example` | `jobs` | Use saved reference boxes as YOLOE prompts for selected images. Produces suggestions only. Requires confirm:true. |
 | `cota_propagate_labels` | `jobs` | Track boxes from a reference frame across ordered IDs in the same capture group. Produces suggestions only. Requires confirm:true. |
-| `cota_execute_pipeline` | `train` | Checkpoint the exact plan and train on approved images only. Reuse its goal and limit. Requires confirm:true. |
-| `cota_export_model` | `export` | Queue offline conversion of trusted host weights. Use deployment_status to check the result. Requires confirm:true. |
+| `cota_execute_pipeline` | `train` | Save a version and train the exact plan on approved images only. Reuse its goal and limit. Requires confirm:true. |
+| `cota_export_model` | `export` | Queue offline conversion of trusted weights saved in Cota. Check the result with cota_deployment_status. Requires confirm:true. |
 | `cota_deployment_status` | `read` | Check a model package or CPU benchmark and retrieve its manifest. |
 | `cota_download_model` | `export` | Save a completed model package in COTA_MCP_EXPORT_DIR. Requires confirm:true. |
 | `cota_benchmark` | `jobs` | Warm up a model and measure median and p95 CPU latency in milliseconds on selected images. Requires confirm:true. |
 | `cota_semantic_search` | `jobs` | Rank project images by a text query with local CLIP. First use downloads verified weights and builds a local index. Requires confirm:true. |
 | `cota_cluster_images` | `read` | Group images around visually distinct representatives using local color and structure. |
 | `cota_find_label_errors` | `read` | Inspect small objects, duplicate boxes and class conflicts on approved images. |
-| `cota_repair_preview` | `read` | Propose draft edits that remove exact duplicate boxes only. Inspect before using batch_review. |
+| `cota_repair_preview` | `read` | Propose draft edits that remove exact duplicate boxes only. Inspect them before using cota_batch_review. |
 | `cota_resume_job` | `jobs` | Retry unfinished images in an interrupted local YOLO job. Returns a new job ID. Requires confirm:true. |
-| `cota_start_inference` | `jobs` | Load one local detector on the current service, replacing the host's previous live model. Requires confirm:true. |
+| `cota_start_inference` | `jobs` | Load one local detector on the current service, replacing the previous live model. Requires confirm:true. |
 | `cota_inference_status` | `read` | Check whether a warm model is available for this project. |
 | `cota_infer` | `jobs` | Return live detections on one project image without saving a prediction layer. Requires confirm:true. |
 | `cota_stop_inference` | `jobs` | Unload this project's live detector. Requires confirm:true. |
 | `cota_import_raster` | `import` | Tile a north-up WGS84 GeoTIFF or an ortho image with verified [west,south,east,north] bounds. Retains location metadata. Requires confirm:true. |
-| `cota_export_geojson` | `export` | Save approved georeferenced objects in a local GeoJSON file. Includes precise geographic coordinates. Requires confirm:true. |
+| `cota_export_geojson` | `export` | Save approved boxes with map coordinates in a local GeoJSON file. Includes precise geographic locations. Requires confirm:true. |
 | `cota_run_arena` | `jobs` | Benchmark 2–4 detectors on identical approved validation images. First model is the baseline. Gain is absolute F1, maxP95 in ms. Requires confirm:true. |
 | `cota_arena_report` | `read` | Read frozen validation scores, errors and latency for a completed arena job. |
 | `cota_inspect_failures` | `pixels` | Return a JPEG of the frozen reference and each candidate side by side. Ask before sharing pixels. Requires confirm:true. |
 | `cota_improvement_plan` | `read` | Rank weak classes and pending training examples resembling validation errors. Does not change splits or labels. |
-| `cota_estimate_cost` | `read` | Count potential API requests before labeling. Costs use the host estimate in cents per image per remote model. No provider is contacted. |
+| `cota_estimate_cost` | `read` | Count potential API requests before labeling. Costs use the rate set in the connector, in cents per image and remote model. No provider is contacted. |
 | `cota_operation_history` | `read` | Read this project's recent MCP action requests and outcomes, excluding keys, filenames and user content. |
 | `cota_get_progress` | `read` | Read the status of up to 32 jobs as a group. Includes completed and failed tasks. |
 
-## Permissions, quotes and history
+`cota_contact_sheet`, `cota_view_image`, `cota_inspect_failures`, `cota_arena_report` and `cota_run_metrics` also return an interactive view in clients that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). It opens images from a contact sheet, steps through epochs and can approve saved boxes after a second click. It never approves suggestions and loads nothing from the internet. Other clients receive the same data and images.
 
-When using a scope allowlist, include `remote` alongside `jobs` to send images to non-YOLO providers or alongside `train` for Colab. Local YOLO, including the arena, does not require this scope. Model weights can still download on first use. Provider keys belong on the host.
+The server also offers three prompts, `review-dataset`, `prepare-training` and `inspect-predictions`. Each takes a project ID.
 
-Before starting a batch, call `cota_estimate_cost` with the same project, scope and configurations. For a selection, pass an array of image IDs as `id`. One remote model on three images counts as three planned requests. Set these optional server variables to limit each MCP labeling request.
+## Files on the computer
 
-| Host variable | Effect |
-| --- | --- |
-| `COTA_MCP_MAX_REMOTE_CALLS` | Maximum requests across all remote models. Zero permits local inference only. |
-| `COTA_MCP_REMOTE_CENTS` | Estimated whole cents for one image on one remote model. Set a conservative value for the most expensive provider. |
-| `COTA_MCP_MAX_COST_CENTS` | Maximum estimated total. If the rate is missing, remote labeling with a cost cap is blocked. |
+The MCP server keeps its files in Cota’s support folder. It is `~/Library/Application Support/Cota` on macOS and `.cota-studio` in your user folder on Windows and Linux. Cota 1.0 used the macOS path everywhere, so an existing folder there stays in use.
 
-The client can tighten the limits with `maxRemoteCalls` and `maxCostCents`. Cota checks the final selection before queuing any job. Estimates exclude Colab and may differ from actual provider charges. Limits apply to each MCP labeling request independently. For a hard spending ceiling across requests and clients, configure that at the provider.
+| File or folder | Contents | Override |
+| --- | --- | --- |
+| `imports` | Photos, videos and ZIP files agents may import. | `COTA_MCP_IMPORT_DIR` |
+| `exports` | Files created by export tools. | `COTA_MCP_EXPORT_DIR` |
+| `agent-activity.jsonl` | Log of the calls that need confirmation. | `COTA_MCP_LOG` |
+| `providers.json` | Saved AI accounts, managed in **Settings → Connections**. | — |
 
-Confirmed-action requests are logged on the MCP host in `~/Library/Application Support/Cota/agent-activity.jsonl`. Override the path with `COTA_MCP_LOG`. Keep the file private with mode 600. Entries contain the time, operation, acceptance, available numeric project and image IDs and optional planned call count. Project history omits operations without a project ID. Acceptance means the service accepted the request. Use `cota_get_progress` to check completion.
+**Imports.** Put the files in the import folder and pass relative paths. `cota_import_preview` returns a revision. If the files change afterwards, preview them again. A folder can hold up to 2,000 images of 32 MiB each and 4 GiB in total. A ZIP or video can reach 4 GiB and an orthophoto 160 MiB. Folder imports list the files that failed. Keep the originals until you check the counts.
 
-## Interactive results
+**Exports.** Each call creates a new file of up to 600 MiB and returns its path. Download larger datasets and backups from the browser. Files may contain your images, annotations and precise locations.
 
-Hosts supporting [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) can render the bundled `ui://cota/studio.html` resource. Open a contact sheet, choose an image and inspect its saved boxes. Approval requires the review scope, a second click and the original image revision. The widget never approves a prediction layer. The arena lets you inspect errors, and training charts include an epoch selector. The resource uses no remote scripts or assets. Clients without a renderer receive the same structured results and applicable JPEGs.
+**Log.** Each entry has the time, the tool, whether Cota accepted the call, the project and image IDs and the number of remote requests. It never contains keys, filenames or labels. Only you can read the file. `cota_operation_history` returns the entries of one project. Accepted means that Cota took the request. Use `cota_get_progress` to see whether the job finished.
 
-## Agent workflow
+## Suggested workflow
 
-1. Call `cota_audit_dataset`, `cota_find_duplicates` and `cota_active_learning`. Ask before requesting pixels. A contact sheet supports 16 images.
-2. Use `cota_preview_review` with exact image versions, inspect the changes, then use `cota_batch_review` with approval. Supplying boxes replaces the complete list.
-3. Preview a plan with `{"project":3,"goal":"Quick drone test"}`. Pass the same goal, project, limit and the returned revision to `cota_execute_pipeline` after approval. Monitor `cota_job_status`.
-4. Check `cota_run_metrics` and `cota_evaluate_model`. For export, call `cota_export_model`, inspect `cota_deployment_status` and download with `cota_download_model`. One warm detector is available per service. Use `cota_stop_inference` to free it.
+1. Call `cota_audit_dataset`, `cota_find_duplicates` and `cota_active_learning`. Ask before requesting pixels.
+2. Check changes with `cota_preview_review`, using the exact image versions. After approval, save them with `cota_batch_review`.
+3. Create a plan with `cota_plan_pipeline` and a goal such as `Quick drone test`. After approval, pass the same project, goal and limit with the returned revision to `cota_execute_pipeline`. Follow it with `cota_job_status`.
+4. Read `cota_run_metrics` and `cota_evaluate_model`. To deliver the weights, call `cota_export_model`, check `cota_deployment_status` and save the package with `cota_download_model`.
+5. `cota_start_inference` keeps one detector loaded for quick checks. Free the memory with `cota_stop_inference`.
 
-## Example tool arguments
+## Examples
 
-Use the IDs returned by your own workspace. These are tool arguments, independent of how your client names the connection.
+Use the IDs of your own workspace. Coordinates go from 0 to 1. Boxes use the top-left corner, width and height. Polygons and keypoints are relative to their box.
 
-**Inspect a queue** with `cota_images`.
+**List pending validation images** with `cota_images`. A page has 50 images by default and up to 200.
 
 ```json
 {"project":3,"status":"pending","split":"val","limit":25,"offset":0}
 ```
 
-**Label one frame** with `cota_auto_label`. For a hosted model, use a matching [host account](PROVIDERS.md#host-accounts). Never send a key in a tool call.
+**Label one image** with `cota_auto_label`. It accepts up to six models and the scopes `current`, `selection`, `pending` and `all`. A remote model uses its [saved account](PROVIDERS.md#saved-accounts).
 
 ```json
 {"project":3,"id":27,"scope":"current","configs":[{"kind":"yolo","model":"yolo26n.pt","confidence":0.25}],"confirm":true}
 ```
 
-**Save a draft** with `cota_review`. Read `cota_detail` first. Use the exact version you reviewed and include every box to keep. If a conflict occurs, reload the image and reconcile edits. Coordinates are normalized top-left x, y, width and height.
+**Save a draft** with `cota_review`. Read `cota_detail` first, use the version it returned and include every box you want to keep. If someone changed the image in the meantime, read it again. A new split also moves the rest of its capture group.
 
 ```json
 {"id":27,"version":2,"boxes":[{"label":"Vehicle","x":0.2,"y":0.1,"w":0.3,"h":0.4}],"reviewed":false,"split":"val","confirm":true}
 ```
 
-**Run a local training check** with `cota_train`.
+**Run a short local training** with `cota_train`.
 
 ```json
 {"project":3,"model":"yolo26n.pt","epochs":1,"size":128,"device":"cpu","options":{"batch":2},"confirm":true}
@@ -215,6 +222,4 @@ Use the IDs returned by your own workspace. These are tool arguments, independen
 {"project":3,"backup":true,"confirm":true}
 ```
 
-Exports default to `~/Library/Application Support/Cota/exports`. Set `COTA_MCP_EXPORT_DIR` to change this path. Each call creates a separate file. Treat returned paths and project contents as private. Read-only mode still allows access to project metadata and annotations.
-
-[Home](../README.md) · [Setup](SETUP.md) · [Security](../SECURITY.md)
+[Home](../README.md) · [Installation and storage](SETUP.md) · [Cota Web](../cloud/README.md) · [Security](../SECURITY.md)

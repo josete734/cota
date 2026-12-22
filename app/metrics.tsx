@@ -1,6 +1,7 @@
 import { ChartNoAxesCombined, Download, GitCompareArrows } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, type Job, pending } from "./domain";
+import { api, deviceName, type Job, pending, plural, runName } from "./domain";
+import { FileLink } from "./photo";
 
 const fields = { map: "mAP50–95", map50: "mAP50", precision: "Precision", recall: "Recall" };
 type Key = keyof typeof fields;
@@ -10,6 +11,7 @@ type Point = Scores & { epoch: number; loss: number | null; valLoss: number | nu
 export type Run = {
   series: Point[];
   config: null | {
+    model?: string;
     version: string;
     device: string;
     batch: number;
@@ -78,10 +80,10 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
   useEffect(() => {
     setLeft(candidates[1]?.id);
     setRight(candidates[0]?.id);
-    setRuns({});
-    setError("");
   }, [candidates[0]?.id, candidates[1]?.id]);
   useEffect(() => {
+    setRuns({});
+    setError("");
     if (!left || !right || left === right) return;
     let alive = true;
     Promise.all([api<Run>(`run?project=${pid}&job=${left}`), api<Run>(`run?project=${pid}&job=${right}`)])
@@ -96,40 +98,53 @@ export function RunComparison({ pid, jobs }: { pid: number; jobs: Job[] }) {
     };
   }, [pid, left, right]);
   if (candidates.length < 2) return null;
+  const configs = [
+    [left, runs.left?.config],
+    [right, runs.right?.config],
+  ] as const;
   return (
     <section className="runComparison" aria-label="Compare runs">
       <div className="row wrap">
         <GitCompareArrows />
         <h2>Compare runs</h2>
         <div className="grow" />
-        <select aria-label="First training run" value={left ?? ""} onChange={(e) => setLeft(+e.target.value)}>
-          {candidates.map((job) => (
-            <option value={job.id} key={job.id}>
-              #{job.id} · {job.source}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Second run" value={right ?? ""} onChange={(e) => setRight(+e.target.value)}>
-          {candidates.map((job) => (
-            <option value={job.id} key={job.id}>
-              #{job.id} · {job.source}
-            </option>
-          ))}
-        </select>
+        {(
+          [
+            ["First run", left, setLeft],
+            ["Second run", right, setRight],
+          ] as const
+        ).map(([label, value, choose]) => (
+          <select
+            key={label}
+            aria-label={label}
+            value={value ?? ""}
+            onChange={(e) => choose(+e.target.value)}
+          >
+            {candidates.map((job) => (
+              <option value={job.id} key={job.id}>
+                #{job.id} · {runName(job.source)}
+              </option>
+            ))}
+          </select>
+        ))}
       </div>
       {left === right && <p>Choose two different runs to compare.</p>}
       {error && <p className="error">{error}</p>}
-      {runs.left?.config && runs.right?.config && left !== right && (
+      {runs.left && runs.right && configs.some(([, config]) => !config) && (
+        <p>One of these runs has no saved metrics.</p>
+      )}
+      {runs.left?.config && runs.right?.config && (
         <>
           <div className="compareConfig">
-            <span>
-              #{left} · {runs.left.config.device} · {runs.left.config.images} images · batch{" "}
-              {runs.left.config.batch}
-            </span>
-            <span>
-              #{right} · {runs.right.config.device} · {runs.right.config.images} images · batch{" "}
-              {runs.right.config.batch}
-            </span>
+            {configs.map(
+              ([id, config]) =>
+                config && (
+                  <span key={id}>
+                    #{id} · {deviceName(config.device)} · {plural(config.images, "image")} · batch{" "}
+                    {config.batch}
+                  </span>
+                ),
+            )}
           </div>
           <div className="tableWrap">
             <table className="compareTable">
@@ -190,35 +205,48 @@ export function Metrics({ pid, job }: { pid: number; job: Job }) {
     return <p>{pending(job) ? "Preparing training…" : "No detailed metrics for this run."}</p>;
   return <RunDetails run={run} job={job} />;
 }
+
+// An epoch without a value leaves a gap. Drawing it as zero would look like a collapsed run.
+export function curvePath(values: (number | null)[], max: number) {
+  const x = (i: number) => (values.length === 1 ? 300 : (600 * i) / (values.length - 1));
+  return values
+    .map((v, i) => {
+      if (v === null) return "";
+      const at = `${x(i)} ${124 - (118 * v) / max}`;
+      return i && values[i - 1] !== null ? `L${at}` : `M${at}h0`;
+    })
+    .join("");
+}
+
 export function RunDetails({ run, job }: { run: Run; job?: Job }) {
   const [field, select] = useState<Key | "loss" | "valLoss">("map");
   const [index, focus] = useState<number>();
   const { series, config: c } = run;
   if (!c) return null;
-  const max = Math.max(1, ...series.map((p) => p[field] ?? 0));
-  const x = (i: number) => (series.length === 1 ? 300 : (600 * i) / (series.length - 1));
-  const y = (p: Point) => 124 - (118 * (p[field] ?? 0)) / max;
+  const values = series.map((p) => p[field] ?? null);
+  const max = Math.max(1, ...values.map((v) => v ?? 0));
   const active = index !== undefined && series[index] ? index : series.length - 1;
-  const points = series.map((p, i) => `${x(i)},${y(p)}`).join(" ");
+  const at = series.length === 1 ? 300 : (600 * active) / (series.length - 1);
+  const value = values[active];
   return (
     <div className="metrics">
       <div className="row wrap">
         <ChartNoAxesCombined />
-        <strong>Version {c.version}</strong>
+        <strong>Dataset {c.version}</strong>
         <small>
-          {c.images} images · {c.boxes} boxes
+          {plural(c.images, "image")} · {plural(c.boxes, "box", "boxes")} · {deviceName(c.device)}
         </small>
         <div className="grow" />
         {job?.status === "done" && (
-          <a href={`/api/model?job=${job.id}`}>
+          <FileLink path={`model?job=${job.id}`}>
             <Download />
             Model and metrics
-          </a>
+          </FileLink>
         )}
         {job && series.length > 0 && (
-          <a href={`/api/curve?job=${job.id}`}>
+          <FileLink path={`curve?job=${job.id}`}>
             <Download /> CSV
-          </a>
+          </FileLink>
         )}
       </div>
       <small>
@@ -244,7 +272,7 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
             </select>
             <div className="grow" />
             <small>Epoch {series[active].epoch}</small>
-            <strong>{format(series[active][field])}</strong>
+            <strong>{format(value)}</strong>
           </div>
           <div className="plot">
             <div>
@@ -254,17 +282,18 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
             </div>
             <svg viewBox="0 0 600 132" preserveAspectRatio="none" role="img" aria-label="Training history">
               {[0, 0.25, 0.5, 0.75, 1].map((n) => (
-                <path key={n} d={`M0 ${124 - 118 * n}H600`} stroke="#dce4dc" strokeDasharray="3 4" />
+                <path key={n} d={`M0 ${124 - 118 * n}H600`} stroke="var(--rule)" strokeDasharray="3 4" />
               ))}
-              <polyline
-                points={points}
+              <path
+                d={curvePath(values, max)}
                 fill="none"
-                stroke="#1b6949"
+                stroke="var(--accent)"
                 strokeWidth="2.5"
+                strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
-              <path d={`M${x(active)} 0V130`} stroke="#f96935" />
-              <circle cx={x(active)} cy={y(series[active])} r="4" fill="#f96935" />
+              <path d={`M${at} 0V130`} stroke="var(--orange)" />
+              {value !== null && <circle cx={at} cy={124 - (118 * value) / max} r="4" fill="var(--orange)" />}
             </svg>
           </div>
           <input
@@ -278,7 +307,7 @@ export function RunDetails({ run, job }: { run: Run; job?: Job }) {
         </div>
       )}
       {run.validation && <ScoreTable title="Validation · best weights" values={run.validation} />}
-      {run.test && <ScoreTable title="Held-out test · best weights" values={run.test} />}
+      {run.test && <ScoreTable title="Test · best weights" values={run.test} />}
     </div>
   );
 }

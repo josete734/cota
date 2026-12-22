@@ -6,12 +6,11 @@ import os
 from pathlib import Path
 from urllib.parse import urlencode
 
+from . import support
 from .store import Invalid, require
 
 
-ROOT = Path(
-    os.environ.get("COTA_MCP_IMPORT_DIR", str(Path.home() / "Library/Application Support/Cota/imports"))
-)
+ROOT = Path(os.environ.get("COTA_MCP_IMPORT_DIR") or support() / "imports")
 INTEGER = {"type": "integer", "minimum": 1}
 TEXT = {"type": "string"}
 IDS = {"type": "array", "items": INTEGER, "minItems": 1, "uniqueItems": True}
@@ -53,7 +52,7 @@ tool(
 )
 tool(
     "apply_split",
-    "Apply a suggested split using its revision and the same limit. Saves a checkpoint.",
+    "Apply a suggested split using its revision and the same limit. Saves a version first.",
     "revision",
     "review",
     revision=TEXT,
@@ -67,7 +66,7 @@ tool(
 )
 tool(
     "batch_review",
-    "Atomically save edits and a checkpoint. Supplying boxes replaces all boxes. Defaults to draft.",
+    "Save all edits together, after saving a version. Supplying boxes replaces all boxes. Defaults to draft.",
     "edits",
     "review",
     edits=EDITS,
@@ -118,24 +117,24 @@ tool(
     split={"type": "string", "enum": ["val", "test", "train"]},
     jobs=IDS,
 )
-tool("versions", "List recent annotation checkpoints.")
+tool("versions", "List the 100 most recent saved versions of a project.")
 tool(
     "create_version",
-    "Freeze annotations, splits and classes in a local checkpoint.",
+    "Save annotations, splits and classes as a version.",
     "name",
     "review",
     name=TEXT,
 )
 tool(
     "diff_versions",
-    "Compare a checkpoint to the current dataset or another checkpoint.",
+    "Compare a version to the current dataset or another version.",
     "version",
     version=INTEGER,
     other=INTEGER,
 )
 tool(
     "restore_version",
-    "Restore a checkpoint into a new project without overwriting the original.",
+    "Restore a version into a new project without overwriting the original.",
     "version name",
     "review",
     version=INTEGER,
@@ -226,7 +225,7 @@ tool(
 )
 tool(
     "segment",
-    "Trace a box using GrabCut, SAM 2.1 or host-supplied SAM 3. Returns polygon vertices relative to the box. Does not save.",
+    "Trace a box using GrabCut, SAM 2.1 or your own SAM 3 weights. Returns polygon vertices relative to the box. Does not save.",
     "id box",
     "jobs",
     id=INTEGER,
@@ -251,7 +250,7 @@ for mode, description in [
 
 tool(
     "execute_pipeline",
-    "Checkpoint the exact plan and train on approved images only. Reuse its goal and limit.",
+    "Save a version and train the exact plan on approved images only. Reuse its goal and limit.",
     "revision",
     "train",
     revision=TEXT,
@@ -260,7 +259,7 @@ tool(
 )
 tool(
     "export_model",
-    "Queue offline conversion of trusted host weights. Use deployment_status to check the result.",
+    "Queue offline conversion of trusted weights saved in Cota. Check the result with cota_deployment_status.",
     "model format",
     "export",
     model=TEXT,
@@ -301,7 +300,7 @@ tool(
 tool("find_label_errors", "Inspect small objects, duplicate boxes and class conflicts on approved images.")
 tool(
     "repair_preview",
-    "Propose draft edits that remove exact duplicate boxes only. Inspect before using batch_review.",
+    "Propose draft edits that remove exact duplicate boxes only. Inspect them before using cota_batch_review.",
     ids=IDS,
 )
 
@@ -315,7 +314,7 @@ tool(
 )
 tool(
     "start_inference",
-    "Load one local detector on the current service, replacing the host's previous live model.",
+    "Load one local detector on the current service, replacing the previous live model.",
     "model",
     "jobs",
     model=TEXT,
@@ -344,7 +343,7 @@ tool(
 )
 tool(
     "export_geojson",
-    "Save approved georeferenced objects in a local GeoJSON file. Includes precise geographic coordinates.",
+    "Save approved boxes with map coordinates in a local GeoJSON file. Includes precise geographic locations.",
     permission="export",
 )
 
@@ -390,7 +389,7 @@ tool(
 BUDGET = {k: {"type": "integer", "minimum": 0} for k in ("maxRemoteCalls", "maxCostCents")}
 tool(
     "estimate_cost",
-    "Count potential API requests before labeling. Costs use the host estimate in cents per image per remote model. No provider is contacted.",
+    "Count potential API requests before labeling. Costs use the rate set in the connector, in cents per image and remote model. No provider is contacted.",
     "configs scope",
     configs={"type": "array", "items": {"type": "object"}, "maxItems": 6},
     scope={"type": "string", "enum": ["all", "current", "pending", "selection"]},
@@ -408,6 +407,9 @@ tool(
     "jobs",
     jobs=IDS,
 )
+
+
+LARGE = (".zip", ".mp4", ".mov", ".avi", ".m4v")
 
 
 def files(path):
@@ -438,8 +440,8 @@ def files(path):
     else:
         require(
             target.suffix.lower()
-            in (".zip", ".mp4", ".mov", ".avi", ".m4v", ".jpg", ".jpeg", ".tif", ".tiff", ".png", ".webp"),
-            "Choose a directory, video or ZIP.",
+            in (*LARGE, ".jpg", ".jpeg", ".tif", ".tiff", ".png", ".webp"),
+            "Choose a folder, video, ZIP or orthophoto.",
         )
         candidates = [target]
     require(candidates, "No supported files.")
@@ -449,9 +451,10 @@ def files(path):
             item.resolve() == item and item.is_file() and item.is_relative_to(root), "Links are unsupported."
         )
         size = item.stat().st_size
-        require(0 < size <= (32 if directory else 160) * 1024**2, "File size exceeds the import limit.")
+        limit = 32 if directory else 4096 if item.suffix.lower() in LARGE else 160
+        require(0 < size <= limit * 1024**2, f"{item.name} is empty or larger than {limit} MiB.")
         total += size
-        require(total <= 2 * 1024**3, "Import up to 2 GiB at a time.")
+        require(total <= 4 * 1024**3, "Import up to 4 GiB at a time.")
         with item.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         manifest.append((str(item.relative_to(root)), digest))
@@ -472,23 +475,30 @@ def ingest(api, action, args):
             "The source changed or import type is incorrect. Preview again.",
         )
         root = ROOT.expanduser().resolve()
+        query = dict(project=args["project"])
+        api("list?" + urlencode(query))  # A wrong project fails once, not once per file.
+        if action != "import_folder":
+            [(name, digest)] = manifest
+            item = root / name
+            require(item.resolve() == item and item.is_file(), "Import path changed.")
+            with item.open("rb") as stream:
+                require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, "The file changed during import.")
+                stream.seek(0)
+                if action == "import_zip":
+                    query["format"] = args["format"]
+                elif action == "import_raster":
+                    query.update(size=args.get("size", 1280), bounds=json.dumps(args.get("bounds")))
+                else:
+                    query.update(
+                        change=args.get("change", 0), interval=args.get("interval", 1), limit=args.get("limit", 60)
+                    )
+                return api(action.replace("_", "-") + "?" + urlencode(query), stream)
         result = dict(added=0, duplicates=0, failed=[])
         for name, digest in manifest:
             item = root / name
             require(item.resolve() == item and item.is_file(), "Import path changed.")
             data = item.read_bytes()
             require(hashlib.sha256(data).hexdigest() == digest, "The file changed during import.")
-            query = dict(project=int(args["project"]))
-            if action == "import_zip":
-                query["format"] = args["format"]
-                return api("import-zip?" + urlencode(query), data)
-            if action == "import_raster":
-                query.update(size=args.get("size", 1280), bounds=json.dumps(args.get("bounds")))
-                return api("import-raster?" + urlencode(query), data)
-            if action == "import_video":
-                query["change"] = args.get("change", 0)
-                query.update(interval=args.get("interval", 1), limit=args.get("limit", 60))
-                return api("import-video?" + urlencode(query), data)
             query.update(name=item.name, batch=args.get("batch", ""))
             try:
                 row = api("upload?" + urlencode(query), data)

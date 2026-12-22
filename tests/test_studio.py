@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -16,7 +17,7 @@ from cota import library
 from cota.dataset import archive, backup, restore
 from cota.formats import import_zip
 from cota.insights import read_run, summary
-from cota.jobs import Queue
+from cota.jobs import Queue, devices
 from cota.library import allowed, commons, import_photo, museum
 from cota.sample import generate
 from cota.store import Invalid, Workspace
@@ -73,8 +74,8 @@ class CatalogTests(unittest.TestCase):
 
     def test_retries_after_cooldown_and_keeps_fallback_pages_consistent(self):
         error = HTTPError(library.OPENVERSE, 429, "Rate limited", {"Retry-After": "120"}, None)
-        with patch.object(library, "build_opener") as opener, patch("cota.library.time.monotonic", return_value=50):
-            opener.return_value.open.side_effect = error
+        with patch.object(library, "connect") as opener, patch("cota.library.time.monotonic", return_value=50):
+            opener.side_effect = error
             with self.assertRaisesRegex(Invalid, "rate limit"):
                 library.fetch(library.OPENVERSE)
         self.assertEqual(library.retry_openverse_at, 170)
@@ -222,15 +223,25 @@ class StudioTests(unittest.TestCase):
             restore(self.w, damaged.getvalue())
         self.assertEqual(len(self.w.projects()), before)
         document["images"][0]["boxes"][0]["label"] = "Árbol"
-        document["images"][0]["batch"] = document["images"][1]["batch"] = "shared"
-        files["project.json"] = json.dumps(document).encode()
-        damaged = io.BytesIO()
-        with zipfile.ZipFile(damaged, "w") as output:
-            for name, content in files.items():
-                output.writestr(name, content)
-        with self.assertRaises(Invalid):
-            restore(self.w, damaged.getvalue())
-        self.assertEqual(len(self.w.projects()), before)
+        for batches in (("shared", "shared"), ("two\nlines", "")):
+            document["images"][0]["batch"], document["images"][1]["batch"] = batches
+            files["project.json"] = json.dumps(document).encode()
+            damaged = io.BytesIO()
+            with zipfile.ZipFile(damaged, "w") as output:
+                for name, content in files.items():
+                    output.writestr(name, content)
+            with self.assertRaises(Invalid):
+                restore(self.w, damaged.getvalue())
+            self.assertEqual(len(self.w.projects()), before)
+        add, added = self.w.add_image, []
+        def full(*args, **kwargs):
+            if added:
+                raise OSError("No space left on device")
+            added.append(add(*args, **kwargs))
+            return added[0]
+        with patch.object(self.w, "add_image", side_effect=full), self.assertRaises(Invalid):
+            restore(self.w, target.read_bytes())
+        self.assertEqual((len(added), len(self.w.projects())), (1, before))
 
     def test_yolo_and_coco_round_trip_as_unapproved(self):
         self.approved()
@@ -262,6 +273,23 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(rows[2]["class"],"")
             self.assertEqual(len(json.loads(z.read("manifest.json"))["images"]),3)
             self.assertIn("sources.csv",z.namelist())
+
+    def test_exports_are_utf8_on_every_system(self):
+        self.approved()
+        # Windows opens text files with a legacy code page unless the code names another.
+        with patch("io.text_encoding", lambda encoding, *_: encoding or "cp1252"):
+            data=self.export("all")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for name in ("data.yaml","manifest.json","instances_train.json","annotations.csv"):
+                self.assertIn("Árbol",z.read(name).decode(),name)
+
+    def test_only_images_have_the_image_size_limit(self):
+        items={"images/train/a.png":png("white"),"labels/train/a.txt":"0 .5 .5 .1 .1"}
+        large=bytes(33*1024**2)
+        with self.assertRaisesRegex(Invalid,"b.png.*32 MiB"):
+            import_zip(self.w,self.pid,bundle({**items,"images/train/b.png":large}),"yolo")
+        # Cota writes every outline to the manifest, so a large project exceeds that size.
+        self.assertEqual(import_zip(self.w,self.pid,bundle({**items,"manifest.json":large}),"yolo")["added"],1)
 
     def test_yolo_alias_and_layout(self):
         source={"ds/images/valid/one.png":png("white"),"ds/labels/valid/one.txt":"0 0.4 0.5 0.4 0.7",
@@ -313,6 +341,8 @@ class StudioTests(unittest.TestCase):
         for opts in [dict(batch=-1),dict(flip=1.2),dict(seed=-2),dict(evaluate=True),dict(other=True)]:
             with self.assertRaises(Invalid):
                 queue.train(self.pid,"yolo26n.pt",2,128,"cpu",opts)
+        with patch("cota.jobs.devices",return_value=["cpu"]), self.assertRaisesRegex(Invalid,"This computer has: cpu"):
+            queue.train(self.pid,"yolo26n.pt",2,128,"mps")
         with self.w.db() as db:
             db.execute("INSERT INTO jobs(id,project,kind,total) VALUES(1,?,'train',2)",(self.pid,))
         root=self.w.root/"runs/1/fit"
@@ -324,6 +354,18 @@ class StudioTests(unittest.TestCase):
         self.assertIsNone(result[1]["valLoss"])
         with self.assertRaises(Invalid):
             read_run(self.w,123,1)
+
+    def test_devices_match_the_computer(self):
+        self.addCleanup(devices.cache_clear)
+        for system,machine,driver,cuda,expected in [("darwin","arm64",None,False,["cpu","mps"]),
+                                                    ("darwin","x86_64",None,False,["cpu"]),
+                                                    ("linux","x86_64","nvidia-smi",True,["cpu","0"]),
+                                                    ("win32","AMD64","nvidia-smi",False,["cpu"])]:
+            devices.cache_clear()
+            torch=SimpleNamespace(cuda=SimpleNamespace(is_available=lambda found=cuda: found))
+            with (patch("cota.jobs.sys.platform",system), patch("cota.jobs.platform.machine",return_value=machine),
+                  patch("cota.jobs.shutil.which",return_value=driver), patch.dict("sys.modules",torch=torch)):
+                self.assertEqual(devices(),expected)
 
     def test_synthetic_data_has_all_classes_and_negatives(self):
         s=summary(self.w,generate(self.w))

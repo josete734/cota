@@ -28,7 +28,7 @@ def plan(state, args):
     if health["trainOnly"]:
         add("suggest_split", "Preview training and validation swaps. Keep test images locked.")
     if not health["canTrain"]:
-        notes = "Approve objects in both training and validation before running the training steps."
+        notes = "Approve boxes in both training and validation before running the training steps."
     else:
         notes = "Review coverage warnings and verify that related captures share a split."
     high = any(term in goal.casefold() for term in ("drone", "dron", "aerial", "small", "tiny", "pequeñ"))
@@ -70,6 +70,9 @@ def dispatch(ws, queue, args):
         "run_arena",
         "inspect_failures",
         "apply_split",
+        "assign_split",
+        "remove_images",
+        "delete_project",
         "batch_review",
         "restore_version",
         "create_version",
@@ -93,6 +96,12 @@ def dispatch(ws, queue, args):
         return doctor.versions(ws, pid, action, args)
     if action == "apply_split":
         return doctor.apply_split(ws, pid, args)
+    if action == "assign_split":
+        return doctor.assign_split(ws, pid, args)
+    if action == "remove_images":
+        return doctor.remove_images(ws, pid, args["ids"])
+    if action == "delete_project":
+        return ws.delete(pid)
     if action in ("preview_review", "batch_review"):
         return doctor.review_batch(ws, pid, args["edits"], action == "batch_review")
     if action == "view_image":

@@ -13,13 +13,26 @@ from PIL import Image
 from .store import Invalid, aliases, require, valid_box
 
 FORMATS = ("all","yolo","coco","voc","csv","segment","obb","classify")
+MAX_FILES = 40_000
+MAX_EXTRACTED = 8*1024**3
 SPLITS = {"train":"train","val":"val","valid":"val","validation":"val","test":"test"}
+IMAGES = (".jpeg",".jpg",".png",".webp")
 
 
 def cell(text):
     if isinstance(text,str) and text.lstrip().startswith(("=","+","-","@","\t","\r")):
         return "'"+text
     return text
+
+
+def location(snapshot, item, kind):
+    """Where the ZIP keeps an image. Classification sorts them by class."""
+    if kind!="classify":
+        return f'images/{item["split"]}/{item["id"]}.jpg'
+    classes={b["label"] for b in item["boxes"]}
+    require(len(classes)==1,f'Image #{item["id"]} must have exactly one class for classification.')
+    labels=[v.split("=")[0] for v in snapshot["labels"]]
+    return f'{item["split"]}/class-{labels.index(classes.pop()):03d}/{item["id"]}.jpg'
 
 
 def exports(snapshot, directory, kind):
@@ -29,7 +42,7 @@ def exports(snapshot, directory, kind):
         writer.writerow(["image","name","group","sha256", *keys])
         for item in snapshot["images"]:
             origin = item.get("provenance") or {}
-            writer.writerow([f'images/{item["split"]}/{item["id"]}.jpg',cell(item["name"]),cell(item["batch"]),
+            writer.writerow([location(snapshot,item,kind),cell(item["name"]),cell(item["batch"]),
                              item["digest"],*[cell(origin.get(key,"")) for key in keys]])
     if kind in ("all","csv"):
         with (directory/"annotations.csv").open("w",newline="",encoding="utf-8") as file:
@@ -37,7 +50,7 @@ def exports(snapshot, directory, kind):
             writer.writerow(["filename","width","height","class","xmin","ymin","xmax","ymax","source_ref"])
             for item in snapshot["images"]:
                 w,h = item["width"],item["height"]
-                prefix = [f'images/{item["split"]}/{item["id"]}.jpg',w,h]
+                prefix = [location(snapshot,item,kind),w,h]
                 if not item["boxes"]:
                     writer.writerow(prefix+[""]*6)
                 for b in item["boxes"]:
@@ -100,6 +113,28 @@ def detect_split(path):
     return None
 
 
+def outline(points):
+    """Keep at most 512 points. Dropping evenly spaced ones preserves the shape."""
+    return points[::-(-len(points)//512) or 1]
+
+
+def yolo_box(label, values):
+    """Read the numbers of a detection, segmentation or oriented box label."""
+    require(all(map(math.isfinite,values)), "YOLO box outside image bounds.")
+    if len(values)==4:
+        cx,cy,w,h = values
+        x,y,polygon = cx-w/2,cy-h/2,None
+    else:
+        points = outline(list(zip(values[::2],values[1::2])))
+        x,y = (min(axis) for axis in zip(*points))
+        w,h = (max(axis)-low for axis,low in zip(zip(*points),(x,y)))
+        polygon = [[min(1,max(0,(u-x)/w)),min(1,max(0,(v-y)/h))] for u,v in points]
+    require(min(x,y)>=-1e-6 and x+w<=1.000001 and y+h<=1.000001, "YOLO box outside image bounds.")
+    x,y = max(0,x),max(0,y)
+    box = dict(label=label,x=x,y=y,w=min(1-x,w),h=min(1-y,h))
+    return dict(box,polygon=polygon) if polygon else box
+
+
 def yolo_rows(z, names, mapping, project):
     classes = None
     for name in sorted(names):
@@ -107,6 +142,7 @@ def yolo_rows(z, names, mapping, project):
         if base in ("data.yaml","data.yml","classes.txt"):
             raw = z.read(name).decode("utf-8-sig")
             classes = raw.splitlines() if base=="classes.txt" else names_from_yaml(raw)
+            require(not re.search(r"^kpt_shape:",raw,re.MULTILINE), "Import pose datasets as COCO.")
             require(classes and isinstance(classes,list), "Supply a list or numbered names in data.yaml, or use classes.txt.")
             break
     if classes is None:
@@ -116,7 +152,7 @@ def yolo_rows(z, names, mapping, project):
     matched=set()
     for name in sorted(names):
         p = PurePosixPath(name)
-        if p.suffix.lower() not in (".jpeg",".jpg",".png",".webp"):
+        if p.suffix.lower() not in IMAGES:
             continue
         parts = ["labels" if part=="images" else part for part in p.parts]
         text = str(PurePosixPath(*parts).with_suffix(".txt"))
@@ -127,15 +163,11 @@ def yolo_rows(z, names, mapping, project):
                 if not line.strip():
                     continue
                 values = line.split()
-                require(len(values)==5, "YOLO detection needs a class and four coordinates.")
+                require(len(values)==5 or len(values)>=7 and len(values)%2,
+                        "Each YOLO label needs a class and a box or a polygon.")
                 cls = int(values[0])
                 require(0<=cls<len(classes), "Class index out of range.")
-                cx,cy,w,h = map(float,values[1:])
-                x,y = cx-w/2,cy-h/2
-                require(min(x,y)>=-1e-6 and x+w<=1.000001 and y+h<=1.000001, "YOLO box outside image bounds.")
-                x,y=max(0,x),max(0,y)
-                boxes.append(dict(label=mapping[classes[cls].strip().casefold()],x=x,y=y,
-                                  w=min(1-x,w),h=min(1-y,h)))
+                boxes.append(yolo_box(mapping[classes[cls].strip().casefold()],list(map(float,values[1:]))))
         yield name,boxes,detect_split(name),None
     require(matched, "No labels next to the images or in labels/.")
     require(not any("labels" in PurePosixPath(f).parts and f.endswith(".txt") and f not in matched
@@ -170,8 +202,10 @@ def coco_rows(z,names,mapping):
                 require(w>0 and h>0 and len(raw)%stride==0,"Invalid COCO shape.")
                 points = [[min(1,max(0,(raw[k]-x)/w)),min(1,max(0,(raw[k+1]-y)/h))]
                           for k in range(0,len(raw),stride) if stride==2 or raw[k+2]>0]
-                if points and len(points)<=(512 if stride==2 else 128):
-                    box["polygon" if stride==2 else field]=points
+                if stride==2:
+                    box["polygon"]=outline(points)
+                elif 0<len(points)<=128:
+                    box[field]=points
         for iid, im in images.items():
             name = im["file_name"]
             candidate = str(PurePosixPath(file).parent/name)
@@ -188,21 +222,31 @@ def coco_rows(z,names,mapping):
             yield name,boxes[iid],split,(im["width"],im["height"])
 
 
+def open_zip(data):
+    """Open bytes or a path. Entries are read one at a time, so only their total size on disk matters."""
+    archive = zipfile.ZipFile(io.BytesIO(data) if isinstance(data,bytes) else data)
+    infos = archive.infolist()
+    if len(infos)>MAX_FILES or sum(i.file_size for i in infos)>MAX_EXTRACTED:
+        archive.close()
+        raise Invalid("The ZIP exceeds 40,000 files or 8 GiB extracted.")
+    return archive
+
+
 def import_zip(ws,pid,data,kind):
     require(kind in ("yolo","coco"),"Choose YOLO or COCO.")
     project=ws.project(pid)
     mapping=aliases(project["labels"])
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
+        with open_zip(data) as z:
             infos=z.infolist()
-            require(len(infos)<=5000 and sum(i.file_size for i in infos)<=512*1024**2,
-                    "Limit of 5,000 files and 512 MiB extracted.")
             names=set()
             for item in infos:
                 path=PurePosixPath(item.filename)
                 require(not path.is_absolute() and ".." not in path.parts and "\\" not in item.filename
-                        and not item.flag_bits&1 and item.file_size<=32*1024**2
-                        and item.filename not in names,"Unsupported ZIP path, size or encryption.")
+                        and not item.flag_bits&1 and item.filename not in names,
+                        "Unsupported ZIP path or encryption.")
+                limit=32 if path.suffix.lower() in IMAGES else 256
+                require(item.file_size<=limit*1024**2,f"{path.name} is larger than {limit} MiB.")
                 if not item.is_dir() and "__MACOSX" not in path.parts and not path.name.startswith("."):
                     names.add(item.filename)
             rows = list(yolo_rows(z,names,mapping,project) if kind=="yolo" else coco_rows(z,names,mapping))

@@ -5,23 +5,25 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import zipfile
+from contextlib import suppress
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .store import Invalid, catalog, clean, require, valid_box
-from .formats import exports, FORMATS
+from .formats import exports, location, open_zip, FORMATS
 
 
 def prepare(snapshot, directory, workspace):
     labels = [v.split("=")[0] for v in snapshot["labels"]]
     categories = [dict(id=i+1, name=name) for i, name in enumerate(labels)]
     directory.mkdir(parents=True, exist_ok=True)
-    (directory/"manifest.json").write_text(json.dumps(snapshot, ensure_ascii=False, indent=2))
+    (directory/"manifest.json").write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
     yaml = "train: images/train\nval: images/val\n"
     if any(v["split"]=="test" for v in snapshot["images"]):
         yaml += "test: images/test\n"
-    (directory/"data.yaml").write_text(yaml + "names: " + json.dumps(labels, ensure_ascii=False) + "\n")
+    (directory/"data.yaml").write_text(yaml + "names: " + json.dumps(labels, ensure_ascii=False) + "\n", encoding="utf-8")
     for split in ("train", "val", "test"):
         images = directory/"images"/split
         annotations = directory/"labels"/split
@@ -61,7 +63,7 @@ def prepare(snapshot, directory, workspace):
                         item["keypoints"] = [z for u,v in points for z in (u,v,2)]
                         item["num_keypoints"] = len(points)
             (annotations/f"{iid}.txt").write_text("".join(lines))
-        (directory/f"instances_{split}.json").write_text(json.dumps(coco, ensure_ascii=False))
+        (directory/f"instances_{split}.json").write_text(json.dumps(coco, ensure_ascii=False), encoding="utf-8")
 
 
 def validate_training(snapshot):
@@ -79,11 +81,9 @@ def archive(snapshot, directory, workspace, target, kind="all"):
         for image in snapshot["images"]:
             split, iid = image["split"], image["id"]
             if kind=="classify":
-                classes={b["label"] for b in image["boxes"]}
-                require(len(classes)==1,f"Image #{iid} must have exactly one class for classification.")
-                folder=directory/split/f"class-{labels.index(next(iter(classes))):03d}"
-                folder.mkdir(parents=True,exist_ok=True)
-                (directory/"images"/split/f"{iid}.jpg").replace(folder/f"{iid}.jpg")
+                path=directory/location(snapshot,image,kind)
+                path.parent.mkdir(parents=True,exist_ok=True)
+                (directory/"images"/split/f"{iid}.jpg").replace(path)
                 continue
             lines=[]
             for b in image["boxes"]:
@@ -98,7 +98,7 @@ def archive(snapshot, directory, workspace, target, kind="all"):
     with zipfile.ZipFile(target, "w") as archive_file:
         for path in directory.rglob("*"):
             relative=path.relative_to(directory)
-            if kind=="classify" and (path.is_dir() or relative.parts[0] in ("images","sources.csv")):
+            if kind=="classify" and path.is_dir():
                 continue
             if relative.parts[0] in ("labels","data.yaml") and kind not in ("all","yolo","segment","obb"):
                 continue
@@ -130,6 +130,9 @@ def backup(workspace, pid, target):
         output.writestr("project.json", json.dumps(document, ensure_ascii=False))
         for photo in snapshot["images"]:
             output.write(workspace.path(photo["digest"]), f"photos/{photo['id']}.jpg")
+
+
+CLEAN = {"jfif", "jfif_version", "jfif_unit", "jfif_density", "dpi", "comment"}
 
 
 def _restore_source(value):
@@ -164,24 +167,20 @@ def _restore_source(value):
 def restore(workspace, data):
     """Validate the complete copy before creating a project, without extracting the ZIP."""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        with open_zip(data) as archive:
             infos = archive.infolist()
             require(
                 len({item.filename for item in infos}) == len(infos),
                 "Duplicate entries in backup.",
             )
             require(
-                len(infos) <= 5001 and sum(i.file_size for i in infos) <= 512 * 1024**2,
-                "Backup exceeds 5,000 images or 512 MiB extracted.",
-            )
-            require(
                 all(not item.flag_bits & 1 for item in infos),
                 "Encrypted backups are unsupported.",
             )
+            require("project.json" in archive.namelist(), "Choose a Cota project backup.")
             require(
-                "project.json" in archive.namelist()
-                and archive.getinfo("project.json").file_size <= 4_000_000,
-                "Missing project.json.",
+                archive.getinfo("project.json").file_size <= 256 * 1024**2,
+                "The backup lists more than 256 MiB of annotations.",
             )
             document = json.loads(archive.read("project.json"))
             require(
@@ -190,8 +189,7 @@ def restore(workspace, data):
                 and isinstance(document.get("name"), str)
                 and isinstance(document.get("description"), str)
                 and isinstance(document.get("labels"), list)
-                and isinstance(document.get("images"), list)
-                and len(document["images"]) <= 5000,
+                and isinstance(document.get("images"), list),
                 "Choose a Cota project backup.",
             )
             names = [rule.split("=")[0] for rule in catalog(document["labels"])]
@@ -228,6 +226,7 @@ def restore(workspace, data):
                     "A group spans multiple splits in the backup.",
                 )
                 if row["batch"]:
+                    clean(row["batch"])
                     groups[row["batch"]] = row["split"]
                 blob = archive.read(f"photos/{row['id']}.jpg")
                 require(
@@ -243,6 +242,8 @@ def restore(workspace, data):
                         "Image is too large or animated.",
                     )
                     ImageOps.exif_transpose(raw).convert("RGB")
+                    # Backups hold photos Cota already normalized. Anything else is normalized again.
+                    encoded = raw.mode == "RGB" and not raw.getexif() and set(raw.info) <= CLEAN
                 boxes = [
                     valid_box(
                         {key: value for key, value in box.items() if key != "ref"},
@@ -251,26 +252,34 @@ def restore(workspace, data):
                     for box in row["boxes"]
                 ]
                 prepared.append(
-                    (row, blob, boxes, _restore_source(row.get("provenance")))
+                    (row, encoded, boxes, _restore_source(row.get("provenance")))
                 )
-        pid = workspace.create(document["name"], document["labels"])
-        if document["description"]:
-            workspace.configure(pid, {"description": document["description"]})
-        count = 0
-        for row, blob, boxes, provenance in prepared:
-            item = workspace.add_image(
-                pid,
-                row["name"],
-                blob,
-                row["batch"],
-                provenance=provenance,
-                boxes=boxes,
-                partition=row["split"],
-            )
-            if row["reviewed"]:
-                workspace.review(item["id"], 0, boxes, True, row["split"])
-            count += len(boxes)
-        return dict(id=pid, added=len(prepared), boxes=count)
+            pid = workspace.create(document["name"], document["labels"])
+            if document["description"]:
+                workspace.configure(pid, {"description": document["description"]})
+            count = 0
+            try:
+                for row, encoded, boxes, provenance in prepared:
+                    item = workspace.add_image(
+                        pid,
+                        row["name"],
+                        archive.read(f"photos/{row['id']}.jpg"),
+                        row["batch"],
+                        provenance=provenance,
+                        boxes=boxes,
+                        partition=row["split"],
+                        encoded=encoded,
+                    )
+                    if row["reviewed"]:
+                        workspace.review(item["id"], 0, boxes, True, row["split"])
+                    count += len(boxes)
+            except BaseException:
+                # A full disk must not leave half a project behind.
+                with suppress(sqlite3.Error):
+                    workspace.configure(pid, {"archived": True})
+                    workspace.delete(pid)
+                raise
+            return dict(id=pid, added=len(prepared), boxes=count)
     except Invalid:
         raise
     except (

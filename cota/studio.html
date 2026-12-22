@@ -4,18 +4,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cota · Studio</title>
 <style>
-:root {color-scheme:light dark; font:14px/1.5 system-ui,sans-serif; --blue:light-dark(#203ce1,#9ac7ff); --line:light-dark(#dadde4,#40434b)}
-body {margin:0; color:CanvasText; background:Canvas}
+:root {color-scheme:light dark; font:14px/1.5 system-ui,sans-serif; --blue:light-dark(#203ce1,#a9b5ff); --line:light-dark(#dedee4,#393b45); --ink:light-dark(#101013,#f3f4f7); --paper:light-dark(#fff,#191a1e); --faint:light-dark(#626573,#bfc2cc)}
+body {margin:0; color:var(--ink); background:var(--paper)}
 main {display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:14px}
-h1 {margin:0; font:26px Georgia,serif;letter-spacing:-.03em}
-h1::after {content:".";color:#ff501c}
-img {width:100%;max-height:62vh;min-height:180px;object-fit:contain;background:#14161c;border-radius:10px}
+h1 {margin:0; font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:1.2}
+img {width:100%;max-height:62vh;min-height:180px;object-fit:contain;background:#191a1e;border-radius:10px}
 nav {display:flex;flex-wrap:wrap;gap:6px}
-button {border:1px solid var(--line);border-radius:8px;color:CanvasText;background:Canvas;padding:8px 12px;font:inherit;cursor:pointer}
-button:hover,button:focus-visible {border-color:var(--blue)}
-button[data-confirm] {background:#203ce1;color:white}
+button {border:1px solid var(--line);border-radius:8px;color:inherit;background:none;padding:8px 12px;font:inherit;font-weight:500;cursor:pointer}
+button:hover {background:light-dark(#ebedf1,#2b2d36)}
+button[data-confirm] {background:var(--ink);border-color:var(--ink);color:var(--paper)}
+button[data-confirm]:hover {background:#203ce1;border-color:#203ce1;color:white}
+:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
 p,small {margin:0;overflow-wrap:anywhere}
+small {color:var(--faint);font-size:12px}
+input[type=range] {accent-color:var(--blue)}
 meter {display:block;width:100%;height:16px}
+meter::-webkit-meter-optimum-value {background:var(--blue)}
+meter::-moz-meter-bar {background:var(--blue)}
 #curve {display:flex;align-items:end;gap:2px;height:110px;border-bottom:1px solid var(--line)}
 #curve span {flex:1;background:var(--blue);min-height:1px}
 #status {padding:0 14px 10px}
@@ -36,7 +41,7 @@ function send(method,params,id){
 }
 function invoke(name,args){
   if(pending)return;
-  statusNode.textContent="Waiting for host…";
+  statusNode.textContent="Working…";
   pending=++request;
   send("tools/call",{name:"cota_"+name,arguments:{...args,confirm:true}},pending);
 }
@@ -46,6 +51,7 @@ function button(nav,label,action){
   return item;
 }
 const pct=n=>Number.isFinite(n)?(n*100).toFixed(1)+"%":"—";
+const boxes=n=>n+" saved "+(n===1?"box":"boxes");
 function display(result){
   statusNode.textContent="";
   if(result.isError){statusNode.textContent=result.content?.[0]?.text||"Request rejected.";return}
@@ -64,14 +70,15 @@ function display(result){
       last=result;
       for(const row of data.images)button(nav,"Open #"+row.id,()=>invoke("view_image",{project:data.project,id:row.id,overlay:"review"}));
     }
+    if(frozen&&last)button(nav,"Back to report",()=>display(last));
     if(!many&&!frozen){
       const row=data.images[0];
       if(last&&last.structuredContent.project===data.project)button(nav,"Back to sheet",()=>display(last));
-      node("p",row.boxes+" saved boxes · v"+row.version+(row.reviewed?" · approved":" · draft"));
+      nav.before(node("p",boxes(row.boxes)+" · v"+row.version+(row.reviewed?" · approved":" · draft")));
       if(data.canReview&&!row.reviewed&&!row.truncated&&data.overlay==="review"){
-        const approve=button(nav,"Approve saved boxes",()=>{
+        const approve=button(nav,row.boxes?"Approve saved boxes":"Approve as negative example",()=>{
           nav.replaceChildren();
-          node("p",row.boxes?"Approve "+row.boxes+" saved boxes and create a checkpoint?":"Approve this as a negative example with no objects?",nav);
+          node("p",row.boxes?"Approve "+boxes(row.boxes)+"? Cota saves a version first.":"Approve this as a negative example with no objects?",nav);
           button(nav,"Cancel",()=>display(result));
           button(nav,"Confirm approval",()=>invoke("batch_review",{project:data.project,edits:[{id:row.id,version:row.version,reviewed:true}]})).dataset.confirm="true";
         });
@@ -80,9 +87,14 @@ function display(result){
     }
   }else if(data.checkpoint){
     node("h1","Approval saved");
-    node("p","Checkpoint #"+data.checkpoint+" was saved before the edit.");
+    node("p","Version #"+data.checkpoint+" keeps the previous state.");
+    if(last){
+      const sheet=last.structuredContent;
+      button(node("nav"),"Back to sheet",()=>invoke("contact_sheet",{project:sheet.project,ids:sheet.images.map(i=>i.id),overlay:sheet.overlay}));
+    }
     last=null;
   }else if(Array.isArray(data.models)){
+    last=result;
     node("h1","Model arena");
     node("p",data.approved+" validation images · "+data.size+" px · CPU");
     for(const m of data.models){
@@ -97,12 +109,12 @@ function display(result){
       for(const id of new Set(data.errors.map(e=>e.id)))button(nav,"Inspect #"+id,()=>invoke("inspect_failures",{project:data.project,job:data.job,id}));
     }
   }else if(Array.isArray(data.series)){
-    node("h1","Training · mAP 50–95");
+    node("h1","Training · mAP50–95");
     const rows=data.series.filter(r=>Number.isFinite(r.map));
     if(!rows.length){node("p","No validation metrics yet.");return}
-    const curve=node("div");curve.id="curve";curve.setAttribute("role","img");curve.setAttribute("aria-label","Validation mAP by epoch");
+    const curve=node("div");curve.id="curve";curve.setAttribute("role","img");curve.setAttribute("aria-label","Validation mAP50–95 by epoch");
     const label=node("p");
-    const read=r=>label.textContent="Epoch "+r.epoch+" · mAP "+pct(r.map)+" · precision "+pct(r.precision)+" · recall "+pct(r.recall);
+    const read=r=>label.textContent="Epoch "+r.epoch+" · mAP50–95 "+pct(r.map)+" · precision "+pct(r.precision)+" · recall "+pct(r.recall);
     for(const row of rows){
       const bar=node("span",null,curve);bar.style.height=pct(row.map);bar.addEventListener("pointerenter",()=>read(row));
     }
@@ -117,7 +129,7 @@ window.addEventListener("message",event=>{
   else if(msg.method==="ui/notifications/tool-result") {last=null;display(msg.params)}
   else if(pending&&msg.id===pending){
     pending=null;
-    if(msg.error)statusNode.textContent="The host declined the request.";
+    if(msg.error)statusNode.textContent="Your client declined the request.";
     else if(msg.result)display(msg.result);
   }else if(msg.method==="ui/resource-teardown"){
     window.parent.postMessage({jsonrpc:"2.0",id:msg.id,result:{}},"*");
